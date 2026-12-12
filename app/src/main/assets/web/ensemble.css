@@ -78,3 +78,40 @@ body .topbar {background:var(--bg);box-shadow:none;border:0}
 #quota-ring {--remaining:0}
 .topbar .topbar-actions .outline-button {border:none}
 @media (max-width:365px) {#ens-nav button {min-width:0}#ens-bar {gap:1px}#ens-bar button{font-size:12px}}
+#ens-sheet :is(h3,strong,pre,.ens-prose,.ens-card){overflow-wrap:anywhere;min-width:0}
+#ens-sheet .ens-stack,.ens-range,.ens-mixer,.ens-card{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
+#ens-sheet .ens-card,#ens-sheet .ens-mixer {border:1px solid var(--border);border-radius:16px;background:var(--surface);padding:14px;gap:7px}
+#ens-sheet .ens-body{white-space:pre-wrap;color:var(--text);max-height:11em;overflow:auto}
+#ens-sheet .ens-tabs,#ens-sheet .ens-labels{display:flex;justify-content:space-between;gap:4px;align-items:center}
+.ens-tabs{border-radius:15px;padding:4px;background:var(--sidebar)}
+.ens-tabs button{flex:1;background:none;box-shadow:none;border:1px solid transparent;color:var(--text-2);border-radius:12px;font-size:14px;min-height:38px}
+#ens-sheet .ens-tabs [aria-pressed=true]{background:var(--surface);color:var(--rust);border-color:var(--divider)}
+#ens-sheet .ens-labels span{font-size:clamp(11px,3.4vw,14px);font-weight:600;font-variant-numeric:tabular-nums}
+.ens-rail{position:relative;height:44px;margin:0 12px;touch-action:none;user-select:none}
+.ens-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:10px}
+#ens-sheet .ens-rail button{position:absolute;top:7px;transform:translateX(-50%);height:30px;width:23px;min-width:0;min-height:0;border-radius:12px;background:#fff;border:1px solid #ac9d91;box-shadow:0 1px 4px #33221138;padding:0;touch-action:none}
+.ens-rail button:after{content:'';position:absolute;inset:7px 8px;border-inline:1px solid #9f8978}
+#ens-sheet .ens-range{grid-template-columns:1fr auto;gap:0;font-size:15px}
+#ens-sheet .ens-range strong {font-weight:500;color:var(--rust)}
+#ens-sheet input[type=range]{grid-column:1/-1;appearance:auto;accent-color:var(--rust);height:32px;width:100%;margin:0;padding:0;background:none;border:0}
+#ens-sheet input:not([type=range],[type=checkbox]),#ens-sheet textarea{width:100%;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:16px;color:var(--text);min-width:0;max-width:100%;box-sizing:border-box}
+#ens-sheet textarea{min-height:112px;resize:vertical}
+#ens-sheet input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--rust);appearance:auto}
+#ens-sheet .ens-stack label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px}
+#ens-sheet label>select,#ens-sheet .ens-stack label select{width:auto;max-width:56%}
+#ens-sheet .ens-controls{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+#ens-sheet .ens-controls .ens-action{flex:1;min-height:39px;font-size:14px;white-space:normal}
+#ens-sheet .ens-controls textarea{flex-basis:100%}
+#ens-sheet .ens-lanes{display:flex;align-items:flex-start;overflow-x:auto;gap:10px;scroll-snap-type:x proximity;padding-bottom:9px}
+#ens-sheet .ens-lanes>.ens-stack{flex:0 0 min(88%,310px);scroll-snap-align:start}
+#ens-sheet .ens-lanes>.ens-stack:only-child{flex-basis:100%}
+#ens-sheet .ens-scroll,#ens-sheet pre{overflow:auto;max-height:46vh;background:var(--surface);border-radius:10px;padding:9px}
+#ens-sheet table{border-collapse:collapse;font-size:14px}
+#ens-sheet td{border:1px solid var(--border);padding:7px;min-width:45px;max-width:260px;overflow-wrap:anywhere;white-space:pre-wrap}
+#ens-sheet tr:first-child{background:var(--sidebar)}
+#ens-sheet img{max-width:100%;height:auto}
+#ens-sheet .ens-prose{font:17px/1.5 var(--paper)}
+#ens-sheet .ens-prose p{font:inherit;color:var(--text);margin:.6em 0}
+#ens-sheet .ens-row .ens-controls{margin-top:4px}
+@media(max-width:435px){#ens-nav button{padding-inline:3px;min-width:0}#ens-nav svg{display:none}#ens-bar button{white-space:nowrap}}
+@media(max-width:355px){#ensemble-dialog{padding-inline:12px}#ens-sheet .ens-mixer{padding:10px}#ens-code span{display:none}}

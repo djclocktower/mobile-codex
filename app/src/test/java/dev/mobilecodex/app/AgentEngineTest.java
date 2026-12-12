@@ -713,4 +713,77 @@ public class AgentEngineTest {
         assertEquals("claude",launches().get(2).getString("memberId"));
     }
 
+    @Test public void autoUsesOnlySelectedEligibleProviderAndScopesMemory()throws Exception{
+        setupQuotaGroup(80,80);
+        call("ensemble.notes",obj("action","edit","scope","claude","text","Private project detail"));
+        JSONObject team=obj("mode","auto","budget",2,"ceiling",85,"fallback",false,"weights",obj("claude",60,"codex",20,"gemini",20));
+        call("chat.send",obj("text","Check this","model","gpt-test","team",team));
+        assertTrue(launch("claude").getString("prompt").contains("Private project detail"));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        agentEvent("claude","final",obj("text","Done @all","sessionId","c"));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        call("chat.send",obj("text","@gemini Have another look","model","gpt-test","team",team));
+        assertFalse(launch("gemini").getString("prompt").contains("Private project detail"));
+        agentEvent("gemini","final",obj("text","Reviewed","sessionId","g"));
+        assertEquals("completed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    @Test public void freshQuotaPreventsLaunchAndZeroWeightDoesNotReceiveWork()throws Exception{
+        setupQuotaGroup(10,75);
+        JSONObject team=obj("mode","auto","budget",2,"ceiling",85,"fallback",false,"weights",obj("claude",80,"codex",0,"gemini",20));
+        call("chat.send",obj("text","Check","model","gpt-test","team",team));
+        assertEquals("gemini",launches().get(0).getString("memberId"));
+        agentEvent("gemini","final",obj("text","Done","sessionId","g"));
+        call("chat.send",obj("text","@claude test","model","gpt-test","team",team));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        assertEquals("limited",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    @Test public void gateHoldsAndRedirectsThenRequiresUnanimity()throws Exception{
+        managed("gate");
+        call("ensemble.agent",obj("id","claude","paused",true));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Draft")));
+        completeCodex("completed");
+        assertEquals(1,launches().size());
+        agentEvent("gemini","final",obj("text","FAIL\nMissing length","sessionId","g"));
+        call("ensemble.agent",obj("id","claude","text","Verify the width"));
+        call("ensemble.agent",obj("id","claude","paused",false));
+        assertTrue(launch("claude").getString("prompt").contains("Verify the width"));
+        agentEvent("claude","final",obj("text","PASS\nWidth OK","sessionId","c"));
+        assertFalse(launch("claude").getString("prompt").contains("Missing length"));
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void boardCompletesOneQueuedCardInItsOwnChat()throws Exception{
+        setupQuotaGroup(80,80);
+        JSONObject team=obj("mode","chat","budget",2,"ceiling",85,"fallback",false);
+        call("chat.send",obj("text","@claude ready","model","gpt-test","team",team));
+        agentEvent("claude","final",obj("text","OK","sessionId","c"));
+        call("ensemble.tasks",obj("action","add","text","@gemini scheduled","team",team,"arm",true,"model","gpt-test"));
+        Method tick=Engine.class.getDeclaredMethod("tickBoard");tick.setAccessible(true);
+        engine.io.submit(()->{tick.invoke(engine);return null;}).get(5,TimeUnit.SECONDS);
+        assertEquals(2,launches().size());
+        agentEvent("gemini","final",obj("text","Scheduled reply","sessionId","g"));
+        JSONObject board=call("ensemble.tasks",obj("action","list"));
+        assertEquals(1,board.getInt("used"));
+        JSONObject task=board.getJSONArray("rows").getJSONObject(0);
+        assertEquals("completed",task.getString("status"));assertFalse(task.getString("checkpoint").isEmpty());
+        call("ensemble.tasks",obj("action","cap","value",1));
+        call("ensemble.tasks",obj("action","add","text","@gemini wait","team",team,"arm",true,"model","gpt-test"));
+        engine.io.submit(()->{tick.invoke(engine);return null;}).get(5,TimeUnit.SECONDS);
+        assertEquals(2,launches().size());
+        JSONObject waiting=call("ensemble.tasks",obj("action","list")).getJSONArray("rows").getJSONObject(1);
+        assertTrue(waiting.getLong("due")>System.currentTimeMillis());
+        assertTrue(waiting.getString("note").contains("Daily task budget"));
+    }
+    @Test public void soloBudgetedCodexCompletesAndPersistsSettings()throws Exception{
+        field("account",obj("type","chatgpt"));codex();
+        call("chat.send",obj("text","solo","model","gpt-test","team",obj("mode","chat","budget",2)));
+        assertEquals(1,turns().size());
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Solo response")));
+        completeCodex("completed");
+        JSONObject state=call("state",obj());
+        assertEquals(2,state.getJSONObject("teamSettings").getInt("budget"));
+        assertEquals("completed",state.getJSONObject("teamPlan").getString("status"));
+    }
 }

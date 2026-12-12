@@ -468,6 +468,15 @@ public final class DocumentStore {
         } catch (CharacterCodingException e) { throw new IOException(t("UTF-8 텍스트 파일만 편집할 수 있습니다.")); }
     }
     /** Resolve a clicked link within the existing project grant, never via an external intent. */
+    synchronized InputStream artifact(String path)throws IOException{
+        File direct=directDirectory();
+        if(direct!=null)dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct,path);
+        if(generalSelected())return new FileInputStream(local(path));
+        Node node=resolve(path);
+        InputStream in=context.getContentResolver().openInputStream(node.uri);
+        if(in==null)throw new FileNotFoundException(path);
+        return in;
+    }
     synchronized JSONObject localLink(String value) throws Exception {
         requireWorkspaceAvailable();
         String path = dev.mobilecodex.app.core.LocalFileLink.relative(value,directDirectory());
@@ -481,7 +490,7 @@ public final class DocumentStore {
             if(direct!=null) dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct,path);
             directory=resolve(path).directory();
         }
-        if(!directory&&!dev.mobilecodex.app.core.LocalFileLink.viewable(path))
+        if(!directory&&Artifacts.kind(path).equals("Other"))
             throw new IOException(t("이 파일 형식은 직접 열 수 없습니다."));
         return obj("path",path,"directory",directory);
     }

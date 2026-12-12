@@ -1,70 +1,117 @@
 package dev.mobilecodex.app;
 
-import java.util.List;
-import org.json.JSONObject;
+import java.util.*;
+import java.io.IOException;
+import org.json.*;
 import static dev.mobilecodex.app.core.Json.obj;
 
-/** Finite batches. Only the user's choice, never generated text, selects a managed plan. */
+/** Finite batches. Model output cannot authorize extra work beyond the user's budget. */
 final class TeamPlan {
     private record Phase(String name, List<String> members, String instruction) {}
-    private final List<Phase> phases;
-    private final String mode;
+    private final List<Phase> phases = new ArrayList<>();
+    final String mode, lead, profile;
+    final JSONObject settings;
+    final int ceiling;
     private final boolean code;
-    private int at;
-    private int calls;
+    private int at, calls;
     private final int limit;
-    boolean truncated;
-    String reportId = "";
-    boolean reporting() { return managed() && at == phases.size()-1; }
+    private final Set<String> passed=new HashSet<>(), seen=new HashSet<>();
+    final Map<String,String> direction=new HashMap<>();
+    final Set<String> paused=new LinkedHashSet<>();
+    boolean truncated, rejected;
+    String reportId="", reason="";
+    boolean reporting() { return managed() && at==phases.size()-1; }
+    boolean auto(){return mode.equals("auto");}
+    boolean fixed(){return managed()||auto();}
+    boolean managed(){return !phases.isEmpty();}
+    boolean exhausted(){return calls>=limit;}
+    void stop(String why){truncated=true;reason=why;}
 
-    TeamPlan(JSONObject options, List<String> team) {
-        mode = options == null ? "chat" : options.optString("mode","chat");
-        code = options != null && options.optBoolean("code");
-        List<String> peers = team.subList(1, team.size());
-        List<String> lead = List.of("codex");
-        Phase report = new Phase("Final report", lead,
-            "Consolidate the work into one self-contained deliverable. Verify material claims, resolve disagreements with evidence, flag unknowns and missing responses. Include any actual file paths, test results and remaining work. Do not claim unverified changes.");
-        Phase independent = new Phase("Independent answers",team,
-            "Independently propose a solution with evidence and assumptions. Do not edit files during this phase.");
-        phases = switch(mode) {
-            case "manager" -> List.of(
-                new Phase("Delegating",lead,"Act as project manager. Give each of "+String.join(", ",peers)+" one distinct named assignment and acceptance criteria. Provide the essential context from attachments. Only plan in this turn."),
-                new Phase("Assignments",peers,"Complete your named assignment from the manager. Report evidence and any blockers. Respect the user's scope."),
-                report);
-            case "review" -> List.of(
-                new Phase("Draft",lead,"Prepare a concrete draft for independent review. Explain assumptions and checks. Defer edits until final delivery."),
-                new Phase("Peer review",peers,"Independently review the draft for mistakes and omissions. Rank issues, give evidence and suggest corrections. Do not edit files."),
-                report);
-            case "consensus" -> List.of(independent,
-                new Phase("Reconciliation",team,"Read the other proposals. Test the strongest disagreement, revise your position if warranted and state any remaining dissent. Do not edit files."), report);
-            case "chat" -> List.of();
-            default -> throw new IllegalArgumentException("Unknown team workflow");
-        };
-        if (managed() && peers.isEmpty()) throw new IllegalArgumentException("Invite a teammate before starting a workflow.");
-        limit = managed() ? phases.stream().mapToInt(p -> p.members.size()).sum() :
-            Math.min(16,Math.max(team.size(), options == null ? 6 : options.optInt("limit",6)));
+    TeamPlan(JSONObject options,List<String> team){
+        settings=options==null?new JSONObject():options;
+        mode=settings.optString("mode","chat");
+        code=settings.optBoolean("code");
+        profile=settings.optString("profile","balanced");
+        ceiling=Math.min(100,Math.max(1,settings.optInt("ceiling",100)));
+        lead=settings.optString("leader","codex");
+        if(!team.contains(lead))throw new IllegalArgumentException("Invite the selected lead first.");
+        List<String> peers=new ArrayList<>(team);peers.remove(lead);
+        List<String> primary=List.of(lead);
+        Phase independent=new Phase("Independent answers",team,"Work independently on the original request. State assumptions and evidence. Do not edit files.");
+        Phase draft=new Phase("Draft",primary,"Prepare a concrete draft for review. Explain assumptions and checks. Defer edits until delivery.");
+        Phase report=new Phase("Final report",primary,"Consolidate into one self-contained deliverable. Verify material claims, resolve disagreements with evidence and flag unknowns. Include actual file paths, test results and remaining work. Never claim unverified changes.");
+        switch(mode){
+            case "manager","hierarchy" -> {
+                phases.add(new Phase("Delegating",primary,"As project manager give each of "+String.join(", ",peers)+" one distinct named assignment and acceptance criteria. Summarize attachment context. Only plan this turn."));
+                if(mode.equals("hierarchy") && peers.size()>1) {
+                    phases.add(new Phase("Subtasks",List.of(peers.get(0)),"Break down the manager's plan into named subtasks for "+String.join(", ",peers)+". Specify how to verify them."));
+                }
+                phases.add(new Phase("Assignments",peers,"Complete your named assignment. Report evidence and blockers. Respect the user's scope."));
+            }
+            case "review","devil","gate" -> {
+                phases.add(draft);
+                phases.add(switch(mode){
+                    case "devil" -> new Phase("Devil’s advocate",peers,"Stress-test the draft. Find the strongest counterexample, failure scenarios and invalid assumptions. Do not edit files.");
+                    case "gate" -> new Phase("Approval gate",peers,"Independently verify the draft against the original request. Do not edit files. Begin with a line containing only PASS if acceptable or FAIL if any material problem remains. Give evidence.");
+                    default -> new Phase("Peer review",peers,"Independently review the draft for mistakes and omissions. Rank issues, give evidence and suggest corrections. Do not edit files.");
+                });
+            }
+            case "consensus","blind","debate" -> {
+                phases.add(independent);
+                int rounds=mode.equals("blind")?0:mode.equals("debate")?Math.max(1,Math.min(4,settings.optInt("rounds",2))):1;
+                for(int i=1;i<=rounds;i++) phases.add(new Phase(mode.equals("debate")?"Debate "+i:"Reconciliation",team,
+                    "Compare the other proposals. Test the strongest disagreement, revise your position if warranted and state remaining dissent. Do not edit files. Begin with AGREED on its own line only when the team agrees."));
+            }
+            case "chat","auto" -> {}
+            default -> throw new IllegalArgumentException("Unknown workflow");
+        }
+        if(managed()){
+            if(peers.isEmpty())throw new IllegalArgumentException("Invite a teammate before starting a workflow.");
+            phases.add(report);
+        }
+        int needed=phases.stream().mapToInt(p->p.members.size()).sum();
+        limit=Math.min(20,Math.max(1,settings.optInt("budget",managed()?needed:settings.optInt("limit",6))));
+        if(needed>limit)throw new IllegalArgumentException("This workflow needs "+needed+" calls. Increase the budget or select a shorter workflow.");
     }
-
-    boolean managed() { return !phases.isEmpty(); }
-    List<String> batch() { return phases.get(at).members; }
-    boolean advance() {
-        if (at + 1 >= phases.size()) return false;
-        at++;
-        return true;
+    List<String> batch(){return phases.get(at).members;}
+    void answer(String id,String message,String messageId){
+        if(reporting() && lead.equals(id) && !message.isBlank()) reportId=messageId;
+        String first=message.strip().split("\\R",2)[0].trim();
+        if(mode.equals("gate") && at==1 && first.equals("PASS"))passed.add(id);
+        if(mode.equals("debate") && at>0 && first.equals("AGREED"))passed.add(id);
     }
-    boolean reserve() {
-        if (calls >= limit) { truncated = true; return false; }
-        calls++;
-        return true;
+    boolean repeated(String id,String reply) {
+        String clean=reply.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);
+        if(clean.length()<18)return false;
+        if(seen.add(id+"\n"+clean))return false;
+        stop("Repeated handoff stopped");return true;
     }
-    String instruction(String agent) {
-        String result = code ? "\n[Code Mode] Inspect the project and follow its conventions. For requested edits use minimal changes, run relevant checks if permitted and report the diff and test outcome. Never raise permissions." : "";
-        if (managed()) result += "\n[Ensemble • "+phases.get(at).name+" • "+agent+"] "+
-            phases.get(at).instruction+" The app schedules all turns. Do not summon agents. Respond in the user's language.";
+    boolean advance(){
+        if(truncated||at+1>=phases.size())return false;
+        if(mode.equals("gate") && at==1 && !passed.containsAll(batch())){
+            rejected=true;reason="Reviewers did not all approve the draft";return false;
+        }
+        if(mode.equals("debate") && at>0 && passed.containsAll(batch()))at=phases.size()-1;
+        else at++;
+        passed.clear(); return true;
+    }
+    boolean reserve(){
+        if(exhausted()){stop("Call budget reached");return false;}
+        calls++;return true;
+    }
+    String instruction(String id){
+        String result=code?"\n[Code Mode] Inspect the project and follow its conventions. Use minimal changes, run relevant checks if permitted and report the diff and test outcome. Never raise permissions.":"";
+        if(managed())result+="\n[Ensemble • "+phases.get(at).name+" • "+id+"] "+phases.get(at).instruction+" The app schedules turns. Do not summon agents. Respond in the user's language.";
+        if(auto())result+="\n[Auto] You own this request. Answer directly without summoning other agents.";
+        if(profile.equals("economy"))result+="\nPrefer a concise answer and avoid unnecessary tools.";
+        if(profile.equals("speed"))result+="\nPrioritize the quickest verifiable solution.";
+        if(profile.equals("deep"))result+="\nCheck assumptions and independently verify the result before concluding.";
+        if(direction.containsKey(id))result+="\nUser redirection for this turn: "+direction.get(id);
         return result;
     }
-    JSONObject view(String status) {
-        return obj("mode",mode,"code",code,"status",status,"stage",managed()?phases.get(at).name:"Discussion",
-            "step",at+1,"steps",phases.size(),"calls",calls,"limit",limit,"truncated",truncated,"reportId",reportId);
+    JSONObject view(String status){
+        return obj("mode",mode,"code",code,"status",status,"stage",managed()?phases.get(at).name:auto()?"Automatic routing":"Discussion",
+            "step",at+1,"steps",phases.size(),"calls",calls,"limit",limit,"truncated",truncated,"reportId",reportId,"reason",reason,
+            "leader",lead,"paused",new JSONArray(paused),"redirected",new JSONArray(direction.keySet()));
     }
 }

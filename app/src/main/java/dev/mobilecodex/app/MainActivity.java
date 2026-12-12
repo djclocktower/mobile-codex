@@ -74,6 +74,28 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     static final String HOST = "appassets.androidplatform.net";
     private static final int PICK_FOLDER = 31, EXPORT_RECOVERY = 32, IMPORT_SKILL = 33, EXPORT_IMAGE = 34, PICK_ATTACHMENTS = 35, EXPORT_ATTACHMENT = 36, INSTALL_UPDATE = 37, PICK_CHARACTERS = 38;
+    private File exportZip;
+    private String zipRequest;
+    private boolean onFileDrop(android.view.View view,android.view.DragEvent drag){
+        if(drag.getAction()==android.view.DragEvent.ACTION_DRAG_STARTED)return drag.getClipDescription()!=null&&drag.getLocalState()==null;
+        if(drag.getAction()!=android.view.DragEvent.ACTION_DROP)return true;
+        ClipData items=drag.getClipData();
+        if(items==null)return false;
+        android.view.DragAndDropPermissions lease=requestDragAndDropPermissions(drag);
+        engine.io.execute(()->{
+            org.json.JSONArray added=new org.json.JSONArray(),errors=new org.json.JSONArray();
+            try{
+                String scope=engine.currentDraft();
+                for(int i=0;i<Math.min(12,items.getItemCount());i++){
+                    Uri uri=items.getItemAt(i).getUri();
+                    if(uri==null||!"content".equals(uri.getScheme())||getPackageName().equals(uri.getAuthority()))continue;
+                    try{added.put(engine.attachments.importUri(uri));}catch(Exception e){errors.put(e.getMessage());}
+                }
+                if(added.length()>0||errors.length()>0)event("attachments.picked",obj("draftKey",scope,"attachments",added,"errors",errors));
+            }finally{if(lease!=null)lease.release();}
+        });
+        return true;
+    }
     private WebView web;
     private final ConsultationDispatch proConsultations = new ConsultationDispatch();
     private SafeWebViewLayout root;
@@ -138,6 +160,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         }
         dictation = new InlineDictation(this, value -> event("voice.state", value));
         web = new WebView(this);
+        web.setOnDragListener(this::onFileDrop);
         web.setBackgroundColor(Color.WHITE);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -466,6 +489,20 @@ public final class MainActivity extends Activity implements Engine.Ui {
     @SuppressLint("WrongConstant") // URI grant flags are explicitly masked to the two accepted constants.
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==41){
+            File file=exportZip;String id=zipRequest;exportZip=null;zipRequest=null;
+            if(file==null)return;
+            Uri target=result==RESULT_OK&&data!=null?data.getData():null;
+            engine.io.execute(()->{
+                try{
+                    if(target!=null)try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
+                        java.nio.file.Files.copy(file.toPath(),out);
+                    }
+                    respond(id,obj("saved",target!=null),null);
+                }catch(Exception e){respond(id,null,e);}finally{file.delete();}
+            });
+            return;
+        }
         if (request == IMPORT_PROJECTS || request == EXPORT_PROJECTS) {
             String id = pendingProjectRequest, cacheName = pendingProjectExport;
             pendingProjectRequest = null; pendingProjectExport = null;
@@ -874,6 +911,22 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 }
                 if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
                 if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
+                if(action.equals("ensemble.zip")){
+                    engine.io.execute(()->{
+                        try{
+                            if(!engine.documents.key().equals(parameters.getString("workspaceKey")))throw new java.io.IOException("Project changed.");
+                            File file=new Artifacts(MainActivity.this,engine.documents).zip();
+                            runOnUiThread(()->{
+                                try{
+                                    if(exportZip!=null)throw new java.io.IOException("Export already open.");
+                                    exportZip=file;zipRequest=id;
+                                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Ensemble-project.zip"),41);
+                                }catch(Exception e){if(exportZip==file)exportZip=null;file.delete();respond(id,null,e);}
+                            });
+                        }catch(Exception e){respond(id,null,e);}
+                    });return;
+                }
                 if (action.equals("ui.projects.exportFile")) {
                     String content = args.getString("content");
                     dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);

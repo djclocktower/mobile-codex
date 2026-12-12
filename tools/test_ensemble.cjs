@@ -43,7 +43,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       await click('#send');
       await page.waitForFunction(()=>window.__uiReviewCalls.some(c=>c.action==='chat.send'));
       const team=await page.evaluate(()=>window.__uiReviewCalls.find(c=>c.action==='chat.send').args.team);
-      assert.deepEqual(team,{mode:'manager',code:true,limit:6,warn:80});
+      assert.deepEqual(team,{mode:'manager',code:true,budget:6,warn:80,ceiling:85,weights:{claude:60,codex:20,gemini:20},profile:'balanced',leader:'codex',rounds:2,fallback:false});
       await page.evaluate(()=>{
         const s=window.UiReview.state;
         window.mobileCodexEvent('state',{...s,teamPlan:{mode:'manager',stage:'Delegating',calls:1,limit:4,status:'interrupted'}});
@@ -53,6 +53,57 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       assert.match(await page.inputValue('#prompt'),/Check the current files/);
       assert.equal(await page.evaluate(()=>window.__uiReviewCalls.filter(c=>c.action==='chat.send').length),1);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await close();
+      await page.evaluate(()=>{
+        const s=window.UiReview.state;
+        s.threadId='thread-a';s.teamPlan=null;
+        const base=window.Native.postMessage.bind(window.Native);
+        window.Native.postMessage=raw=>{
+          const m=JSON.parse(raw);
+          if(!m.action.startsWith('ensemble.'))return base(raw);
+          window.__uiReviewCalls.push(m);
+          const result={
+            'ensemble.tasks':{rows:[]},
+            'ensemble.notes':{rows:[]},
+            'ensemble.files':{files:[{path:'table.csv',name:'table.csv',type:'Table'}]},
+            'ensemble.preview':{type:'Table',text:'A,B\n"one,two",3'},
+          }[m.action]||{};
+          setTimeout(()=>window.mobileCodexEvent('response',{id:m.id,result}),0);
+        };
+        window.mobileCodexEvent('state',s);
+      });
+      await click('#ens-mode');
+      const rail=await page.locator('.ens-rail').boundingBox();
+      await page.mouse.move(rail.x+rail.width*.6,rail.y+21);
+      await page.mouse.down();await page.mouse.move(rail.x+rail.width*.7,rail.y+21);await page.mouse.up();
+      await page.getByLabel('Call budget').fill('3');
+      await page.getByLabel('Stop at reported usage').fill('72');
+      await page.getByText('Use Auto',{exact:true}).click();
+      const switchChat=id=>page.evaluate(threadId=>{
+        const s=window.UiReview.state;s.threadId=threadId;window.mobileCodexEvent('state',s);
+      },id);
+      await switchChat('thread-b');
+      assert.equal(await page.locator('#ens-mode').innerText(),'Chat');
+      await switchChat('thread-a');
+      assert.equal(await page.locator('#ens-mode').innerText(),'Auto');
+      await click('#ens-desk');
+      await page.getByText('+ New task').click();
+      await page.getByPlaceholder('What should the team do?').fill('Inspect the sample');
+      await page.getByText('Save draft',{exact:true}).click();
+      const task=await page.evaluate(()=>window.__uiReviewCalls.find(c=>c.action==='ensemble.tasks'&&c.args.action==='add').args);
+      assert.equal(task.team.ceiling,72);
+      assert.equal(task.team.budget,3);
+      assert.equal(task.expectedThreadId,'thread-a');
+      assert.deepEqual(task.team.weights,{claude:70,codex:10,gemini:20});
+      await page.locator('.ens-tabs').getByText('Memory').click();
+      await page.getByText('+ Add memory').click();
+      await page.getByPlaceholder('Save a fact, instruction or decision').fill('Review in millimeters');
+      await page.locator('#ens-sheet').getByText('Save',{exact:true}).click();
+      await page.waitForFunction(()=>window.__uiReviewCalls.some(c=>c.action==='ensemble.notes'&&c.args.text==='Review in millimeters'));
+      await page.locator('.ens-tabs').getByText('Files').click();
+      await page.locator('#ens-sheet .ens-row').filter({hasText:'table.csv'}).click();
+      assert.equal(await page.locator('#ens-sheet td').nth(2).innerText(),'one,two');
+      await close();
       console.log(width+'px passed');
     }
     assert.deepEqual(errors,[]);

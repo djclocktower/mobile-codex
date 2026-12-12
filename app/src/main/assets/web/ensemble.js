@@ -11,11 +11,17 @@
   const names={codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'};
   const modes={
     chat:['Chat','Everyone answers, or mention one agent. Follow-ups count toward the call limit.'],
-    manager:['Manager','Codex assigns work, teammates execute in parallel, then Codex delivers the report.'],
-    review:['Peer review','Codex drafts, teammates critique independently, then Codex revises.'],
-    consensus:['Consensus','Everyone proposes a solution and compares findings. Codex summarizes agreement and dissent.']
+    auto:['Auto','Route one plain request at a time using the split above, access and reported limits.'],
+    hierarchy:['Hierarchy','A lead delegates, one teammate breaks work into subtasks, then peers execute in parallel.'],
+    blind:['Blind review','Independent answers use the same starting context before the lead compares them.'],
+    devil:['Challenge','Teammates try to disprove the lead’s draft before revision.'],
+    debate:['Debate','Compare proposals until everyone signals agreement or the round limit is reached.'],
+    gate:['Quality gate','A final report requires every reviewer to pass the draft.'],
+    manager:['Manager','The lead assigns work, teammates execute in parallel, then the lead delivers the report.'],
+    review:['Peer review','The lead drafts, teammates critique independently, then the lead revises.'],
+    consensus:['Consensus','Everyone proposes a solution and compares findings. The lead summarizes agreement and dissent.']
   };
-  function init({getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings}) {
+  function init({call,openFile,prose,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings}) {
     const sheet=$('ens-sheet'), dialog=$('ensemble-dialog');
     let page='', scope='', prefs, signature='', modelKey='', refreshing=false, runningThread='';
     const peers=()=>agentUi?.agents()||[];
@@ -28,10 +34,10 @@
     };
     const dismiss=()=>{ if (dialog.open) close(dialog.id); };
     function go(id){dismiss(); $(id).click();}
-    const options=()=>({...prefs});
+    const options=()=>({...prefs,leader:roster().some(a=>a.id===prefs.leader)?prefs.leader:"codex"});
     function set(next) {
       prefs={...prefs,...next};
-      try { localStorage.setItem(scope,JSON.stringify(prefs)); } catch { toast('Could not save project preferences.'); }
+      try { localStorage.setItem(scope,JSON.stringify(prefs)); } catch { toast('Could not save chat preferences.'); }
       render();
     }
     function usage() {
@@ -42,38 +48,355 @@
           cap.state==='ready'?(cap.usage||[]).filter(r=>Number.isFinite(r.remainingPercent)&&(!Date.parse(r.resetsAt)||Date.parse(r.resetsAt)>Date.now()))
             .map(r=>({value:100-r.remainingPercent,label:r.label,reset:Date.parse(r.resetsAt)?new Date(r.resetsAt).toLocaleString():''})):[];
         const high=rows.sort((a,b)=>b.value-a.value)[0];
-        return {...a,used:high?Math.round(Math.min(100,Math.max(0,high.value))):null,window:high};
+        const observedAt=a.id==='codex'?state.quotaObserved:cap.usageUpdatedAt;
+        const stale=!observedAt||Date.now()-observedAt>300000;
+        return {...a,stale,used:high?Math.round(Math.min(100,Math.max(0,high.value))):null,window:high};
       });
     }
-    const calls=mode=>mode==='chat'?prefs.limit:mode==='consensus'?2*roster().length+1:roster().length+1;
+    const calls=mode=>roster().length*(mode==='consensus'?2:mode==='debate'?prefs.rounds+1:1)+1+(mode==='hierarchy'&&peers().length>1?1:0);
     function canSend() {
-      if (prefs.mode!=='chat' && !peers().length) {
+      if (['chat','auto'].includes(prefs.mode))return true;
+      if (!peers().length) {
         toast('Invite a teammate to run this workflow.'); go('composer-invite'); return false;
+      }
+      if(calls(prefs.mode)>prefs.budget){
+        toast('This workflow needs '+calls(prefs.mode)+' calls. Raise the budget or select a shorter workflow.');open('mode');return false;
       }
       return true;
     }
+    const heading=text=>make('h3',text), hint=text=>make('p',text);
+    const action=(text,fn)=>button(text,fn,'ens-action');
+    const field=(placeholder,type='text')=>{
+      const e=make(type==='area'?'textarea':'input');
+      if(type!=='area') e.type=type;
+      e.placeholder=placeholder;e.setAttribute('aria-label',placeholder);
+      return e;
+    };
+    function select(label,items,value,change){
+      const l=make('label',label),s=make('select');
+      s.setAttribute('aria-label',label);
+      for(const [v,text] of items)s.add(new Option(text,v));
+      s.value=value;s.onchange=()=>change(s.value);l.append(s);return l;
+    }
+    function toggle(label,value,change){
+      const l=make('label',label),box=field(label,'checkbox');
+      box.checked=value;box.onchange=()=>change(box.checked);l.append(box);return l;
+    }
+    function range(label,key,min,max,suffix){
+      const row=make('div',null,'ens-range'),value=make('strong'),input=field(label,'range');
+      input.min=min;input.max=max;input.value=prefs[key];
+      const paint=()=>value.textContent=input.value+suffix;
+      input.oninput=paint;input.onchange=()=>{set({[key]:Number(input.value)});if(key==='rounds')open('mode');};
+      paint();row.append(make('span',label),value,input);return row;
+    }
+    function mixer(){
+      const box=make('div',null,'ens-mixer'),rail=make('div',null,'ens-rail'),labels=make('div',null,'ens-labels');
+      const track=make('div',null,'ens-track');
+      rail.append(track);
+      let a=prefs.weights.claude,b=100-prefs.weights.gemini;
+      const parts=['Claude','Codex','Gemini'].map(n=>{const t=make('span',n);labels.append(t);return t;});
+      const knobs=['Claude share','Gemini share'].map((title,i)=>{
+        const k=make('button');k.type='button';k.setAttribute('role','slider');k.setAttribute('aria-label',title);
+        k.onkeydown=e=>{
+          if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+          e.preventDefault();move(i,(i?b:a)+(i?-1:1)*(['ArrowLeft','ArrowDown'].includes(e.key)?-1:1));save();
+        };
+        rail.append(k);return k;
+      });
+      function paint(){
+        parts.forEach((t,i)=>t.textContent=['Claude','Codex','Gemini'][i]+' '+[a,b-a,100-b][i]+'%');
+        track.style.background='linear-gradient(to right,#cf7252 '+a+'%,#339583 '+a+'% '+b+'%,#6988d5 '+b+'%)';
+        knobs.forEach((k,i)=>{
+          k.style.left=(i?b:a)+'%';k.setAttribute('aria-valuenow',i?100-b:a);
+          k.setAttribute('aria-valuemin',0);k.setAttribute('aria-valuemax',i?100-a:b);
+        });
+      }
+      function move(i,x){
+        if(i)b=Math.max(a,Math.min(100,x));else a=Math.min(b,Math.max(0,x));paint();
+      }
+      const save=()=>set({weights:{claude:a,codex:b-a,gemini:100-b}});
+      const point=e=>Math.round(100*(e.clientX-rail.getBoundingClientRect().left)/rail.clientWidth);
+      let active=-1;
+      rail.onpointerdown=e=>{
+        if(!e.isPrimary)return;
+        const x=point(e);
+        active=a===b?-2:knobs.includes(e.target)?knobs.indexOf(e.target):Math.abs(x-a)<Math.abs(x-b)?0:1;
+        rail.setPointerCapture(e.pointerId);
+        if(active!==-2)move(active,x);
+      };
+      rail.onpointermove=e=>{
+        if(!rail.hasPointerCapture(e.pointerId))return;
+        const x=point(e);if(active===-2)active=x<a?0:1;
+        move(active,x);
+      };
+      rail.onlostpointercapture=()=>{active=-1;save();};
+      paint();
+      box.append(labels,rail,hint('Auto assigns one eligible agent per plain request. Shares apply over time in this chat. Mentions pick recipients directly. Attachments and skills go to Codex.'));
+      return box;
+    }
+    function configure(){
+      sheet.append(heading('Auto workload'),mixer());
+      if(roster().length<3)sheet.append(hint('Invite Claude and Gemini to use all three shares. Missing shares are redistributed.'));
+      const shortcuts=make('div',null,'ens-controls');
+      shortcuts.append(action(prefs.mode==='auto'?'Auto selected':'Use Auto',()=>{set({mode:'auto'});dismiss();}),
+        action('60 / 20 / 20',()=>{set({weights:{claude:60,codex:20,gemini:20}});open('mode');}));
+      sheet.append(shortcuts,heading('Limits for each run'),range('Call budget','budget',1,20,' calls'),range('Stop at reported usage','ceiling',1,100,'%'),
+        range('Warn at','warn',1,100,'%'),hint('One call starts one agent turn. A single turn can cross the stop. If usage is stale or unavailable, only the call cap applies. Recurring tasks get a new budget each run.'),
+        toggle('Allow one quota fallback in Chat or Auto',prefs.fallback,v=>set({fallback:v})),
+        select('Effort profile',[['balanced','Manual'],['economy','Economy'],['speed','Performance'],['deep','Max intelligence']],prefs.profile,v=>set({profile:v})),
+        select('Workflow lead',roster().filter(a=>a.id!=='local').map(a=>[a.id,a.name]),prefs.leader,v=>set({leader:v})),
+        range('Debate rounds','rounds',1,4,''),heading('Team workflows'));
+      for(const [id,[name,description]] of Object.entries(modes)){
+        const row=button('',()=>{set({mode:id});dismiss();},'ens-row');
+        row.setAttribute('aria-pressed',String(prefs.mode===id));
+        const count=id==='auto'?'Weighted':id==='chat'?'Mentions':!peers().length?'Invite teammates':calls(id)+' calls';
+        row.append(make('strong',name),make('span',count),make('small',description));sheet.append(row);
+      }
+      sheet.append(hint('Team workflows use all invited participants. Choose Manual to keep your selected efforts. The other profiles use supported effort levels when available.'));
+    }
+    const observed=new Map();
+    function forecast(row){
+      if(row.used==null||row.stale)return '';
+      const key=JSON.stringify([getState().accounts?.find(a=>a.active)?.key,row.id,row.window.label,row.window.reset]);
+      const prev=observed.get(key);
+      if(!prev||row.used<prev.value){observed.set(key,{value:row.used,delta:0});return '';}
+      if(row.used>prev.value){prev.delta=row.used-prev.value;prev.value=row.used;}
+      return row.used<prefs.ceiling&&row.used+prev.delta>=prefs.ceiling?'Another increase like the last one (+'+prev.delta+'%) would hit your stop.':'';
+    }
+    function teamControls(a,plan){
+      const controls=make('div',null,'ens-controls'),paused=plan.paused?.includes(a.id);
+      const update=async patch=>{await rpc('agent',{id:a.id,...patch});toast('Applies on the next scheduled turn.');};
+      controls.append(action(paused?'Resume':'Hold next turn',()=>update({paused:!paused})),action(plan.redirected?.includes(a.id)?'Replace direction':'Redirect',()=>{
+        const note=field('Direction for '+a.name+'’s next turn','area');note.maxLength=2000;
+        controls.replaceChildren(note,action('Apply',async()=>{await update({text:note.value});open('board');}),action('Cancel',()=>open('board')));
+        note.focus();
+      }));
+      return controls;
+    }
+    const bind=()=>({workspaceKey:getState().workspace?.key||'',expectedThreadId:getState().threadId||''});
+    const rpc=(name,data={})=>call('ensemble.'+name,{...bind(),...data});
+    const date=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const controls=(...items)=>{const bar=make('div',null,'ens-controls');bar.append(...items);return bar;};
+    const tabs={tasks:'Tasks',notes:'Memory',files:'Files'};
+    let generation=0,revision,refreshTasks,fileQuery='',filter='';
+    function desk(key){
+      const bar=make('div',null,'ens-tabs');
+      for(const [id,label] of Object.entries(tabs)){
+        const b=button(label,()=>open(id));b.setAttribute('aria-pressed',String(id===key));bar.append(b);
+      }
+      sheet.append(bar);
+      const body=make('div',null,'ens-stack');sheet.append(body);
+      const token=++generation;
+      const fail=e=>{if(token===generation)body.replaceChildren(hint(e.message),action('Try again',()=>open(key)));};
+      if(key==='tasks')tasks(body,token).catch(fail);
+      if(key==='notes')notes(body).catch(fail);
+      if(key==='files')files(body).catch(fail);
+    }
+    async function tasks(body,token){
+      if(!getState().threadId){body.append(hint('Send a message to start a chat, then add tasks here.'));return;}
+      const list=make('div',null,'ens-stack');
+      const cap=field('Daily task calls','range'),daily=make('div',null,'ens-range'),used=make('strong');
+      cap.min=1;cap.max=60;
+      daily.append(make('span','Daily task calls'),used,cap);
+      let rows=[];
+      async function load(){
+        const result=await rpc('tasks',{action:'list'});
+        if(generation!==token)return;
+        rows=result.rows||[];list.replaceChildren();
+        cap.value=result.cap||12;
+        cap.oninput=()=>used.textContent=(result.used||0)+' / '+cap.value;
+        cap.oninput();
+        cap.onchange=()=>rpc('tasks',{action:'cap',value:Number(cap.value)}).catch(e=>{toast(e.message);refreshTasks();});
+        const durations=rows.filter(t=>t.elapsed&&t.done).map(t=>t.elapsed);
+        const avg=durations.reduce((a,b)=>a+b,0)/durations.length;
+        const lanes=make('div',null,'ens-lanes');
+        for(const [title,states] of [['To do',['draft','queued']],['Running',['running']],['Review',['paused','failed','stopped','interrupted','limited']],['Done',['completed']]]){
+          const items=rows.filter(t=>states.includes(t.status));
+          if(!items.length)continue;
+          const lane=make('div',null,'ens-stack');lane.append(heading(title+' · '+items.length));
+          for(const t of items){
+            const card=make('div',null,'ens-card'),buttons=controls();
+            const change=async cmd=>{await rpc('tasks',{id:t.id,action:cmd});await load();};
+            const dep=rows.find(d=>d.id===t.after);
+            card.append(make('strong',t.milestone||modes[t.team.mode]?.[0]||'Task'),hint(t.status+' · '+t.team.budget+' calls max'),make('p',t.text,'ens-body'));
+            if(dep)card.append(hint('After '+(dep.milestone||dep.text.slice(0,40))));
+            if(t.status==='queued')card.append(hint('Scheduled '+date(t.due)+(t.repeat?' · Every '+t.repeat/60+'h':'')));
+            if(t.note)card.append(hint(t.note));
+            if(t.status==='running'&&avg)card.append(hint('Estimated finish '+date(t.started+avg)+' based on past tasks'));
+            if(t.status==='running')buttons.append(action('Team controls',()=>open('board')));
+            else {
+              if(t.status==='queued')buttons.append(action('Pause',()=>change('pause')));
+              else buttons.append(action(t.status==='draft'?'Schedule':'Run now',()=>change(t.status==='draft'?'schedule':'queue')));
+              if(t.status!=='completed')buttons.append(action('Mark done',()=>change('done')));
+              buttons.append(action('Remove',()=>buttons.replaceChildren(action('Confirm removal',()=>change('remove')),action('Cancel',load))));
+            }
+            if(t.checkpoint)buttons.append(action('Branch before run',async()=>{
+              await call('chat.fork',{...bind(),id:getState().threadId,untilMessageId:t.checkpoint});dismiss();
+            }));
+            card.append(buttons);lane.append(card);
+          }
+          lanes.append(lane);
+        }
+        list.append(rows.length?lanes:hint('No tasks in this conversation.'));
+      }
+      function create(){
+        const text=field('What should the team do?','area'),milestone=field('Milestone (optional)'),due=field('Start time','datetime-local');
+        text.maxLength=6000;milestone.maxLength=100;
+        const args={after:'',repeat:0,retries:0,resumeQuota:false};
+        const save=async arm=>{
+          if(!text.value.trim())return toast('Enter a task.');
+          if(!canSend())return;
+          await rpc('tasks',{...args,action:'add',arm,text:text.value,milestone:milestone.value,due:due.value?new Date(due.value).getTime():0,
+            model:$('model').value,effort:$('effort').value,team:options()});open('tasks');
+        };
+        const l=make('label','Start');l.append(due);
+        body.replaceChildren(heading('New task'),hint(modes[prefs.mode][0]+' · '+prefs.budget+' calls max per run · stop at '+prefs.ceiling+'% when reported'),
+          text,milestone,l,select('After',[['','No dependency'],...rows.map(t=>[t.id,t.milestone||t.text.slice(0,32)])],'',v=>args.after=v),
+          select('Repeat',[[0,'Once'],[60,'Hourly'],[1440,'Daily'],[10080,'Weekly']],0,v=>args.repeat=+v),
+          select('Startup retries',[0,1,2,3].map(n=>[n,n]),0,v=>args.retries=+v),
+          toggle('Wait for a known quota reset',false,v=>args.resumeQuota=v),
+          hint('Blank start time means now. Scheduling allows automatic sends using the current team and access. Only startup failures are retried. Repeats run after successful completion.'),
+          controls(action('Schedule',()=>save(true)),action('Save draft',()=>save(false)),action('Cancel',()=>open('tasks'))));
+        text.focus();
+      }
+      revision=getState().taskRevision;
+      refreshTasks=()=>load().catch(e=>toast(e.message));
+      body.append(action('+ New task',create),daily,hint('This cap covers scheduled calls in this chat until local midnight.'),list,hint('Tasks run in the selected chat while the phone service is alive. Android may delay or stop them. Branching restores conversation history only. Review file changes separately.'));
+      await load();
+    }
+    async function notes(body){
+      const {rows=[]}=await rpc('notes');
+      const search=field('Search chats in this project','search'),results=make('div',null,'ens-stack');
+      const types={project:'Project',global:'All projects',decision:'Decision',claude:'Claude only',codex:'Codex only',gemini:'Gemini only'};
+      function edit(note={}){
+        let scope=note.scope||'project',enabled=note.enabled!==false;
+        const content=field('Save a fact, instruction or decision','area');content.value=note.text||'';content.maxLength=2000;
+        const save=async remove=>{await rpc('notes',{action:'edit',id:note.id||'',scope,enabled,text:content.value,remove});open('notes');};
+        body.replaceChildren(select('Share with',Object.entries(types),scope,v=>scope=v),content,toggle('Include in future prompts',enabled,v=>enabled=v),
+          controls(action('Save',()=>save(false)),action('Cancel',()=>open('notes'))));
+        if(note.id)body.append(action('Delete note',()=>save(true)));
+        content.focus();
+      }
+      const find=async()=>{
+        if(!search.value.trim())return;
+        const {matches=[]}=await rpc('notes',{query:search.value});
+        results.replaceChildren(hint(matches.length?'Tap an excerpt to save a reference.':'No matches.'));
+        for(const hit of matches){
+          const row=button('',()=>edit({text:'From '+hit.title+'\n'+hit.text}),'ens-row');
+          row.append(make('strong',hit.title),make('small',hit.text));results.append(row);
+        }
+      };
+      search.onkeydown=e=>{if(e.key==='Enter')find().catch(e=>toast(e.message));};
+      body.append(action('+ Add memory',()=>edit()),hint('Enabled notes go to the selected models. Agent notes stay in this project. Newest notes fit first, up to about 6,000 characters. Replies can share details with teammates.'),
+        search,action('Find references',find),results);
+      for(const decisions of [true,false]){
+        const matches=rows.filter(n=>(n.scope==='decision')===decisions);
+        if(matches.length)body.append(heading(decisions?'Decision history':'Saved memory'));
+        for(const n of matches){
+          const row=button('',()=>edit(n),'ens-row');row.append(make('strong',types[n.scope]),make('span',n.enabled?date(n.time):'Off'),make('small',n.text));body.append(row);
+        }
+      }
+    }
+    async function files(body){
+      const query=field('Search names or small text files','search'),list=make('div',null,'ens-stack');
+      query.value=fileQuery;
+      const search=async()=>{
+        fileQuery=query.value;list.replaceChildren(hint('Looking through the project…'));
+        const {files=[],limited}=await rpc('files',{query:fileQuery});
+        const groups=[...new Set(files.map(f=>f.type))].sort();
+        if(!groups.includes(filter))filter='';
+        const draw=()=>{
+          list.replaceChildren(select('Group',[['','All types'],...groups.map(t=>[t,t])],filter,v=>{filter=v;draw();}));
+          if(limited)list.append(hint('Partial results. Search covers up to 1,500 entries and 150 small text files.'));
+          if(!files.length)list.append(hint('No matching files in this folder.'));
+          for(const f of files.filter(f=>!filter||f.type===filter).sort((a,b)=>b.modified-a.modified)){
+            const row=button('',()=>preview(f.path),'ens-row');
+            row.append(make('strong',f.name),make('span',f.type),make('small',f.path+(f.modified?' · '+date(f.modified):'')));list.append(row);
+          }
+        };draw();
+      };
+      query.onkeydown=e=>{if(e.key==='Enter')search().catch(e=>toast(e.message));};
+      const exportZip=async()=>{const result=await rpc('zip');if(result.saved)toast('Project ZIP saved.');};
+      body.append(query,controls(action('Search',search),action('Folder',()=>go('files-toggle')),action('Export ZIP',exportZip)),hint('Export includes visible project files, up to 256 MiB. Hidden files, node_modules and common key files are skipped. Check for private content before sharing. Drop files into the chat to attach them.'),list);
+      await search();
+    }
+    function grid(rows){
+      const wrap=make('div',null,'ens-scroll'),table=make('table');
+      for(const row of rows.slice(0,100)){
+        const tr=make('tr');for(const cell of row.slice(0,30))tr.append(make('td',cell??''));table.append(tr);
+      }
+      wrap.append(table);return wrap;
+    }
+    function workbook(data){
+      const parse=xml=>new DOMParser().parseFromString(xml,'application/xml');
+      const strings=data.strings?[...parse(data.strings).querySelectorAll('si')].map(n=>n.textContent):[];
+      return [...parse(data.sheet).querySelectorAll('row')].slice(0,100).map(row=>{
+        const values=[];
+        for(const c of row.querySelectorAll('c')){
+          const letters=c.getAttribute('r')?.match(/^[A-Z]+/)?.[0];
+          const col=letters?[...letters].reduce((acc,ch)=>acc*26+ch.charCodeAt(0)-64,0)-1:values.length;
+          if(col>=30)continue;
+          const v=c.querySelector('v')?.textContent||'';
+          values[col]=c.getAttribute('t')==='s'?strings[Number(v)]:c.querySelector('is')?.textContent||v;
+        }
+        return values;
+      });
+    }
+    function tableRows(text,sep){
+      const rows=[];let row=[],v='',quoted=false;
+      for(let i=0;i<=text.length&&rows.length<100;i++){
+        const c=text[i];
+        if(i===text.length||(!quoted&&(c==='\n'||c===sep))){
+          if(row.length<30)row.push(v);v='';
+          if(c!==sep){rows.push(row);row=[];}
+        }else if(c==='"'){
+          if(quoted&&text[i+1]==='"'){i++;v+='"';}else quoted=!quoted;
+        }else if(c!=='\r')v+=c;
+      }
+      return rows;
+    }
+    async function preview(path,number=0,compare=''){
+      page='preview';const token=++generation;
+      $('ens-heading').textContent='Preview';show(dialog.id);
+      const back=action('Project files',()=>open('files'));
+      sheet.replaceChildren(back,heading(path),hint('Opening…'));
+      try{
+        const data=await rpc('preview',{path,page:number,compare});
+        if(token!==generation)return;
+        sheet.replaceChildren(back,heading(path));
+        if(data.image){
+          const img=make('img');img.alt=path;img.src=data.image;sheet.append(img);
+          if(data.pages>1){
+            const prev=action('Previous',()=>preview(path,number-1)),next=action('Next',()=>preview(path,number+1));
+            prev.disabled=!number;next.disabled=number+1>=data.pages;sheet.append(controls(prev,hint((number+1)+' / '+data.pages),next));
+          }
+        }else if(data.type==='Workbook'||data.type==='Table'){
+          sheet.append(hint('First sheet · up to 100 rows and 30 columns · stored values'),grid(data.type==='Workbook'?workbook(data):tableRows(data.text,path.endsWith('.tsv')?'\t':',')));
+        }else if(data.type==='Markdown'){
+          const body=make('div',null,'ens-prose');prose(body,data.text,'preview',true);sheet.append(body);
+        }else sheet.append(make('pre',data.text));
+        if(data.text!=null){
+          sheet.insertBefore(action('Open editor',()=>{dismiss();return openFile(path);}),sheet.children[2]);
+          if(data.versions?.length){
+            sheet.insertBefore(select('Compare snapshot',[['','Choose…'],...data.versions.map(f=>[f.id,date(f.time)])],compare,id=>preview(path,0,id)),sheet.children[3]);
+          }
+          if(data.old!=null){
+            const before=data.old.split('\n'),after=data.text.split('\n'),changes=[['Line','Earlier','Current']];
+            let count=0;
+            for(let i=0;i<Math.max(before.length,after.length);i++)if(before[i]!==after[i]&&++count<100)changes.push([i+1,before[i],after[i]]);
+            sheet.insertBefore(grid(changes),sheet.children[4]);if(count>=100)sheet.insertBefore(hint('First 99 differing lines'),sheet.children[4]);
+          }
+          sheet.append(hint('Up to five prior text previews are retained locally. History covers versions opened here.'));
+        }
+      }catch(e){if(token===generation)sheet.replaceChildren(back,hint(e.message));}
+    }
     function open(key) {
-      page=key;
-      $('ens-heading').textContent={board:'Team activity',projects:'Projects',mode:'Workflow',models:'Models & effort'}[key];
+      generation++;refreshTasks=null;page=key;
+      $('ens-heading').textContent=tabs[key]||{board:'Team activity',projects:'Projects',mode:'Workflow',models:'Models & effort'}[key];
       sheet.replaceChildren();
-      if(key==='mode') {
-        for(const [id,[name,description]] of Object.entries(modes)){
-          const row=button('',()=>{set({mode:id});dismiss();},'ens-row');
-          const chosen=prefs.mode===id;
-          row.setAttribute('aria-pressed',String(chosen));
-          const count=id!=='chat'&&!peers().length?'Invite teammates':(id==='chat'?'Up to ':'')+calls(id)+' calls';
-          row.append(make('strong',name),make('span',count),make('small',description));
-          sheet.append(row);
-        }
-        sheet.append(make('p','Managed workflows include all invited agents. Chat respects individual mentions. Each call can use a different amount of your plan.'));
-        for(const [label,key,choices] of [['Chat call limit','limit',[4,6,8,12,16]],['Warn at usage','warn',[60,70,80,90,95]]]){
-          const field=make('label',label), select=make('select');
-          for(const n of choices) select.add(new Option(n+(key==='warn'?'%':''),n));
-          select.value=prefs[key];
-          select.onchange=()=>{set({[key]:Number(select.value)});open('mode');};
-          field.append(select); sheet.append(field);
-        }
-        sheet.append(make('p','Saved for '+(getState().workspace?.name||'general chats')+' on this phone.'));
+      if(tabs[key])desk(key);
+      else if(key==='mode') {
+        configure();
       } else if(key==='projects') {
         sheet.append(button('+  New project',()=>go('add-project'),'ens-action'));
         for(const p of getState().projects||[]){
@@ -83,13 +406,13 @@
           sheet.append(b);
         }
         sheet.append(button('New general chat',()=>{dismiss();return newChat('');},'ens-action'));
-        sheet.append(make('p','Each project keeps its own chats, folder, workflow, Code Mode and usage warning preferences.'));
+        sheet.append(make('p','Projects share a folder and memory. Each conversation keeps its own workload and usage controls.'));
       } else if(key==='models') {
         modelKey='';drawModels();
       } else {
         signature='';drawBoard();
       }
-      show(dialog.id);sheet.scrollTop=0;
+      show(dialog.id);sheet.scrollTop=0;dialog.scrollTop=0;
     }
     function drawModels() {
       const key=JSON.stringify([roster(),roster().map(a=>agentUi.cap(a.id).models),$('model').value,$('effort').value,getState().busy,getState().models]);
@@ -124,6 +447,8 @@
       const top=sheet.scrollTop;sheet.replaceChildren();
       if(plan) {
         sheet.append(make('h3',modes[plan.mode]?.[0]+' · '+plan.status),make('p',plan.stage+' · '+plan.calls+' / '+plan.limit+' calls'));
+        if(plan.reason)sheet.append(hint(plan.reason));
+        if(plan.status==='running')sheet.append(hint('Hold and redirect apply before the next turn. Other participants can answer while someone is on hold.'));
         if (['interrupted','failed','stopped','limited'].includes(plan.status)&&!s.busy) {
           sheet.append(button('Prepare recovery message',()=>{
             dismiss();
@@ -150,8 +475,11 @@
         if(a.used!=null){
           const meter=make('progress');meter.max=100;meter.value=a.used;meter.setAttribute('aria-label',a.name+' usage');
           row.classList.toggle('ens-high',a.used>=prefs.warn);
-          row.append(meter,make('small',a.used+'% used · '+(a.window.label||'Limit')+(a.window.reset?' · Resets '+a.window.reset:'')));
+          row.append(meter,make('small',a.used+'% used · '+(a.stale?'Refresh needed · ':'')+(a.window.label||'Limit')+(a.window.reset?' · Resets '+a.window.reset:'')));
         } else row.append(make('small','Usage unavailable'));
+        const warning=forecast(a);
+        if(warning)row.append(make('small',warning));
+        if(plan?.status==='running')row.append(teamControls(a,plan));
         sheet.append(row);
       }
       const refreshBtn=button(refreshing?'Checking…':'Refresh limits',async()=>{
@@ -167,13 +495,19 @@
       sheet.scrollTop=top;
     }
     function render(){
-      const s=getState(), next='ensemble:v1:'+JSON.stringify([s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||'']);
+      const s=getState(), keys=[s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||''];
+      const next='ensemble:v2:'+JSON.stringify([...keys,s.threadId||'']);
       if (next!==scope){
-        scope=next;
-        let v;
-        try { v=JSON.parse(localStorage.getItem(scope)); }catch{}
-        prefs={mode:Object.hasOwn(modes,v?.mode)?v.mode:'chat',limit:[4,6,8,12,16].includes(v?.limit)?v.limit:6,warn:[60,70,80,90,95].includes(v?.warn)?v.warn:80,code:v?.code===true};
+        if(scope&&dialog.open)dismiss();
+        if(peers().length&&!s.agentProviders?.length&&!s.busy)agentUi.refreshProviders().catch(()=>{});
+        scope=next;generation++;fileQuery='';filter='';
+        let v,legacy;
+        try {v=JSON.parse(localStorage.getItem(scope));legacy=JSON.parse(localStorage.getItem('ensemble:v1:'+JSON.stringify(keys)));}catch{}
+        v=v||s.teamSettings||legacy||{};
+        prefs={mode:modes[v.mode]?v.mode:'chat',budget:v.budget||v.limit||6,warn:v.warn||80,ceiling:v.ceiling||85,code:v.code===true,
+          weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',leader:v.leader||'codex',rounds:v.rounds||2,fallback:v.fallback===true};
       }
+      if(dialog.open&&page==='tasks'&&refreshTasks&&revision!==s.taskRevision){revision=s.taskRevision;refreshTasks();}
       $('ens-count').textContent='Team · '+roster().length;
       $('ens-code').setAttribute('aria-pressed',String(prefs.code));
       $('ens-tools').hidden=!prefs.code;
@@ -181,12 +515,12 @@
       $('prompt').placeholder=prefs.code?'Describe a change…':peers().length?'Message the team…':'Message Codex…';
       $('welcome-title').textContent=prefs.code?'What shall we build?':'What shall we work on?';
       $('welcome-description').textContent=prefs.code?'Inspect files, run checks and review changes.':peers().length?roster().map(a=>a.name).join('  ·  '):'Choose a project or invite your team.';
-      const high=usage().filter(a=>a.used!=null&&a.used>=prefs.warn);
+      const high=usage().filter(a=>forecast(a)||a.used!=null&&a.used>=Math.min(prefs.warn,prefs.ceiling));
       const warning=$('ens-warning');
       warning.hidden=!high.length;
-      warning.textContent=high.map(a=>a.name+' '+a.used+'% used').join(' · ')+'   ›';
+      warning.textContent=high.map(a=>a.name+' '+a.used+'% used'+(a.stale?' · refresh':a.used>=prefs.ceiling?' · stop':forecast(a)?' · near stop':'')).join(' · ')+'   ›';
       const plan=s.teamPlan, bar=$('ens-progress');
-      bar.hidden=!plan || (plan.status==='completed'&&plan.mode==='chat');
+      bar.hidden=!plan || (plan.status==='completed'&&['chat','auto'].includes(plan.mode));
       if (plan) bar.textContent=(plan.status==='running'?plan.stage:plan.status==='completed'?'Report ready':plan.status)+' · '+plan.calls+'/'+plan.limit+' calls  ›';
       if (s.agentRun) runningThread=s.threadId;
       else if (runningThread && !s.busy) {
@@ -198,11 +532,11 @@
       if(dialog.open&&page==='board')drawBoard();
       if(dialog.open&&page==='models')drawModels();
     }
-    for (const [id,key] of Object.entries({mode:'mode',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
+    for (const [id,key] of Object.entries({desk:'tasks',mode:'mode',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
     $('ens-code').onclick=()=>set({code:!prefs.code});
     $('ens-invite').onclick=()=>go('composer-invite');
     $('ens-tools').onclick=e=>{const id=e.target.dataset.tool;if(id==='model-picker-permissions')show('options-dialog');else if(id)go(id);};
-    return {options,canSend,render};
+    return {options,canSend,render,preview};
   }
   window.Ensemble={init};
 })();

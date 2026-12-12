@@ -221,7 +221,7 @@ public final class Engine {
         String current = "", model = "", effort = "", codexCursor = "", writer = "";
         JSONArray invitedImages;
         final Set<String> attempted=new LinkedHashSet<>();
-        boolean quotaEnabled,delegationUsed,codexSideEffectsPossible;
+        boolean quotaEnabled,delegationUsed,codexSideEffectsPossible,heldPhase;
         int quotaThreshold=10;
         String quotaAccount="",delegatedSource="",delegatedTarget="",delegationReason="",delegationProgress="";
         String rootText="",initialServiceTier;
@@ -262,7 +262,224 @@ public final class Engine {
         DelegationGate(String code, String message) { super(message); this.code = code; }
     }
 
+    String currentDraft(){return array(documents.key(),threadId.isEmpty()?"new":threadId).toString().replace("\\/","/");}
+    private final Notebook notebook;
+    private volatile ScheduledFuture<?> taskTimer;
+    private String runningCard="";
+    private long boardVersion,checkedScheduledUsage;
+    private boolean checkingScheduledUsage;
+    private int scheduledUsed(){
+        return active!=null&&java.time.LocalDate.now().toString().equals(active.optString("boardDate"))?active.optInt("boardUsed"):0;
+    }
+    private boolean debitScheduledCall(GroupRun run,JSONObject owner){
+        if(runningCard.isEmpty())return true;
+        int used=scheduledUsed();
+        if(active!=owner||used>=owner.optInt("boardCap",12)){run.plan.stop("Daily task budget reached");return false;}
+        try{
+            owner.put("boardDate",java.time.LocalDate.now().toString()).put("boardUsed",used+1);
+            boardVersion++;
+            persistSessions(sessions);
+            return true;
+        }catch(Exception e){run.plan.stop("Unable to record the scheduled call");return false;}
+    }
+    private boolean refreshingScheduledUsage(long now)throws Exception{
+        if(checkingScheduledUsage&&now-checkedScheduledUsage<120000)return true;
+        if(testTransport!=null||now-checkedScheduledUsage<60000)return false;
+        checkedScheduledUsage=now;
+        readRateLimits();
+        if(account.length()==0)throw new IOException("Sign in before running tasks.");
+        if(!AgentGroup.grouped(active))return false;
+        checkingScheduledUsage=true;
+        try{
+            agentRequest("agents.providers.check",obj("force",true),(result,error)->io.execute(()->{
+                checkingScheduledUsage=false;
+                if(error==null&&result!=null)mergeAgentProviders(result.optJSONArray("providers"));
+                publish();tickBoard();
+            }));
+        }catch(Exception e){checkingScheduledUsage=false;throw e;}
+        return true;
+    }
+    private String memory(TeamPlan plan,String id)throws Exception{
+        if(!plan.settings.has("budget"))return "";
+        return Notebook.context(notebook.list(accountProfiles.activeKey(),documents.key()),id);
+    }
+    private String profiledEffort(TeamPlan plan,String provider,String model,String current){
+        if(plan.profile.equals("balanced"))return current;
+        JSONArray catalog=models;
+        if(!provider.equals("codex")){
+            catalog=null;
+            for(int i=0;i<agentProviders.length();i++){
+                JSONObject cap=agentProviders.optJSONObject(i);
+                if(cap!=null&&provider.equals(cap.optString("id")))catalog=cap.optJSONArray("models");
+            }
+        }
+        for(int i=0;catalog!=null&&i<catalog.length();i++){
+            JSONObject row=catalog.optJSONObject(i);
+            if(row!=null&&model.equals(row.optString("model",row.optString("id"))))
+                return Workload.effort(plan.profile,current,row.optJSONArray(provider.equals("codex")?"supportedReasoningEfforts":"efforts"));
+        }
+        return current;
+    }
+    private boolean overLimit(TeamPlan plan,JSONObject owner,String id){
+        if(!plan.settings.has("ceiling"))return false;
+        QuotaDelegation.Peer peer=quotaPeer(owner,id);
+        return peer!=null&&Double.isFinite(peer.remaining())&&100-peer.remaining()>=plan.ceiling;
+    }
+    private Set<String> candidates(JSONObject owner,TeamPlan plan,boolean ignoreLimit){
+        Set<String> eligible=new LinkedHashSet<>();
+        for(String id:AgentGroup.participants(owner)){
+            QuotaDelegation.Peer peer=quotaPeer(owner,id);
+            if(peer==null||!peer.available()||(!ignoreLimit&&overLimit(plan,owner,id)))continue;
+            if(plan.settings.optBoolean("code")&&peer.access()==0)continue;
+            if(!ignoreLimit&&!runningCard.isEmpty()){
+                JSONObject card=TaskBoard.find(owner,runningCard);
+                if(card!=null&&card.optBoolean("waitingReset")&&!Double.isFinite(peer.remaining()))continue;
+            }
+            eligible.add(id);
+        }
+        return eligible;
+    }
+    private String taskLock(){
+        return array(accountProfiles.activeKey(),documents.key(),permissionMode,approvalMode,agentsView()).toString();
+    }
+    private JSONObject boardAction(JSONObject args)throws Exception{
+        requireChatScope(args);
+        if(active==null||!documents.key().equals(active.optString("workspaceKey")))throw new IOException("Send a message in this project first.");
+        String cmd=args.optString("action");
+        if(cmd.equals("cap")){
+            int old=active.optInt("boardCap",12);
+            try{active.put("boardCap",Math.min(60,Math.max(1,args.getInt("value"))));persistSessions(sessions);}
+            catch(Exception e){active.put("boardCap",old);throw e;}
+            boardVersion++;publish();
+        }else if(!cmd.equals("list")){
+            long now=System.currentTimeMillis();
+            JSONArray before=new JSONArray(TaskBoard.rows(active).toString());
+            try{
+                if(cmd.equals("add")){
+                    JSONObject team=args.getJSONObject("team");
+                    new TeamPlan(team,AgentGroup.participants(active));
+                    if(!team.has("budget"))throw new IOException("Set a call budget first.");
+                    TaskBoard.add(active,args,taskLock(),now);
+                }else TaskBoard.change(active,args.getString("id"),cmd,taskLock(),now);
+                if(TaskBoard.armed(active))context.startForegroundService(new Intent(context,EngineService.class));
+                persistSessions(sessions);
+            }catch(Exception e){active.put("board",before);throw e;}
+            boardVersion++;publish();
+        }
+        return obj("rows",uiJsonCopy(TaskBoard.rows(active)),"used",scheduledUsed(),"cap",active.optInt("boardCap",12));
+    }
+    private void scheduleBoard(){
+        if(autoRestorePaused||!TaskBoard.armed(active)){
+            if(taskTimer!=null)taskTimer.cancel(false);
+            taskTimer=null;
+        }else if(taskTimer==null){
+            taskTimer=approvalTimer.scheduleWithFixedDelay(()->{
+                if(!io.isShutdown())io.execute(this::tickBoard);
+            },2,15,TimeUnit.SECONDS);
+        }
+    }
+    private void endCard(GroupRun run,String status){
+        if(runningCard.isEmpty())return;
+        JSONObject card=TaskBoard.find(session(run.local),runningCard);
+        runningCard="";boardVersion++;
+        if(card!=null)try{card.remove("waitingReset");TaskBoard.finish(card,status,run.plan.reason,System.currentTimeMillis());}catch(Exception ignored){}
+    }
+    private long quotaReset(String id,TeamPlan plan,long now){
+        UsageWidgetData data=null;
+        if("codex".equals(id))data=UsageWidgetData.codex(rateLimits,codexQuotaObservedAt);
+        else for(int i=0;i<agentProviders.length();i++){
+            JSONObject cap=agentProviders.optJSONObject(i);
+            if(cap!=null&&AgentGroup.agent(id)[1].equals(cap.optString("id")))data=UsageWidgetData.provider(cap);
+        }
+        if(data==null)return 0;
+        return data.current(now).stream().filter(r->100-r.remaining()>=plan.ceiling&&r.resetsAt()>now)
+            .mapToLong(UsageWidgetData.Limit::resetsAt).max().orElse(0);
+    }
+    private void tickBoard(){
+        long now=System.currentTimeMillis();
+        if(active==null||!runningCard.isEmpty()||busy||loginInProgress||autoRestorePaused||terminal.busy()
+            ||pendingApproval!=null||!armedChatQueues.isEmpty()||!addAccountRestoreKey.isBlank())return;
+        try{ensureEngineIdle();}catch(IOException wait){return;}
+        JSONObject task=TaskBoard.due(active,now);
+        if(task==null)return;
+        boardVersion++;
+        try{
+            if(scheduledUsed()>=active.optInt("boardCap",12)){
+                long tomorrow=java.time.LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+                task.put("due",tomorrow).put("note","Daily task budget reached. Waiting until tomorrow.");
+                persist();publish();return;
+            }
+            if(!taskLock().equals(task.optString("lock"))||!documents.key().equals(active.optString("workspaceKey"))){
+                TaskBoard.finish(task,"paused","Account, project, access or team changed. Review before resuming.",now);
+                persist();publish();return;
+            }
+            try{
+                documents.requireWorkspaceAvailable();
+                start();
+                if(account.length()==0)throw new IOException("Sign in before running tasks.");
+                if(refreshingScheduledUsage(now))return;
+            }catch(Exception e){
+                TaskBoard.retryBeforeDispatch(task,e.getMessage(),now);persist();publish();return;
+            }
+            JSONObject settings=task.getJSONObject("team");
+            TeamPlan plan=new TeamPlan(settings,AgentGroup.participants(active));
+            String text=task.getString("text");
+            boolean weighted=plan.auto()&&AgentGroup.mentions(text,active).isEmpty();
+            Collection<String> needed=weighted?candidates(active,plan,true):plan.managed()?AgentGroup.participants(active):AgentGroup.targets(text,active);
+            long reset=weighted?Long.MAX_VALUE:0;
+            boolean blocked=false;
+            boolean mustVerify=task.optBoolean("waitingReset");
+            if(mustVerify&&weighted)blocked=true;
+            for(String id:needed){
+                if(weighted&&settings.getJSONObject("weights").optInt(id)==0)continue;
+                QuotaDelegation.Peer peer=quotaPeer(active,id);
+                if(mustVerify&&(peer==null||!Double.isFinite(peer.remaining()))){
+                    if(weighted){blocked=true;continue;}
+                    blocked=true;reset=0;break;
+                }
+                if(!overLimit(plan,active,id)){
+                    if(weighted){blocked=false;break;}
+                    continue;
+                }
+                blocked=true;
+                long until=quotaReset(id,plan,now);
+                if(weighted)reset=Math.min(reset,until>0?until:Long.MAX_VALUE);
+                else reset=Math.max(reset,until);
+            }
+            if(blocked){
+                boolean resume=task.optBoolean("resumeQuota")&&reset>now&&reset<Long.MAX_VALUE;
+                task.put("waitingReset",resume).put("status",resume?"queued":"paused").put("note",resume?"Waiting for reported reset":"Usage threshold reached");
+                if(resume)task.put("due",reset+15000);
+                persist();publish();return;
+            }
+            task.put("started",now).put("status","running").put("note","").put("checkpoint",lastMessageId(active.getJSONArray("messages")));
+            persistSessions(sessions);
+            runningCard=task.getString("id");
+            send(text,task.optString("model"),task.optString("effort"),null,null,null,false,false,null,settings);
+        }catch(Exception e){
+            runningCard="";
+            try{TaskBoard.finish(task,"failed",e.getMessage(),now);}catch(Exception ignored){}
+            persist();publish();
+            taskNotification("failed","Scheduled task paused","Check Tasks before retrying.",threadId,"");
+        }
+    }
+    private void intervene(JSONObject args)throws Exception{
+        requireChatScope(args);
+        GroupRun run=group;
+        String id=args.getString("id");
+        if(run==null||!threadId.equals(run.local)||!AgentGroup.participants(active).contains(id))throw new IOException("This run ended.");
+        if(args.has("text")){
+            String text=args.getString("text").trim();
+            if(text.isEmpty()||text.length()>2000)throw new IOException("Enter up to 2,000 characters.");
+            run.plan.direction.put(id,text);
+        }else if(args.optBoolean("paused"))run.plan.paused.add(id);
+        else run.plan.paused.remove(id);
+        checkpoint(run,"running");persist();publish();
+        if(!run.plan.paused.contains(id)&&run.queue.contains(id))advanceGroup(run);
+    }
+
     public Engine(Context context) {
+        notebook=new Notebook(context);
         this.context = context;
         usageWidgets = new UsageWidgetStore(context);
         permissionMode = context.getSharedPreferences("settings", 0).getString("permissions", "workspace-write");
@@ -287,7 +504,11 @@ public final class Engine {
         stateFile = new File(context.getFilesDir(), "sessions.json");
         sessionStore = new SessionStore(stateFile);
         try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
-        if (!sessionStore.recoveryRequired()) restoreSessionProjects();
+        if (!sessionStore.recoveryRequired()) {
+            restoreSessionProjects();
+            try{for(int i=0;i<sessions.length();i++)TaskBoard.recover(sessions.optJSONObject(i));}
+            catch(org.json.JSONException e){throw new IllegalStateException(e);}
+        }
         // The installed debuggable flag is exactly what makes run-as possible; release builds get no mailbox.
         DelegationMailbox mailbox = null;
         if ((context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -388,6 +609,8 @@ public final class Engine {
             "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
+            "teamSettings",active==null?null:uiJsonCopy(active.optJSONObject("teamSettings")),
+            "taskRevision",boardVersion,"quotaObserved",codexQuotaObservedAt,
             "providerDefaults", providerSettings.defaults(), "localModels", providerSettings.localProfiles(), "widgetsEnabled", providerSettings.widgets(), "quotaDelegation",providerSettings.delegation(),
             "codexName", active==null?providerSettings.preference("codex").optString("name","Codex"):active.optString("codexName","Codex"),
             "codexAlias", active==null?providerSettings.preference("codex").optString("alias"):active.optString("codexAlias"),
@@ -433,6 +656,7 @@ public final class Engine {
         return obj("hasMore", start > 0, "beforeId", beforeId, "total", total);
     }
     private void publish() {
+        scheduleBoard();
         if (!suppressStatePublish) {
             // Staged logins/switches are private until their credential transaction commits.
             if (!loginInProgress && addAccountRestoreKey.isBlank()) usageWidgets.codex(accountProfiles.activeKey(), authState, rateLimits);
@@ -1110,6 +1334,19 @@ public final class Engine {
                 if (Set.of("terminal.run", "files.mutate", "changes.restore", "recovery.restore").contains(action) && (!roomLeases.isEmpty() || (roomCommand != null && roomCommand.isAlive())))
                     throw new IOException(t("초대한 에이전트의 작업을 중지한 뒤 파일이나 명령을 실행해 주세요."));
                 switch (action) {
+                    case "ensemble.files","ensemble.preview" -> {
+                        requireScope(args);requireChatScope(args);
+                        Artifacts browser=new Artifacts(context,documents);
+                        reply.complete(action.equals("ensemble.files")?browser.browse(args.optString("query")):browser.preview(args),null);
+                    }
+                    case "ensemble.tasks" -> reply.complete(boardAction(args),null);
+                    case "ensemble.agent" -> {intervene(args);reply.complete(obj(),null);}
+                    case "ensemble.notes" -> {
+                        requireChatScope(args);
+                        String accountKey=accountProfiles.activeKey(),project=documents.key();
+                        if(args.optString("action").equals("edit"))notebook.edit(accountKey,project,args);
+                        reply.complete(obj("rows",notebook.list(accountKey,project),"matches",Notebook.search(sessions,project,args.optString("query"))),null);
+                    }
                     case "sessions.storage" -> reply.complete(sessionStore.status(), null);
                     case "sessions.recover" -> {
                         ensureRuntimeSettingsIdle();
@@ -1466,7 +1703,7 @@ public final class Engine {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
     }
     boolean hasForegroundWork() {
-        return ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
+        return (!autoRestorePaused&&taskTimer!=null) || ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
             || agentRequests.get() > 0 || (agentBridge != null && agentBridge.busy())
             || !roomLeases.isEmpty() || group != null || (roomCommand != null && roomCommand.isAlive());
     }
@@ -2688,7 +2925,7 @@ public final class Engine {
             AgentGroup.validateAliases(obj("codexAlias",defaults.optString("alias"),"agents",draftAgents));
         }
         TeamPlan plan = new TeamPlan(team, AgentGroup.participants(active == null ? obj("agents",draftAgents) : active));
-        if (plan.managed() && (policy != null || consultPro)) throw new IOException("Use Chat for a delegated or Pro turn.");
+        if (plan.fixed() && (policy != null || consultPro)) throw new IOException("Use Chat for a delegated or Pro turn.");
         if (!plan.managed() && !plan.instruction("codex").isEmpty()) input = prepend(input,plan.instruction("codex"));
         String actualModel = resolvedModel(model);
         // A supplied value applies to this new turn only. Omission deliberately
@@ -2722,14 +2959,33 @@ public final class Engine {
         if (policy != null) owner.put("signedHostTask", true);
         if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
         List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
-        if (plan.managed()) targets = plan.batch();
+        boolean structured=(attachmentIds!=null&&attachmentIds.length()>0)||(skills!=null&&skills.length()>0)||(mentions!=null&&mentions.length()>0);
+        JSONObject credits=null;
+        if(plan.auto()){
+            if(structured)targets=List.of("codex");
+            else if(AgentGroup.mentions(text,owner).isEmpty()){
+                credits=Workload.next(team,owner.optJSONObject("distribution"),candidates(owner,plan,false));
+                targets=List.of(credits.getString("chosen"));
+            }
+        }
+        if (plan.managed()) {
+            if(structured&&!plan.batch().contains("codex"))throw new IOException("Choose Codex as lead to include structured inputs.");
+            targets = plan.batch();
+        }
+        if(team!=null&&team.has("budget")&&targets.size()>team.optInt("budget"))throw new IOException("Raise the call budget or mention fewer agents.");
+        if(credits!=null)owner.put("distribution",credits);
+        if(team!=null&&runningCard.isEmpty())owner.put("teamSettings",team);
         JSONObject quotaPolicy=providerSettings.delegation();
         // The original structured input must not be silently lost during a cross-provider transfer.
-        boolean quotaEnabled=!plan.managed()&&quotaPolicy.optBoolean("enabled")&&AgentGroup.grouped(owner)&&!consultPro
+        boolean quotaEnabled=!plan.managed()&&plan.settings.optBoolean("fallback",quotaPolicy.optBoolean("enabled"))&&AgentGroup.grouped(owner)&&!consultPro
             &&(attachmentIds==null||attachmentIds.length()==0)&&(skills==null||skills.length()==0)&&(mentions==null||mentions.length()==0);
-        if (plan.managed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
+        if ((plan.settings.has("budget")&&!consultPro)||plan.fixed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
             JSONArray initialInput=targets.contains(AgentGroup.CODEX)?
-                prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):null;
+                (AgentGroup.grouped(owner)?prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):input):null;
+            if(initialInput!=null&&!AgentGroup.grouped(owner)&&owner.optBoolean("forkContextPending")){
+                JSONArray past=owner.getJSONArray("messages");
+                initialInput=prepend(initialInput,"Prior chat for reference only. Do not repeat earlier work.\n"+AgentGroup.transcript(past,0,past.length(),Set.of(),AgentGroup.MAX_CONTEXT));
+            }
             // Only invited agents were called; Codex reads this message on its next turn.
             if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
             else if (activeCodexThreadId().isBlank() && !candidateRemoteId.isBlank()) { active.put("codexThreadId", candidateRemoteId); serverThreadId = candidateRemoteId; }
@@ -2737,9 +2993,9 @@ public final class Engine {
             draftAgents = new JSONArray();
             GroupRun run = new GroupRun(threadId); run.plan=plan; run.model = actualModel; run.effort = effort;
             run.context = new JSONArray(active.getJSONArray("messages").toString());
-            run.quotaEnabled=quotaEnabled;run.quotaThreshold=quotaPolicy.optInt("threshold",10);run.quotaAccount=accountProfiles.activeKey();
+            run.quotaEnabled=quotaEnabled;run.quotaThreshold=plan.settings.has("ceiling")?100-plan.ceiling:quotaPolicy.optInt("threshold",10);run.quotaAccount=accountProfiles.activeKey();
             run.rootText=text;run.initialCodexInput=initialInput;run.initialServiceTier=serviceTierForTurn;
-            if(quotaEnabled||plan.managed()){
+            if(quotaEnabled||plan.fixed()||plan.settings.has("budget")){
                 active.put("model",actualModel).put("effort",effort);
                 if(fastMode!=null)active.put("fastMode",fastMode);
             }
@@ -3480,6 +3736,7 @@ public final class Engine {
     }
     /** Stops Codex and the invited-agent runner, including CLI installs and sign-ins. */
     private void stopNow() {
+        if(taskTimer!=null){taskTimer.cancel(false);taskTimer=null;}
         stopTerminalProcess();
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (agentBridge != null) { agentBridge.stopAll(); agentBridge.close(); }
@@ -3887,12 +4144,16 @@ public final class Engine {
     }
     private QuotaDelegation.Peer pickHandoff(GroupRun run,JSONObject owner,String source,boolean exhausted,Set<String> reserved){
         if(!quotaScopeValid(run,owner))return null;
-        Set<String> blocked=new HashSet<>(reserved);blocked.addAll(run.attempted);blocked.addAll(run.queue);
+        Set<String> blocked=new HashSet<>(reserved);
+        blocked.addAll(run.plan.paused);
+        if(run.plan.auto()&&run.plan.settings.optJSONObject("weights")!=null)for(String id:AgentGroup.participants(owner))
+            if(run.plan.settings.optJSONObject("weights").optInt(id)==0)blocked.add(id);blocked.addAll(run.attempted);blocked.addAll(run.queue);
         for(AgentTurn activeTurn:run.active.values())blocked.add(activeTurn.id);
         if(run.codexRunning)blocked.add(AgentGroup.CODEX);
         List<QuotaDelegation.Peer> peers=new ArrayList<>();
-        for(String id:AgentGroup.participants(owner)){QuotaDelegation.Peer peer=quotaPeer(owner,id);if(peer!=null)peers.add(peer);}
-        return QuotaDelegation.choose(quotaPeer(owner,source),peers,blocked,run.quotaThreshold,exhausted);
+        for(String id:AgentGroup.participants(owner)){QuotaDelegation.Peer peer=quotaPeer(owner,id);if(peer!=null&&!overLimit(run.plan,owner,id))peers.add(peer);}
+        return QuotaDelegation.choose(quotaPeer(owner,source),peers,blocked,Math.max(1,Math.min(50,run.quotaThreshold)),
+            exhausted||overLimit(run.plan,owner,source));
     }
     private void recordHandoff(GroupRun run,JSONObject owner,String source,String target,String reason,String partial){
         run.delegationUsed=true;run.delegatedSource=source;run.delegatedTarget=target;run.delegationReason=reason;
@@ -3940,7 +4201,7 @@ public final class Engine {
     /** A fresh provider update can retire a turn, but only a confirmed terminal
      * event can launch its replacement. Don't cancel work after tool activity. */
     private void checkRunningQuotaHandoff(){
-        GroupRun run=group;if(run==null||!run.quotaEnabled||run.delegationUsed||run.pendingHandoff!=null||run.initialDispatch)return;
+        GroupRun run=group;if(run==null||run.plan.exhausted()||!run.quotaEnabled||run.delegationUsed||run.pendingHandoff!=null||run.initialDispatch)return;
         JSONObject owner=session(run.local);if(!quotaScopeValid(run,owner)||pendingApproval!=null||owner.optBoolean("approvalPending"))return;
         if(run.codexRunning&&!run.codexSideEffectsPossible){
             String id=runningTurns.getOrDefault(run.local,"");
@@ -3962,7 +4223,8 @@ public final class Engine {
         }
     }
     private void queueFollowUps(GroupRun run, JSONObject session, String text, String self) {
-        if (run.plan.managed()) return;
+        if (run.plan.fixed()||run.plan.truncated) return;
+        if(run.plan.settings.has("budget")&&!AgentGroup.followUps(text,session,self).isEmpty()&&run.plan.repeated(self,text))return;
         // Coalesce only pending calls; a new completed reply can call the same peer again.
         if(run.delegationUsed&&self.equals(run.delegatedTarget))return; // no delegated chain
         for (String next : AgentGroup.followUps(text, session, self)) {
@@ -3988,11 +4250,10 @@ public final class Engine {
                     JSONObject m = messages.getJSONObject(i);
                     if ("assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) {
                         reply.append(m.optString("text")).append('\n');
-                        if (run.plan.reporting() && !m.optString("text").isBlank() && m.optString("kind").isBlank())
-                            run.plan.reportId = m.optString("id");
+                        if(m.optString("kind").isBlank())run.plan.answer("codex",m.optString("text"),m.optString("id"));
                     }
                 }
-                if (run.plan.reporting() && run.plan.reportId.isBlank()) run.failed=true;
+                if (run.plan.reporting() && run.plan.reportId.isBlank() || run.plan.settings.has("budget")&&reply.toString().isBlank()) run.failed=true;
                 // Mark the input snapshot consumed, not concurrently arriving peer answers.
                 session.put("codexCursorId", run.codexCursor);
                 queueFollowUps(run, session, reply.toString(), AgentGroup.CODEX);
@@ -4013,8 +4274,16 @@ public final class Engine {
                 for (String next : run.queue) run.queueCallers.put(next, Set.of("ensemble"));
             }
             if (run.queue.isEmpty()) { finishGroup(run); return; }
-            try { run.context = new JSONArray(owner.getJSONArray("messages").toString()); }
+            // For managed phases keep the original snapshot when a held reviewer resumes.
+            try { if(!run.heldPhase)run.context = new JSONArray(owner.getJSONArray("messages").toString()); }
             catch (Exception e) { cancelGroup(run); return; }
+        }
+        if(run.plan.truncated){finishGroup(run);return;}
+        if(run.queue.stream().allMatch(run.plan.paused::contains)){
+            updateGroupCurrent(run);checkpoint(run,"running");persist();publish();return;
+        }
+        if(run.plan.managed())for(String id:run.queue)if(!run.plan.paused.contains(id)&&overLimit(run.plan,owner,id)){
+            run.plan.stop(AgentGroup.name(id)+" reached the usage stop");finishGroup(run);return;
         }
         // Persist the pending phase before any external calls. Recovery never silently replays it.
         checkpoint(run,"running");
@@ -4022,9 +4291,11 @@ public final class Engine {
         run.initialDispatch = false;
         List<String> batch = new ArrayList<>(run.queue);
         Set<String> reserved=new HashSet<>(batch);
-        run.queue.clear();
+        batch.removeIf(run.plan.paused::contains);
+        run.queue.removeAll(batch);
+        run.heldPhase=run.plan.managed()&&!run.queue.isEmpty();
         for (String requested : batch) {
-            if (!run.plan.reserve()) break;
+            if(run.plan.truncated)break;
             String next=requested;
             Set<String> sources = run.queueCallers.remove(next);
             JSONArray callers = new JSONArray(sources == null ? List.of("user") : sources);
@@ -4034,6 +4305,9 @@ public final class Engine {
                 if(AgentGroup.CODEX.equals(next))run.initialCodexInput=null;
                 run.attempted.add(next);next=delegate.id();callers=array(requested);
             }
+            if(overLimit(run.plan,owner,next)){run.plan.stop(AgentGroup.name(next)+" reached the usage stop");break;}
+            if(run.plan.exhausted()){run.plan.stop("Call budget reached");break;}
+            if(!debitScheduledCall(run,owner)||!run.plan.reserve())break;
             run.attempted.add(next);
             if (next.equals(AgentGroup.CODEX)) {
                 startCodexForGroup(run, owner, callers);
@@ -4041,6 +4315,7 @@ public final class Engine {
                 JSONObject member = AgentGroup.member(owner, next);
                 if (member != null) startAgent(run, owner, member, callers);
             }
+            run.plan.direction.remove(next);
         }
         checkpoint(run,"running");
         updateGroupCurrent(run);
@@ -4069,11 +4344,14 @@ public final class Engine {
             JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
             if (run.plan.managed() || (initial == null && !run.plan.instruction("codex").isEmpty()))
                 turnInput = prepend(turnInput,run.plan.instruction("codex"));
+            String notes=memory(run.plan,"codex");
+            if(!notes.isEmpty())turnInput=prepend(turnInput,notes);
             JSONObject params = obj("threadId", activeCodexThreadId(), "input",turnInput,
                 "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer());
             if(initial!=null&&run.initialServiceTier!=null)params.put("serviceTierForTurn",run.initialServiceTier);
             if (!model.isBlank()) params.put("model", model);
-            if (!run.effort.isBlank()) params.put("effort", run.effort);
+            String effort=profiledEffort(run.plan,"codex",model,run.effort);
+            if (!effort.isBlank()) params.put("effort", effort);
             run.codexFrom = messages.length() - 1; run.codexCursor = lastMessageId(run.context);
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
             String started = turn == null ? "" : turn.optString("id");
@@ -4134,9 +4412,9 @@ public final class Engine {
             if (run.invitedImages == null)
                 run.invitedImages = attachments.roomImages(AgentGroup.latestUserAttachments(run.context));
             agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
-                "model", member.optString("model"), "effort", member.optString("effort"), "mode", mode, "projectKey", projectKey,
+                "model", member.optString("model"), "effort", profiledEffort(run.plan,member.optString("provider"),member.optString("model"),member.optString("effort")), "mode", mode, "projectKey", projectKey,
                 "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
+                "prompt", memory(run.plan,id)+AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
                     if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
                 });
         } catch (Exception e) {
@@ -4172,6 +4450,8 @@ public final class Engine {
                 case "final" -> {
                     message.put("text", data.optString("text")).put("status", "complete"); appendAgentMessage(owner, turn);
                     if (member != null) member.put("nativeSession", data.optString("sessionId")).put("cursorId", turn.cursorId);
+                    run.plan.answer(turn.id,data.optString("text"),message.optString("id"));
+                    if(run.plan.settings.has("budget")&&data.optString("text").isBlank())run.failed=true;
                     endAgentTurn(run, turn);
                     if(run.pendingHandoff!=null&&run.pendingHandoff.runId().equals(turn.runId)){run.pendingHandoff=null;run.delegationUsed=true;}
                     queueFollowUps(run, owner, data.optString("text"), turn.id);
@@ -4202,9 +4482,11 @@ public final class Engine {
     }
     private void finishGroup(GroupRun run) {
         if (group != run) return;
-        checkpoint(run,run.failed?"failed":run.plan.truncated?"limited":"completed");
-        taskNotification(run.failed?"failed":"completed",run.failed?"Team run incomplete":run.plan.truncated?"Call limit reached":"Team finished",
-            run.failed?"Check the chat before continuing.":"Your team's replies are ready.",run.local,"");
+        run.failed|=run.plan.rejected;
+        String outcome=run.failed?"failed":run.plan.truncated?"limited":"completed";
+        checkpoint(run,outcome);endCard(run,outcome);
+        taskNotification(run.failed?"failed":"completed",run.failed?"Team run incomplete":run.plan.truncated?run.plan.reason:"Team finished",
+            run.failed||run.plan.truncated?"Check the chat before continuing.":"Your team's replies are ready.",run.local,"");
         group = null; drainAgentConsents();
         if(run.failed)armedChatQueues.remove(run.local);
         syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();
@@ -4215,7 +4497,7 @@ public final class Engine {
         cancelGroup(run, true);
     }
     private void cancelGroup(GroupRun run, boolean interruptCodex) {
-        checkpoint(run,"stopped");
+        checkpoint(run,"stopped");endCard(run,"stopped");
         run.cancelled = true; run.pendingHandoff=null; run.queue.clear(); run.queueCallers.clear(); armedChatQueues.remove(run.local);
         if (interruptCodex && run.codexRunning) {
             String running = runningTurns.getOrDefault(run.local, "");

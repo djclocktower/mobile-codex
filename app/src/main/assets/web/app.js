@@ -1860,6 +1860,7 @@
     if(result.directory){
       setFilePanelOpen(true);sidebar(false);folder=result.path;$('file-query').value='';await listFiles();return;
     }
+    if(ensemble&&!link.line&&/\.(pdf|xlsx|csv|tsv|markdown|md|png|webp|jpe?g|gif|bmp)$/i.test(result.path))return ensemble.preview(result.path);
     await openFile(result.path,context);
     if(link.line&&thread===(state.threadId||'')&&sameFileContext(context)&&openedFile?.path===result.path&&$('editor-dialog').open){
       const editor=$('editor'),lines=editor.value.split('\n');
@@ -3031,7 +3032,7 @@
   });
   const resetCreditPanel = $('reset-credits');
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
-  ensemble = window.Ensemble?.init({getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
+  ensemble = window.Ensemble?.init({call,openFile,prose,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
     refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();

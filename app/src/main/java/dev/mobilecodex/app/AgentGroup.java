@@ -165,6 +165,8 @@ final class AgentGroup {
             JSONObject message = messages.optJSONObject(i);
             if (!shareable(message) || skip.contains(message.optString("id"))) continue;
             String value = line(message);
+            if(budget>=8000&&size>budget*0.68&&value.length()>400&&i<to-3)
+                value=value.substring(0,245)+" … [excerpt] … "+value.substring(value.length()-120);
             if (size + value.length() + 2 > budget) { omitted++; continue; }
             lines.addFirst(value); size += value.length() + 2;
         }
