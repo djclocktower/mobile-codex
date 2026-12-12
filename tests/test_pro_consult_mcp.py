@@ -53,7 +53,7 @@ class Broker:
                 elif self.callback:
                     response = self.callback(connection, request)
                 else:
-                    response = dict(success=True, text='상담 결과')
+                    response = dict(success=True, text='Consultation result')
                 if response is not None:
                     response.setdefault('callId', request['callId'])
                     connection.sendall(json.dumps(response, ensure_ascii=False).encode('utf-8') + b'\n')
@@ -110,7 +110,7 @@ class Mcp:
         self.send('notifications/initialized')
         return value
 
-    def call(self, request_id=2, prompt='검토해 주세요', token='explicit-app-grant'):
+    def call(self, request_id=2, prompt='Please review this', token='explicit-app-grant'):
         self.send('tools/call', dict(name='consult_pro', arguments=dict(requestToken=token, prompt=prompt)), request_id)
 
     def close(self):
@@ -173,13 +173,13 @@ class ProConsultMcpTests(unittest.TestCase):
     def test_real_authenticated_loopback_call_maps_text_and_never_logs_secret(self):
         broker, client = self.setup_bridge()
         client.initialize()
-        client.call(prompt='프로젝트 상담용 질문')
+        client.call(prompt='A question for the project consultation')
         result = client.receive()['result']
-        self.assertEqual({'content': [{'type': 'text', 'text': '상담 결과'}], 'isError': False}, result)
+        self.assertEqual({'content': [{'type': 'text', 'text': 'Consultation result'}], 'isError': False}, result)
         sent = broker.calls.get(timeout=1)
         self.assertEqual(SECRET, sent['secret'])
         self.assertEqual('explicit-app-grant', sent['requestToken'])
-        self.assertEqual('프로젝트 상담용 질문', sent['prompt'])
+        self.assertEqual('A question for the project consultation', sent['prompt'])
         self.assertEqual('consult', sent['method'])
         self.assertRegex(sent['callId'], r'^[a-f0-9]{32}$')
         self.assertEqual(b'', client.close())
@@ -211,7 +211,7 @@ class ProConsultMcpTests(unittest.TestCase):
         self.assertEqual(50_000, len(broker.calls.get(timeout=1)['prompt']))
 
     def test_large_valid_result_is_complete_including_json_escaped_characters(self):
-        for text in ['한' * 200_000, '😀' * 200_000, '\x00' * 200_000]:
+        for text in ['€' * 200_000, '😀' * 200_000, '\x00' * 200_000]:
             with self.subTest(character=repr(text[:1])):
                 _, client = self.setup_bridge(lambda *_, text=text: dict(success=True, text=text))
                 client.initialize()

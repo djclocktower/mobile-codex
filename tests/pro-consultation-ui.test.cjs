@@ -25,7 +25,7 @@ function setup(overrides = {}, options = {}) {
   const w = dom.window, calls = [];
   const snapshot = {
     ready:true, busy:false, proBusy:false, permissions:'workspace-write', approvalMode:'allow-all',
-    status:'연결됨', threadId:'thread-a', cwd:'/test/project',
+    status:'Connected', threadId:'thread-a', cwd:'/test/project',
     workspace:{selected:true, key:'project-a', name:'Project A', available:true},
     models:[codexModel], messages:[], sessions:[], ...profile('profile-a'), ...options.snapshot
   };
@@ -49,7 +49,7 @@ function setup(overrides = {}, options = {}) {
       });
     }
   };
-  for (const file of ['translations.js', 'locale.js', 'ui-core.js', 'app.js'])
+  for (const file of ['locale.js', 'ui-core.js', 'app.js'])
     w.eval(fs.readFileSync(path.join(webRoot, file), 'utf8'));
   return {w, calls, snapshot};
 }
@@ -86,17 +86,17 @@ test('retired Chat and Pro controls never return through saved consultation pref
 test('models and reasoning show and send exact choices instead of unnamed defaults', async () => {
   const {w,calls}=setup({},{snapshot:{models:[{...codexModel,defaultReasoningEffort:'high'}]}});await tick();const d=w.document;
   assert.equal(d.getElementById('model').value,'codex-model');assert.equal(d.getElementById('effort').value,'high');
-  assert.doesNotMatch(d.getElementById('model').textContent,/기본/);assert.doesNotMatch(d.getElementById('effort').textContent,/기본/);
+  assert.doesNotMatch(d.getElementById('model').textContent,/default/i);assert.doesNotMatch(d.getElementById('effort').textContent,/default/i);
   type(w,'Explicit settings');submit(w);await tick();
   assert.equal(chatCalls(calls).at(-1).args.model,'codex-model');assert.equal(chatCalls(calls).at(-1).args.effort,'high');
 });
 
 test('missing model or reasoning data is visible and voice has no send reminder', async () => {
   const {w,calls}=setup({},{snapshot:{models:[]}});await tick();const d=w.document;
-  assert.equal(d.getElementById('model').value,'');assert.match(d.getElementById('model').textContent,/조회 필요/);
-  assert.equal(d.getElementById('effort').disabled,true);assert.match(d.getElementById('effort').textContent,/정보 없음/);
-  assert.doesNotMatch(d.getElementById('dictation-panel')?.textContent||'',/확인.*보내/);
-  assert.equal(d.getElementById('voice-input').title,'음성 입력');
+  assert.equal(d.getElementById('model').value,'');assert.match(d.getElementById('model').textContent,/Load model list/);
+  assert.equal(d.getElementById('effort').disabled,true);assert.match(d.getElementById('effort').textContent,/Reasoning settings unavailable/);
+  assert.doesNotMatch(d.getElementById('dictation-panel')?.textContent||'',/(?:check|confirm|review)\b.*\bsend/i);
+  assert.equal(d.getElementById('voice-input').title,'Dictation');
   type(w,'Keep draft until models are known');submit(w);await tick();
   assert.equal(chatCalls(calls).length,0);assert.equal(d.getElementById('prompt').value,'Keep draft until models are known');
 });
@@ -105,7 +105,7 @@ test('model refresh preserves an explicit missing selection without silently sen
   const {w,calls,snapshot}=setup();await tick();const d=w.document;
   d.getElementById('model').dispatchEvent(new w.Event('change'));await tick();
   w.mobileCodexEvent('state',{...snapshot,models:[{id:'replacement',isDefault:true}]});
-  assert.equal(d.getElementById('model').value,'codex-model');assert.match(d.getElementById('model-list').textContent,/목록 확인 필요/);
+  assert.equal(d.getElementById('model').value,'codex-model');assert.match(d.getElementById('model-list').textContent,/Check model list/);
   type(w,'Preserve my choice');submit(w);await tick();assert.equal(chatCalls(calls).length,0);
   w.mobileCodexEvent('state',snapshot);submit(w);await tick();assert.equal(chatCalls(calls).at(-1).args.model,'codex-model');
 });
@@ -116,14 +116,14 @@ test('consultation answers have a safe reply card, optional prompt details and r
   Object.defineProperty(w.navigator, 'clipboard', {value:{writeText:async text => {copied.push(text);}}});
   const answer = {
     id:'consult', kind:'proConsultation', role:'assistant', status:'completed',
-    text:'이 구현의 경계를 확인했습니다. <img src=x onerror=alert(1)>', prompt:'비공개 검토 질문 <script>window.hacked=true</script>', createdAt:Date.UTC(2026,8,29,12,34)
+    text:'I checked the boundaries of this implementation. <img src=x onerror=alert(1)>', prompt:'Private review question <script>window.hacked=true</script>', createdAt:Date.UTC(2026,8,29,12,34)
   };
   w.mobileCodexEvent('state', {...snapshot, messages:[answer]});
   const d = w.document, card = d.querySelector('[data-id="consult"]');
-  assert.match(card.textContent, /Pro 검토 답변/); assert.match(card.textContent, /구현의 경계/);
+  assert.match(card.textContent, /Pro review response/); assert.match(card.textContent, /boundaries of this implementation/);
   assert.equal(card.querySelectorAll('script, img').length, 0);
   const details = card.querySelector('details'); assert.ok(details); assert.equal(details.open, false);
-  assert.match(details.textContent, /비공개 검토 질문/);
+  assert.match(details.textContent, /Private review question/);
   card.querySelector('.msg-copy-btn').click(); await tick(); assert.deepEqual(copied, [answer.text]);
   w.mobileCodexEvent('state', {...snapshot, messages:[{...answer, prompt:''}]});
   assert.equal(d.querySelector('[data-id="consult"]'), card, 'The same message keeps its identity');
@@ -133,13 +133,13 @@ test('consultation answers have a safe reply card, optional prompt details and r
 test('legacy Pro labels remain readable beside the new consultation answer card', async () => {
   const {w, snapshot} = setup(); await tick();
   w.mobileCodexEvent('state', {...snapshot, messages:[
-    {id:'legacy-user', role:'user', text:'기존 검토', backend:'chatgpt-web', source:'ChatGPT Pro', displayModel:'GPT-6-Pro', status:'uncertain'},
-    {id:'legacy-answer', role:'assistant', text:'기존 답변', backend:'chatgpt-web', source:'ChatGPT Pro', status:'completed'},
-    {id:'new-answer', kind:'proConsultation', role:'assistant', text:'새 검토 답변', status:'completed'}
+    {id:'legacy-user', role:'user', text:'Earlier review', backend:'chatgpt-web', source:'ChatGPT Pro', displayModel:'GPT-6-Pro', status:'uncertain'},
+    {id:'legacy-answer', role:'assistant', text:'Earlier answer', backend:'chatgpt-web', source:'ChatGPT Pro', status:'completed'},
+    {id:'new-answer', kind:'proConsultation', role:'assistant', text:'New review answer', status:'completed'}
   ]});
   const d = w.document;
   assert.match(d.querySelector('[data-id="legacy-user"]').textContent, /GPT-6-Pro/);
-  assert.match(d.querySelector('[data-id="legacy-user"]').textContent, /다시 보내기 전에/);
+  assert.match(d.querySelector('[data-id="legacy-user"]').textContent, /before resending/);
   assert.match(d.querySelector('[data-id="legacy-answer"]').textContent, /ChatGPT Pro/);
-  assert.match(d.querySelector('[data-id="new-answer"]').textContent, /Pro 검토 답변/);
+  assert.match(d.querySelector('[data-id="new-answer"]').textContent, /Pro review response/);
 });

@@ -35,7 +35,7 @@ function setup(task = {}) {
       }));
     }
   };
-  for (const file of ['translations.js', 'locale.js', 'ui-core.js', 'app.js']) w.eval(fs.readFileSync(path.join(webRoot, file), 'utf8'));
+  for (const file of ['locale.js', 'ui-core.js', 'app.js']) w.eval(fs.readFileSync(path.join(webRoot, file), 'utf8'));
   return {w, calls, snapshot};
 }
 

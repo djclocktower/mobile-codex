@@ -23,7 +23,7 @@ async function setup(t, provider = 'agy') {
   const ui = w.MobileCodexAgents.init({
     getState:() => ({agents:[], agentProviders:[{id:provider, state:'login_required'}]}),
     call:async (action, args) => { calls.push({action, args}); return {providers:[]}; },
-    toast:message => assert.equal(message, '로그인 주소를 복사했습니다.'),
+    toast:message => assert.equal(message, 'Sign-in address copied.'),
     agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},usageGauge:() => w.document.createElement('div')
   });
   w.document.getElementById('account-' + provider + '-login').click();
@@ -77,7 +77,7 @@ test('AGY setup replaces menus and sends arrow and bare Enter separately from au
   fx.screen('Color\n> Dark');
   assert.equal(output.textContent, 'Color\n> Dark');
   press('ArrowDown');
-  d.querySelector('.provider-terminal-keys button[aria-label="이전 항목"]').click();
+  d.querySelector('.provider-terminal-keys button[aria-label="Previous item"]').click();
   d.querySelectorAll('.provider-terminal-keys button').forEach(btn => { if (btn.textContent === 'Enter') btn.click(); });
   await tick();
   assert.deepEqual(sent(), ['\x1b[B', '\x1b[A', '\n']);
@@ -93,7 +93,7 @@ test('AGY setup replaces menus and sends arrow and bare Enter separately from au
   assert.equal(fx.buttons().length, 0);
   fx.link(url);
   assert.equal(fx.buttons().length, 2);
-  assert.match(d.querySelector('.agent-setup-dialog').textContent, /브라우저에서 인증 코드를 받았다면/);
+  assert.match(d.querySelector('.agent-setup-dialog').textContent, /If your browser gives you an authorization code/);
   fx.buttons()[0].click(); fx.buttons()[1].click(); await tick();
   assert.equal(fx.calls.find(c => c.action === 'ui.copyCode').args.code, url);
   assert.equal(fx.calls.find(c => c.action === 'ui.providerLoginBrowser').args.url, url);
@@ -101,7 +101,7 @@ test('AGY setup replaces menus and sends arrow and bare Enter separately from au
   assert.equal(sent().length, 4, 'do not intercept arrow keys while editing a code');
   press('Enter'); await tick();
   assert.equal(sent().at(-1), 'fixture-code\n');
-  const pageDown = [...d.querySelectorAll('.provider-terminal-keys button')].find(b => b.textContent === '아래로 스크롤');
+  const pageDown = [...d.querySelectorAll('.provider-terminal-keys button')].find(b => b.textContent === 'Scroll down');
   assert.equal(pageDown.hidden, true);
   fx.screen('27 lines\n  shift+up/down Navigate');
   assert.equal(pageDown.hidden, false);

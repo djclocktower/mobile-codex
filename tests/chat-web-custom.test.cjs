@@ -14,7 +14,7 @@ function installGeometry(w) {
   const head=el.matches?.('header,[role="banner"]')||el.closest?.('header,[role="banner"]');
   const main=el.matches?.('main')||el.closest?.('main');const name=((el.getAttribute?.('aria-label')||'')+' '+(el.textContent||'')).trim();
   let left=side?0:head?260:main?420:0,top=side?0:head?0:main?180:0,width=side?260:head?540:main?340:800,height=side?800:head?56:main?120:900;
-  if(side&&!el.matches?.('aside,nav[aria-label],[role="navigation"],[id*="sidebar"]')) {left=12;width=220;height=44;top=/new chat|새 채팅/i.test(name)?64:8;}
+  if(side&&!el.matches?.('aside,nav[aria-label],[role="navigation"],[id*="sidebar"]')) {left=12;width=220;height=44;top=/new chat/i.test(name)?64:8;}
   if(head&&!el.matches?.('header,[role="banner"]')) {left=268;width=44;height=44;top=6;}
   const value={left,top,width,height,right:left+width,bottom:top+height,x:left,y:top,toJSON(){return this;}};return value;
  };
@@ -78,7 +78,7 @@ test('does not inject into authentication or unrelated origins',()=>{
  }
 });
 test('new text-title sidebar gets a switch above its New chat row, not in the icon rail',async()=>{
- const html='<div id="stage-sidebar"><nav><a id="rail-home" href="/"><svg></svg></a></nav><div><div><button id="chat-title">ChatGPT</button><button aria-label="검색">Search</button><button id="hide-sidebar" aria-label="사이드바 숨기기">Close</button></div><a id="new-chat" href="/">새 채팅</a></div></div><main><p>ChatGPT</p></main>';
+ const html='<div id="stage-sidebar"><nav><a id="rail-home" href="/"><svg></svg></a></nav><div><div><button id="chat-title">ChatGPT</button><button aria-label="Search chats">Search</button><button id="hide-sidebar" aria-label="Hide sidebar">Close</button></div><a id="new-chat" href="/">New chat</a></div></div><main><p>ChatGPT</p></main>';
  const dom=new JSDOM(html,{url:'https://chatgpt.com/c/test',runScripts:'outside-only',pretendToBeVisual:true});open.push(dom);installGeometry(dom.window);
  const d=dom.window.document;
  for(const [id,top,left,width] of [['rail-home',70,8,40],['chat-title',10,100,110],['new-chat',65,100,240]]){
@@ -133,13 +133,13 @@ test('observed navigation wordmark mounts the switch without a clickable title o
   '<nav role="navigation" aria-label="Home"><div id="sidebar-heading"><div class="@container/navigation-header">'+
   '<span class="contents"><div><span><span class="sr-only">ChatGPT</span><svg role="img"><title>ChatGPT</title></svg></span></div></span>'+
   '<div><button id="hide" aria-label="Hide sidebar"></button></div></div><div id="new"><button>New chat</button></div></div></nav>'+
-  '<main><p>ChatGPT</p><p>[[icon:안녕]]</p></main>';
+  '<main><p>ChatGPT</p><p>[[icon:hello]]</p></main>';
  const w=setup(html),d=w.document,group=d.getElementById('mc-chat-mode-switch');
  assert.ok(group);assert.equal(group.parentElement.id,'sidebar-heading');
  assert.ok(group.previousElementSibling.classList.contains('@container/navigation-header'));
  assert.equal(group.nextElementSibling.id,'new');
  assert.equal(d.querySelector('[data-app-navigation-rail] #mc-chat-mode-switch'),null);
- assert.equal(d.querySelector('main').textContent,'ChatGPT[[icon:안녕]]');
+ assert.equal(d.querySelector('main').textContent,'ChatGPT[[icon:hello]]');
  const hide=d.getElementById('hide');hide.getClientRects=()=>[{}];let clicks=0;hide.onclick=()=>clicks++;
  assert.equal(w.__mcChatCustom.closeSidebar(),true);assert.equal(clicks,1);
  const root=d.querySelector('nav[role="navigation"]');root.replaceWith(root.cloneNode(true));
@@ -161,18 +161,18 @@ test('uses the visible navigation when mobile and hidden desktop copies coexist,
 });
 
 // Observed 2026-09-28: the title/close toolbar moved outside the navigation.
-// Deliberately omit all of the previous header class names and localized labels.
+// Deliberately omit all of the previous header class names.
 function separatedSidebar(id='panel') {
  return `<section id="${id}"><header><svg role="img"><title>ChatGPT</title></svg><button aria-label="Hide sidebar" aria-controls="${id}" aria-expanded="true"></button></header>`+
-  '<div class="sidebar-navigation"><div class="contents"><nav role="navigation" aria-label="채팅 기록">'+
-  '<div class="header-new-build"><button>새 채팅</button></div><div data-app-action-sidebar-scroll><p>History unchanged</p></div>'+
+  '<div class="sidebar-navigation"><div class="contents"><nav role="navigation" aria-label="Chat history">'+
+  '<div class="header-new-build"><button>New chat</button></div><div data-app-action-sidebar-scroll><p>History unchanged</p></div>'+
   '</nav></div></div></section>';
 }
 test('keeps the switch above New chat when the official title moves outside navigation',()=>{
  const w=setup(separatedSidebar()+header),d=w.document,nav=d.querySelector('nav');
  const group=d.getElementById('mc-chat-mode-switch');
  assert.ok(group);assert.equal(nav.firstElementChild,group);
- assert.equal(group.nextElementSibling.querySelector('button').textContent,'새 채팅');
+ assert.equal(group.nextElementSibling.querySelector('button').textContent,'New chat');
  assert.equal(nav.querySelector('[data-app-action-sidebar-scroll]').textContent,'History unchanged');
  assert.ok(group.classList.contains('mc-at-sidebar-start'));
  assert.equal(w.getComputedStyle(group).maxWidth,'calc(100% - 32px)');
@@ -200,7 +200,7 @@ test('does not use the icon rail, an unrelated navigation, or an ambiguous sideb
 });
 
 test('landscape panel toolbar works with a duplicated SVG wordmark and an unlabelled navigation',()=>{
- const html='<div id="stage-slideover-sidebar"><div id="toolbar"><span class="sidebar-title"><svg><title>ChatGPT</title></svg><span aria-hidden="true">ChatGPT</span></span><div><button aria-label="채팅 검색"></button><button id="close" aria-label="사이드바 닫기"></button></div></div><nav><a href="/" aria-label="새 채팅"><span>새 채팅</span><kbd>Ctrl Shift O</kbd></a></nav></div>';
+ const html='<div id="stage-slideover-sidebar"><div id="toolbar"><span class="sidebar-title"><svg><title>ChatGPT</title></svg><span aria-hidden="true">ChatGPT</span></span><div><button aria-label="Search chats"></button><button id="close" aria-label="Close sidebar"></button></div></div><nav><a href="/" aria-label="New chat"><span>New chat</span><kbd>Ctrl Shift O</kbd></a></nav></div>';
  const dom=new JSDOM(html,{url:'https://chatgpt.com/',runScripts:'outside-only',pretendToBeVisual:true});open.push(dom);installGeometry(dom.window);
  const d=dom.window.document,box=(el,left,top,width,height)=>{const rect={left,top,width,height,right:left+width,bottom:top+height};el.getBoundingClientRect=()=>rect;el.getClientRects=()=>[rect];};
  box(d.getElementById('stage-slideover-sidebar'),0,0,260,380);
@@ -216,14 +216,14 @@ test('landscape panel toolbar works with a duplicated SVG wordmark and an unlabe
 });
 
 test('a narrow sidebar-title class never replaces its explicit wide sidebar boundary',()=>{
- const html='<div id="stage-slideover-sidebar"><div class="sidebar-title" id="wordmark">ChatGPT</div><nav class="sidebar-actions"><a id="new-chat" href="/">새 채팅</a></nav></div>';
+ const html='<div id="stage-slideover-sidebar"><div class="sidebar-title" id="wordmark">ChatGPT</div><nav class="sidebar-actions"><a id="new-chat" href="/">New chat</a></nav></div>';
  const w=setup(html),d=w.document,title=d.getElementById('wordmark');
  title.getBoundingClientRect=()=>({left:16,top:14,width:76,height:22,right:92,bottom:36});title.getClientRects=()=>[title.getBoundingClientRect()];
  w.__mcChatCustom.refresh();assert.equal(d.getElementById('mc-chat-mode-switch').nextElementSibling.id,'new-chat');
 });
 
 test('the observed tiny sidebar has a 44px Codex return action instead of a clipped 112px pair',()=>{
- const w=setup('<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="사이드바 열기"><svg></svg></button></div><nav><button>New chat</button></nav></div>'),d=w.document,rail=d.getElementById('stage-sidebar-tiny-bar');
+ const w=setup('<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="Open sidebar"><svg></svg></button></div><nav><button>New chat</button></nav></div>'),d=w.document,rail=d.getElementById('stage-sidebar-tiny-bar');
  rail.getBoundingClientRect=()=>({left:0,top:0,width:56,height:380,right:56,bottom:380});rail.getClientRects=()=>[rail.getBoundingClientRect()];
  w.__mcChatCustom.refresh();const group=d.getElementById('mc-chat-mode-switch');assert.ok(group);
  assert.equal(group.parentElement,rail);assert.equal(group.previousElementSibling.id,'rail-top');
@@ -233,9 +233,9 @@ test('the observed tiny sidebar has a 44px Codex return action instead of a clip
 });
 
 test('the original full panel replacement mounts the compact return action',()=>{
- const w=setup('<div id="stage-slideover-sidebar"><div id="toolbar"><button aria-label="사이드바 닫기">Close</button></div><nav>History</nav></div>'),d=w.document;
+ const w=setup('<div id="stage-slideover-sidebar"><div id="toolbar"><button aria-label="Close sidebar">Close</button></div><nav>History</nav></div>'),d=w.document;
  assert.equal(d.getElementById('mc-chat-mode-switch').parentElement.id,'stage-slideover-sidebar');
- d.getElementById('stage-slideover-sidebar').outerHTML='<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="사이드바 열기">Menu</button></div><nav>New</nav></div>';
+ d.getElementById('stage-slideover-sidebar').outerHTML='<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="Open sidebar">Menu</button></div><nav>New</nav></div>';
  const rail=d.getElementById('stage-sidebar-tiny-bar'),rect={left:0,top:0,width:56,height:380,right:56,bottom:380};rail.getBoundingClientRect=()=>rect;rail.getClientRects=()=>[rect];
  w.__mcChatCustom.refresh();const group=d.getElementById('mc-chat-mode-switch');assert.ok(group);
  assert.equal(group.parentElement,rail);assert.equal(group.previousElementSibling.id,'rail-top');
@@ -243,7 +243,7 @@ test('the original full panel replacement mounts the compact return action',()=>
 });
 
 test('a visible tiny rail wins during the panel-to-rail transition',()=>{
- const html='<div id="stage-slideover-sidebar"><div id="old-toolbar"><button aria-label="사이드바 닫기">Close</button></div><nav>History</nav></div><div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="사이드바 열기">Menu</button></div><nav>New</nav></div><header id="wide-header"><button aria-label="Open sidebar">Menu</button></header>';
+ const html='<div id="stage-slideover-sidebar"><div id="old-toolbar"><button aria-label="Close sidebar">Close</button></div><nav>History</nav></div><div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="Open sidebar">Menu</button></div><nav>New</nav></div><header id="wide-header"><button aria-label="Open sidebar">Menu</button></header>';
  const w=setup(html),d=w.document;
  const rect=(left,top,width,height)=>({left,top,width,height,right:left+width,bottom:top+height});
  const panel=d.getElementById('stage-slideover-sidebar'),toolbar=d.getElementById('old-toolbar'),rail=d.getElementById('stage-sidebar-tiny-bar'),railTop=d.getElementById('rail-top'),toggle=railTop.querySelector('button'),header=d.getElementById('wide-header');

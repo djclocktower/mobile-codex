@@ -46,11 +46,11 @@ class TerminalProtocolTests(unittest.TestCase):
         self.assertEqual(replies, [b'\x1b]10;rgb:ffff/ffff/ffff\x07', b'\x1b]11;rgb:0000/0000/0000\x07',
                                   b'\x1b[1;1R', b'\x1b[?1;2c', b'\x1b[8;24;80t'])
 
-    def test_chunked_sequences_keep_plain_urls_and_korean_and_ignore_clipboard_requests(self):
+    def test_chunked_sequences_keep_plain_urls_and_non_ascii_text_and_ignore_clipboard_requests(self):
         replies = []
         parser = terminal.TerminalProtocol(replies.append)
-        chunks = ['\x1b[3', '1m로그인\x1b[0m https://claude.ai/auth\n', '\x1b]52;c;secret', '\x07다음']
-        self.assertEqual(''.join(parser.feed(chunk) for chunk in chunks), '로그인 https://claude.ai/auth\n다음')
+        chunks = ['\x1b[3', '1mSign in →\x1b[0m https://claude.ai/auth\n', '\x1b]52;c;secret', '\x07Next → café']
+        self.assertEqual(''.join(parser.feed(chunk) for chunk in chunks), 'Sign in → https://claude.ai/auth\nNext → café')
         self.assertEqual(replies, [])
 
     def test_onboarding_redraw_replaces_the_previous_menu_and_reports_cursor(self):

@@ -18,7 +18,7 @@ test('project events converge without dropping concurrent names', () => {
 });
 test('shared fixture and emoji use the same portable protocol', () => {
   const fixture = p.parse(fs.readFileSync(path.join(__dirname,'fixtures/sync/projects-v1.json'),'utf8'));
-  assert.deepEqual(p.reduce(fixture).projects,[{projectId:'proj_a',name:'Desktop name',nameConflicts:['Desktop name','모바일 코덱스']}]);
+  assert.deepEqual(p.reduce(fixture).projects,[{projectId:'proj_a',name:'Desktop name',nameConflicts:['Desktop name','Mobile Codex — phone']}]);
   assert.equal(p.reduce(p.add(fixture,'renamed','proj_a','Code 🧪','device_phone')).projects[0].name,'Code 🧪');
 });
 test('malformed, forged, secret-bearing and oversized bundles are rejected', () => {

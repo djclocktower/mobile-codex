@@ -45,7 +45,7 @@ test('a widget refresh checks only its requested provider',{timeout:20000},async
  const result=await s.call('agents.providers.check',{provider:'claude'});
  assert.deepEqual(result.providers.map(p=>p.id),['claude']);
  assert.deepEqual(s.hosts.filter(h=>h.method==='host.launch').map(h=>h.params.provider),['claude']);
- await assert.rejects(s.call('agents.providers.check',{provider:'unknown'}),/에이전트를 선택/);
+ await assert.rejects(s.call('agents.providers.check',{provider:'unknown'}),/Choose an agent/);
 });
 test('an agent turn streams deltas, then reports its native session',{timeout:20000},async t=>{
  const s=start(t);
@@ -55,9 +55,9 @@ test('an agent turn streams deltas, then reports its native session',{timeout:20
  assert.equal(final.params.text,'echo:5');assert.equal(final.params.sessionId,'native-1');
  assert.ok(s.events.some(e=>e.params?.kind==='delta'&&e.params.text==='echo:'));
  assert.ok(s.events.some(e=>e.params?.kind==='session'&&e.params.id==='native-1'));
- await assert.rejects(s.call('agents.run',{runId:'bad id',sessionId:'local-1',provider:'claude',prompt:'x'}),/실행 ID/);
- await assert.rejects(s.call('agents.run',{runId:'run-2',sessionId:'local-1',provider:'codex',prompt:'x'}),/지원하지 않는 에이전트/);
- await assert.rejects(s.call('rooms.list'),/지원하지 않는/);
+ await assert.rejects(s.call('agents.run',{runId:'bad id',sessionId:'local-1',provider:'claude',prompt:'x'}),/run ID/);
+ await assert.rejects(s.call('agents.run',{runId:'run-2',sessionId:'local-1',provider:'codex',prompt:'x'}),/Unsupported agent/);
+ await assert.rejects(s.call('rooms.list'),/not supported/);
 });
 test('stopping a running agent ends its turn as interrupted',{timeout:20000},async t=>{
  const s=start(t,'hang');
