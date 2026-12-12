@@ -28,10 +28,10 @@ Implement equivalent behavior rather than copying Electron code or bypassing And
 | Git hunk stage/revert (dd2eb44) | Phase 4: native Git hunk preview, stage/unstage, backed-up text revert; revision validation and mutation guards. |
 | Local model providers (2924010, 0627147, c7e6855) | Stable provider/profile IDs, explicit endpoints and compatible streaming/tool capability. |
 | Interactive widgets (6f7130d, dd174c8) | Separate no-native-bridge renderer, deny network/file access and bound execution/resources; handle deletion and slot reuse. Never run generated HTML/JS in privileged app WebView. |
-| Character artwork/profiles (e5b39fc, 2adbdbd, 37b3f28) | Phase 2 implements provider-specific emotes and cropped avatars; legacy keys mapped to new artwork, user custom packs preserved. |
+| Character artwork/profiles (e5b39fc, 2adbdbd, 37b3f28) | Removed in Ensemble 0.5.3-beta.5 (letter avatars only). Originally: Phase 2 implemented provider-specific emotes and cropped avatars; legacy keys mapped to new artwork, user custom packs preserved. |
 | Add-agent button (19e9f02), settings organization (d57cf72), sidebar and quota UI (d6946bd) | Adapt affordances for compact and foldable screens, reuse current mobile dialogs, avoid redundant desktop chrome. |
 | AGY auth monitoring (b24dc112), unavailable agents (b5b372f) | Verify polling stops when authorization required; no automatic browser opening, no silent invocation of unavailable participants. |
-| Classic emote size (84f0ecb) | Verify existing Mobile optimizer/output against new pack; reduce size without altering custom user assets. |
+| Classic emote size (84f0ecb) | Removed with the artwork in 0.5.3-beta.5. Originally: verify existing Mobile optimizer/output against new pack; reduce size without altering custom user assets. |
 
 Windows-specific app/desktop repair, Electron-only renderer management and macOS-specific setup aren't direct mobile ports. Grok removal doesn't apply (not a Mobile provider).
 

@@ -39,7 +39,6 @@ final class DeviceLiveSpeech implements AutoCloseable {
         this.listener = listener;
         Locale preferred = AppLanguage.locale(context);
         locale = switch (language) {
-            case "ko" -> Locale.KOREAN;
             case "en" -> "en".equals(preferred.getLanguage()) ? preferred : Locale.ENGLISH;
             default -> preferred;
         };
@@ -67,7 +66,7 @@ final class DeviceLiveSpeech implements AutoCloseable {
             }
         }
         if (!ready) {
-            listener.state("unavailable", t("이 언어에 사용할 오프라인 음성이 없습니다."));
+            listener.state("unavailable", t("No offline playback voice is installed for this language."));
             return;
         }
         // The speech engine runs in a separate process and uses the system media route.
@@ -76,7 +75,7 @@ final class DeviceLiveSpeech implements AutoCloseable {
         speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
             @Override public void onDone(String id) { main.post(() -> finishSpeech(id, "")); }
-            @Override public void onError(String id) { main.post(() -> finishSpeech(id, t("기기에서 답변을 읽지 못했습니다."))); }
+            @Override public void onError(String id) { main.post(() -> finishSpeech(id, t("Android could not read the result aloud."))); }
         });
         if (muted) listener.state("ready", "");
         else listen();
@@ -85,7 +84,7 @@ final class DeviceLiveSpeech implements AutoCloseable {
     void listen() {
         if (closed || !ready || muted || waitingForResult || !utterance.isEmpty() || recognizer != null) return;
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            listener.state("ready", t("기기의 음성 인식 서비스를 사용할 수 없습니다. 설정에서 활성화해 주세요."));
+            listener.state("ready", t("Your device’s speech recognition service is unavailable. Enable it in device settings."));
             return;
         }
         try {
@@ -126,10 +125,10 @@ final class DeviceLiveSpeech implements AutoCloseable {
     }
 
     void beginRequest() {
-        if (closed) throw new IllegalStateException(t("음성 연결이 종료되었습니다."));
-        if (!ready) throw new IllegalStateException(t("이 언어에 사용할 오프라인 음성이 없습니다."));
+        if (closed) throw new IllegalStateException(t("The voice connection has ended."));
+        if (!ready) throw new IllegalStateException(t("No offline playback voice is installed for this language."));
         if (waitingForResult || !utterance.isEmpty())
-            throw new IllegalStateException(t("현재 Codex 작업이 끝난 뒤 다시 말씀해 주세요."));
+            throw new IllegalStateException(t("Wait until the current Codex task finishes before speaking again."));
         releaseRecognizer();
         waitingForResult = true;
         listener.state("working", "");
@@ -138,13 +137,13 @@ final class DeviceLiveSpeech implements AutoCloseable {
     void speak(String text) {
         releaseRecognizer();
         waitingForResult = false;
-        if (!ready) { listener.state("ready", t("이 언어에 사용할 오프라인 음성이 없습니다.")); return; }
+        if (!ready) { listener.state("ready", t("No offline playback voice is installed for this language.")); return; }
         utterance = java.util.UUID.randomUUID().toString();
         listener.state("speaking", "");
         int limit = TextToSpeech.getMaxSpeechInputLength();
-        String spoken = text.length() <= limit ? text : text.substring(0, limit - 80) + " " + t("전체 답변은 채팅에서 확인해 주세요.");
+        String spoken = text.length() <= limit ? text : text.substring(0, limit - 80) + " " + t("The full answer is in the chat.");
         if (speaker.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, utterance) == TextToSpeech.ERROR)
-            finishSpeech(utterance, t("기기에서 답변을 읽지 못했습니다."));
+            finishSpeech(utterance, t("Android could not read the result aloud."));
     }
 
     private void finishSpeech(String id, String error) {

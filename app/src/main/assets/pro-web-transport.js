@@ -6,7 +6,7 @@
   const d = root.document;
   const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   // Any Pro tier counts ("6 Pro", "GPT-7 Pro", "Pro"); other names such as "Pro Legacy" do not.
-  const exactPro = value => /^(?:(?:GPT[ -]?)?\d+(?:\.\d{1,2})?[ -]?)?Pro$/i.test(normalize(value).replace(/^(?:model|모델)\s*:?\s*/i, ''));
+  const exactPro = value => /^(?:(?:GPT[ -]?)?\d+(?:\.\d{1,2})?[ -]?)?Pro$/i.test(normalize(value).replace(/^model\s*:?\s*/i, ''));
   // Visible menu labels, reported when Pro is missing so a renamed model is diagnosable.
   const seenModels = containers => [...new Set(containers.flatMap(container => [...container.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')])
     .filter(visible).map(element => normalize(label(element)).slice(0, 40)).filter(Boolean))].slice(0, 8);
@@ -18,7 +18,7 @@
   const label = element => normalize(element?.getAttribute?.('aria-label'))
     || normalize((element?.getAttribute?.('aria-labelledby') || '').split(/\s+/).map(id => d.getElementById(id)?.textContent || '').join(' '))
     || normalize(element?.textContent);
-  // Pro may be named by visible text ("6 Pro") while aria-label stays generic ("모델 선택기"), or the reverse.
+  // Pro may be named by visible text ("6 Pro") while aria-label stays generic ("Model selector"), or the reverse.
   const namesPro = element => !!element && [normalize(element.textContent), normalize(element.getAttribute?.('aria-label')),
     normalize((element.getAttribute?.('aria-labelledby') || '').split(/\s+/).map(id => d.getElementById(id)?.textContent || '').join(' '))].some(exactPro);
   const describe = element => ({text:normalize(element?.textContent).slice(0, 60), ariaLabel:normalize(element?.getAttribute?.('aria-label')).slice(0, 60)});
@@ -36,7 +36,7 @@
       {bubbles:true,cancelable:true,button:0,pointerType:'mouse',pointerId:1,isPrimary:true}));
     element.click();
   };
-  const effortLabel = value => /^(?:Instant|Thinking|Auto|Fast|Deep|Extra High|High|Medium|Low|Light|Standard|Extended|Heavy|Max|Maximum|추론 수준|Reasoning level|Reasoning effort|Intelligence|성능|즉시|생각|자동)$/i.test(normalize(value));
+  const effortLabel = value => /^(?:Instant|Thinking|Auto|Fast|Deep|Extra High|High|Medium|Low|Light|Standard|Extended|Heavy|Max|Maximum|Reasoning level|Reasoning effort|Intelligence)$/i.test(normalize(value));
   // Tiers only offered in ChatGPT's Work mode; Pro lives in Chat mode.
   const workTier = value => /^(?:Extra[ -]?High|High|Medium|Low|Minimal)$/i.test(normalize(value));
   const named = (element, pattern) => pattern.test(normalize(element.textContent)) || pattern.test(normalize(element.getAttribute('aria-label')));
@@ -46,7 +46,7 @@
   function modeToggle() {
     const controls = [...d.querySelectorAll('button,[role="tab"],[role="radio"],a')].filter(element => visible(element)
       && !element.closest('#mc-chat-mode-switch,[role="menu"],[role="dialog"],[role="listbox"],form'));
-    const chat = controls.filter(element => named(element, /^(?:Chat|채팅)$/i)), work = controls.filter(element => named(element, /^(?:Work|작업)$/i));
+    const chat = controls.filter(element => named(element, /^Chat$/i)), work = controls.filter(element => named(element, /^Work$/i));
     if (chat.length !== 1 || work.length !== 1) return null;
     // Both options must belong to one small group, not two unrelated buttons on the page.
     let group = chat[0].parentElement;
@@ -69,11 +69,11 @@
       const text = label(element), popup = element.getAttribute('aria-haspopup');
       // A bare "Pro" badge elsewhere is not a model button; only menu triggers may be that short.
       return (namesPro(element) && (!/^Pro$/i.test(normalize(element.textContent)) || popup === 'menu' || popup === 'listbox')) || ((popup === 'menu' || popup === 'listbox') && composer?.contains(element)
-        && (/model|모델|gpt|pro|6/i.test(text) || effortLabel(text)));
+        && (/model|gpt|pro|6/i.test(text) || effortLabel(text)));
     });
   };
   const loginVisible = () => /auth\.openai\.com$/i.test(location.host) || (!prompt() && [...d.querySelectorAll('a,button')]
-    .some(element => visible(element) && /^(log in|sign up|로그인|가입)/i.test(label(element))));
+    .some(element => visible(element) && /^(log in|sign up)/i.test(label(element))));
   const exactProject = (element, name) => normalize(element?.textContent) === name || normalize(element?.getAttribute?.('aria-label')) === name;
   const visibleProjectTitle = name => [...d.querySelectorAll('h1,h2,[role="heading"],div,span')].some(element =>
     !element.closest('nav,[role="navigation"],[role="dialog"],dialog,[role="menu"],form,a,button,[data-sidebar-item],[data-message-author-role]')
@@ -96,7 +96,7 @@
   let closingSidebar = null, navigatingProject = null;
   function dismissSidebar() {
     const controls = [...d.querySelectorAll('button,[role="button"]')].filter(element => visible(element)
-      && /^(?:Close sidebar|사이드바 닫기)$/i.test(label(element)));
+      && /^Close sidebar$/i.test(label(element)));
     if (controls.length > 1) return {status:'web_changed', reason:'sidebar_close_ambiguous'};
     if (!controls.length) { closingSidebar = null; return null; }
     // Do not click again while React is removing the modal and aria-hidden.
@@ -139,7 +139,7 @@
       // The current sidebar row is an accordion. Its sibling home button,
       // not the row itself or its options menu, opens the project workspace.
       const homes = [...scope.querySelectorAll('button,[role="button"],a[href]')].filter(element => visible(element)
-        && /^(?:Open project home|Open project|프로젝트 홈 열기)$/i.test(label(element)));
+        && /^(?:Open project home|Open project)$/i.test(label(element)));
       if (homes.length > 1) return {status:'web_changed', reason:'project_home_ambiguous'};
       const accordion = row.hasAttribute('aria-controls') || row.hasAttribute('aria-expanded');
       if (!homes.length && accordion) return {status:'waiting', reason:'project_home_pending'};
@@ -152,17 +152,17 @@
     }
     if (navigatingProject) return {status:'waiting', reason:'project_navigation_pending'};
     const sidebar = [...d.querySelectorAll('button,[role="button"]')].filter(element => visible(element)
-      && /^(?:Open sidebar|사이드바 열기|메뉴 열기)$/i.test(label(element)));
+      && /^Open sidebar$/i.test(label(element)));
     if (sidebar.length === 1) { sidebar[0].click(); return {status:'opening_sidebar'}; }
     const collapsed = [...d.querySelectorAll('button,[role="button"]')].filter(element => visible(element)
-      && element.getAttribute('aria-expanded') === 'false' && /^(?:Projects|프로젝트)$/i.test(label(element)));
+      && element.getAttribute('aria-expanded') === 'false' && /^Projects$/i.test(label(element)));
     if (collapsed.length > 1) return {status:'web_changed', reason:'projects_section_ambiguous'};
     if (collapsed.length === 1) {
       if (collapsed[0].dataset.mobileCodexExpanded === '1') return {status:'unavailable', reason:'projects_section_unavailable'};
       collapsed[0].dataset.mobileCodexExpanded = '1'; collapsed[0].click(); return {status:'opening_projects'};
     }
     const controls = [...d.querySelectorAll('button,[role="button"]')].filter(element => visible(element)
-      && /^(?:New project|새 프로젝트)$/i.test(label(element)));
+      && /^New project$/i.test(label(element)));
     return controls.length === 1 ? {status:'missing', reason:'project_missing', canCreate:true}
       : {status:'unavailable', reason:controls.length ? 'new_project_ambiguous' : 'new_project_unavailable'};
   }
@@ -176,13 +176,13 @@
     if (existing.dialog) return {status:'creation_opened'};
     if (existing.status === 'web_changed') return {status:existing.status, reason:existing.reason};
     const controls = [...d.querySelectorAll('button,[role="button"]')].filter(element => visible(element)
-      && /^(?:New project|새 프로젝트)$/i.test(label(element)));
+      && /^New project$/i.test(label(element)));
     if (controls.length !== 1) return {status:'unavailable', reason:'new_project_unavailable'};
     controls[0].click(); return {status:'creation_opened'};
   }
   const dialogSelector = '[role="dialog"],dialog';
-  const projectTitle = value => /^(?:New project|Create (?:a )?project|새 프로젝트|프로젝트 만들기)$/i.test(normalize(value));
-  const createLabel = value => /^(?:Create project|Create|프로젝트 만들기|만들기)$/i.test(normalize(value));
+  const projectTitle = value => /^(?:New project|Create (?:a )?project)$/i.test(normalize(value));
+  const createLabel = value => /^(?:Create project|Create)$/i.test(normalize(value));
   const submittedProjects = new WeakMap();
   const owned = (dialog, selector) => [...dialog.querySelectorAll(selector)].filter(element => element.closest(dialogSelector) === dialog && visible(element));
   function projectCreationForm() {
@@ -344,13 +344,13 @@
     const messages = assistantMessages();
     let candidate = messages.find((message, index) => index >= baselineCount && (!baselineId || message.id !== baselineId));
     if (!candidate && messages.length > baselineCount) candidate = messages.at(-1);
-    const stopping = !!d.querySelector('[data-testid="stop-button"],button[aria-label*="Stop" i],button[aria-label*="중지"]');
+    const stopping = !!d.querySelector('[data-testid="stop-button"],button[aria-label*="Stop" i]');
     const conversation = conversationLocation();
     return {status:candidate?.text ? 'observed' : 'waiting', reply:candidate?.text || '',
       remoteMessageId:candidate?.id || '', streaming:stopping, conversationId:conversation.id, conversationPath:conversation.path};
   }
   function stop() {
-    const button = d.querySelector('[data-testid="stop-button"],button[aria-label*="Stop" i],button[aria-label*="중지"]');
+    const button = d.querySelector('[data-testid="stop-button"],button[aria-label*="Stop" i]');
     if (button && visible(button)) { button.click(); return {status:'stop_requested'}; }
     return {status:'not_running'};
   }

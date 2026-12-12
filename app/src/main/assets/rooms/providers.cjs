@@ -11,23 +11,23 @@ const probeLimit=120000; // Above PROBE_SECONDS in provider-runtime.py, which bo
 const probeFresh=300000; // Every probe starts several CLIs that share one credential file.
 function lines(stream, receive, failure) {
   let pending='';stream.setEncoding('utf8');
-  stream.on('data',chunk=>{pending+=chunk;if(Buffer.byteLength(pending)>limit){failure(new Error('CLI 출력 제한을 초과했습니다.'));return;}
-    let at;while((at=pending.indexOf('\n'))>=0){const line=pending.slice(0,at);pending=pending.slice(at+1);if(line.trim())try{receive(JSON.parse(line));}catch(error){failure(new Error('CLI 구조화 응답을 읽지 못했습니다.'));}}});
+  stream.on('data',chunk=>{pending+=chunk;if(Buffer.byteLength(pending)>limit){failure(new Error('The CLI output exceeded the limit.'));return;}
+    let at;while((at=pending.indexOf('\n'))>=0){const line=pending.slice(0,at);pending=pending.slice(at+1);if(line.trim())try{receive(JSON.parse(line));}catch(error){failure(new Error('Could not read the structured CLI response.'));}}});
 }
 const visionTypes=new Set(['image/png','image/jpeg','image/webp']);
 const imageTool={name:'read_attached_images',description:'View the images explicitly attached to the current user message. Returns image content, not filenames. Uses no external files.',
   inputSchema:{type:'object',properties:{key:{type:'string',description:'Attachment key from the current message'}},required:['key'],additionalProperties:false}};
 function turnImages(images) {
   if(images===undefined)return [];
-  if(!Array.isArray(images)||images.length>6)throw new Error('이미지 첨부 데이터가 올바르지 않습니다.');
+  if(!Array.isArray(images)||images.length>6)throw new Error('Invalid image attachment data.');
   let total=0;
   for(const image of images) {
     if(!visionTypes.has(image?.mime)||typeof image.data!=='string'||!image.data.length||image.data.length%4||
        /[^0-9a-zA-Z+/=]/.test(image.data)||image.data.indexOf('=')>=0&&!/^[^=]+={1,2}$/.test(image.data))
-      throw new Error('이미지 첨부 형식이 올바르지 않습니다.');
+      throw new Error('Unsupported image attachment format.');
     total+=image.data.length;
   }
-  if(total>1024*1024+24)throw new Error('이미지 첨부 용량이 너무 큽니다.');
+  if(total>1024*1024+24)throw new Error('The image attachments are too large.');
   return images;
 }
 function providerInput(provider,prompt,images,imageKey) {
@@ -38,12 +38,12 @@ function providerInput(provider,prompt,images,imageKey) {
   return {event:'user',message:{content}};
 }
 function choice(member,cap) {
-  if(!cap.models?.length)throw new Error('모델 목록을 불러오지 못했습니다. 계정에서 다시 조회해 주세요.');
-  if(!member.model)throw new Error('참가자 설정에서 사용할 모델을 선택해 주세요.');
-  if(member.model && !cap.models.some(m=>m.id===member.model))throw new Error('공급자 목록에 없는 모델입니다. 준비 상태를 새로 확인해 주세요.');
+  if(!cap.models?.length)throw new Error('Could not load the model list. Fetch it again from the account.');
+  if(!member.model)throw new Error('Choose a model in the participant settings.');
+  if(member.model && !cap.models.some(m=>m.id===member.model))throw new Error('This model is not in the provider\'s list. Check the status again.');
   const m=cap.models.find(m=>m.id===member.model);
-  if(m?.efforts?.length&&!member.effort)throw new Error('참가자 설정에서 추론 강도를 선택해 주세요.');
-  if(member.effort && !(m?.efforts||[]).includes(member.effort))throw new Error('이 모델이 제공하지 않는 추론 설정입니다.');
+  if(m?.efforts?.length&&!member.effort)throw new Error('Choose a reasoning level in the participant settings.');
+  if(member.effort && !(m?.efforts||[]).includes(member.effort))throw new Error('This model does not offer that reasoning setting.');
 }
 // CLIs run as Node → PRoot → sh → provider-runtime.py → CLI. PRoot ignores SIGTERM and its
 // tracees can outlive it while holding our pipes, so a stop must never wait on the pipes:
@@ -82,12 +82,12 @@ function settleOnExit(child) {
 class CliProvider {
   constructor(id,{root,host,emit}) {this.id=id;this.root=root;this.host=host;this.emit=emit;this.sessions=new Map();this.setup=null;this.checkedAt=0;this.cap={id,name:id==='agy'?'Antigravity':'Claude Code',state:'unchecked',auth:'unknown',models:[],resume:true,streaming:true,approval:'mobile-mcp',nativeApproval:false};}
   async launch(action,config={},key='setup') {
-    if(this.disposed)throw new Error('공급자 연결이 종료되었습니다.');
+    if(this.disposed)throw new Error('The provider connection was closed.');
     const dir=path.join(this.root,'work',this.id,key);fs.mkdirSync(dir,{recursive:true,mode:0o700});
     for(const name of ['provider-runtime.py','terminal_io.py','mobile-mcp.py'])fs.copyFileSync(path.join(__dirname,name),path.join(dir,name));
     fs.writeFileSync(path.join(dir,'run.json'),JSON.stringify(config),{mode:0o600});
     const launch=await this.host('launch',{provider:this.id,action,directory:dir});
-    if(this.disposed)throw new Error('공급자 연결이 종료되었습니다.');
+    if(this.disposed)throw new Error('The provider connection was closed.');
     // Own process group, so a stop reaches PRoot's children too.
     return settleOnExit(spawn(launch.argv[0],launch.argv.slice(1),{cwd:dir,env:process.env,stdio:['pipe','pipe','pipe'],windowsHide:true,detached:groups}));
   }
@@ -102,11 +102,11 @@ class CliProvider {
     let child,timer;
     try {
       child=await this.launch('probe');this.probeChild=child;
-      if(this.preparing)throw new Error('설치 또는 로그인으로 확인을 중단했습니다.');
+      if(this.preparing)throw new Error('The check was interrupted by an install or sign-in.');
       const data=await new Promise((resolve,reject)=>{
-        let result;timer=setTimeout(()=>reject(new Error('준비 상태 확인 시간이 초과됐습니다.')),probeLimit);
+        let result;timer=setTimeout(()=>reject(new Error('The status check timed out.')),probeLimit);
         lines(child.stdout,e=>{if(e.kind==='probe')result=e;},reject);child.stderr.resume();
-        child.once('error',reject);child.once('close',code=>{clearTimeout(timer);result?resolve(result):reject(new Error('CLI 확인에 실패했습니다 ('+code+'). Linux 도구를 설치·활성화해 주세요.'));});child.stdin.end();
+        child.once('error',reject);child.once('close',code=>{clearTimeout(timer);result?resolve(result):reject(new Error('The CLI check failed ('+code+'). Install and enable the Linux tools.'));});child.stdin.end();
       });
       this.settle(data);
     }catch(e){
@@ -119,7 +119,7 @@ class CliProvider {
   }
   settle({kind,steps,...data}) {
     if(data.state==='unverified'&&this.cap.state==='ready') {
-      this.cap={...this.cap,reason:'상태를 다시 확인하지 못해 마지막 연결 상태를 표시합니다. '+data.reason};return;
+      this.cap={...this.cap,reason:'Could not check the status again, so the last known status is shown. '+data.reason};return;
     }
     this.checkedAt=data.state==='ready'?Date.now():0;
     // Retained quota rows keep their original observation time after a failed probe.
@@ -130,26 +130,26 @@ class CliProvider {
       models:keep&&!data.models?.length?this.cap.models:data.models||[],usage:keep&&!data.usage?.length?this.cap.usage:data.usage||[],usageUpdatedAt:keep?usageUpdatedAt:0};
   }
   async validate(member) {
-    if(this.setup||this.preparing||this.disposed)throw new Error('공급자의 설치·로그인 또는 종료를 먼저 마쳐 주세요.');
+    if(this.setup||this.preparing||this.disposed)throw new Error('Wait for the provider\'s install, sign-in or shutdown to finish first.');
     if(this.cap.state!=='ready')await this.check();
-    if(this.cap.state!=='ready')throw new Error(this.cap.reason||'공급자 설치와 로그인을 확인해 주세요.');
+    if(this.cap.state!=='ready')throw new Error(this.cap.reason||'Check the provider\'s installation and sign-in.');
     choice(member,this.cap);
     const approval=member.approvalMode||'ask';
-    if(!['ask','allow-all','auto-review'].includes(approval))throw new Error('지원하지 않는 승인 방식입니다.');
+    if(!['ask','allow-all','auto-review'].includes(approval))throw new Error('Unsupported approval mode.');
     if(approval==='auto-review'&&(this.id!=='claude'||!this.cap.nativeAutoReview||this.cap.autoReviewUnavailableModels?.includes(member.model)))
-      throw new Error('이 CLI 또는 모델에서 자동 검토를 사용할 수 없습니다. 참가자 승인 방식을 다시 선택해 주세요.');
+      throw new Error('Auto-review is not available for this CLI or model. Choose another approval mode for the participant.');
   }
   async setupStart(action) {
-    if(!['install','login'].includes(action))throw new Error('지원하지 않는 준비 작업입니다.');
-    if(this.setup||this.preparing)throw new Error('진행 중인 설치 또는 로그인을 먼저 마쳐 주세요.');
-    if([...this.sessions.values()].some(s=>s.turn))throw new Error('공급자의 발언을 먼저 중지해 주세요.');
+    if(!['install','login'].includes(action))throw new Error('Unsupported setup action.');
+    if(this.setup||this.preparing)throw new Error('Finish the installation or sign-in already in progress first.');
+    if([...this.sessions.values()].some(s=>s.turn))throw new Error('Stop the provider\'s reply first.');
     this.preparing=true;
     let child;
     try{if(this.checking){terminate(this.probeChild);await this.checking;}await this.close();child=await this.launch(action);this.setup=child;}
     finally{this.preparing=false;}
     this.cap.state=action==='install'?'installing':'login';
-    this.emit('agents.setup',{provider:this.id,kind:'started',action,text:action==='install'?'Linux 도구 갱신과 CLI 설치를 시작합니다.\n':'CLI 로그인을 시작합니다.\n'});
-    lines(child.stdout,e=>this.emit('agents.setup',{provider:this.id,...e,...(e.kind==='runtime-error'?{kind:'error',text:e.message}:{})}),()=>this.emit('agents.setup',{provider:this.id,kind:'output',text:'CLI 출력을 읽지 못했습니다.'}));
+    this.emit('agents.setup',{provider:this.id,kind:'started',action,text:action==='install'?'Updating the Linux tools and installing the CLI.\n':'Starting the CLI sign-in.\n'});
+    lines(child.stdout,e=>this.emit('agents.setup',{provider:this.id,...e,...(e.kind==='runtime-error'?{kind:'error',text:e.message}:{})}),()=>this.emit('agents.setup',{provider:this.id,kind:'output',text:'Could not read the CLI output.'}));
     child.stderr.setEncoding('utf8');child.stderr.on('data',text=>this.emit('agents.setup',{provider:this.id,kind:'output',text:text.slice(0,4000)}));
     child.stdin.on('error',()=>{});
     child.once('error',e=>this.emit('agents.setup',{provider:this.id,kind:'error',text:e.message}));
@@ -158,9 +158,9 @@ class CliProvider {
   }
   setupInput(text) {
     const child=this.setup;
-    if(!child||child.exitCode!==null||child.signalCode||child.stdin.destroyed||!child.stdin.writable)throw new Error('진행 중인 설치 또는 로그인이 없습니다.');
-    if(String(text).length>16000)throw new Error('입력이 너무 깁니다.');
-    return new Promise((resolve,reject)=>child.stdin.write(JSON.stringify({text:String(text)})+'\n',error=>error?reject(new Error('입력을 전달하지 못했습니다. 설치 또는 로그인 상태를 확인해 주세요.')):resolve({ok:true})));
+    if(!child||child.exitCode!==null||child.signalCode||child.stdin.destroyed||!child.stdin.writable)throw new Error('No install or sign-in is in progress.');
+    if(String(text).length>16000)throw new Error('The input is too long.');
+    return new Promise((resolve,reject)=>child.stdin.write(JSON.stringify({text:String(text)})+'\n',error=>error?reject(new Error('Could not send the input. Check the install or sign-in status.')):resolve({ok:true})));
   }
   // Setup may be inside pacman, which removes its db.lck on SIGTERM once it reaches a safe point.
   // A quick SIGKILL there leaves the lock behind and breaks the next install or sign-in.
@@ -173,7 +173,7 @@ class CliProvider {
     // Stop and immediate resend can arrive before the previous process exits.
     // Never replace its turn callbacks or write the new prompt into a dying CLI.
     if(s?.ending || s?.turn?.signal.aborted){await this.end(s);s=null;}
-    if(s?.turn)throw new Error('이 참가자가 이미 답하고 있습니다. 먼저 중지해 주세요.');
+    if(s?.turn)throw new Error('This participant is already replying. Stop it first.');
     if(s){clearTimeout(s.idleTimer);s.idleTimer=null;}
     if(s && (s.signature!==signature||s.child.exitCode!==null||s.child.signalCode)){await this.end(s);s=null;}
     if(!s) {
@@ -192,7 +192,7 @@ class CliProvider {
           if(turn.member.approvalMode==='auto-review'&&!s.nativeAutoReview) {
             this.cap.autoReviewUnavailableModels=[...new Set([...(this.cap.autoReviewUnavailableModels||[]),turn.member.model])];
             this.emit('agents.providers',{providers:[this.cap]});
-            turn.reject(new Error('Claude가 자동 검토 모드를 활성화하지 못했습니다. CLI·모델·계정 설정을 확인하거나 승인 방식을 다시 선택해 주세요.'));
+            turn.reject(new Error('Claude could not turn on auto-review. Check the CLI, model and account settings, or choose another approval mode.'));
             this.end(s);return;
           }
         }
@@ -205,10 +205,10 @@ class CliProvider {
       },error=>{s.turn?.reject(error);terminate(s.child);});
       s.child.stderr.resume(); // Credentials and raw diagnostics never enter history.
       s.child.stdin.on('error',e=>s.turn?.reject(e));
-      s.child.once('error',e=>s.turn?.reject(new Error('CLI를 실행하지 못했습니다: '+e.message)));
-      s.child.once('close',code=>{s.turn?.reject(new Error('CLI가 종료되었습니다 ('+code+'). 준비 상태를 확인해 주세요.'));s.server.close();if(this.sessions.get(key)===s)this.sessions.delete(key);});
+      s.child.once('error',e=>s.turn?.reject(new Error('Could not run the CLI: '+e.message)));
+      s.child.once('close',code=>{s.turn?.reject(new Error('The CLI exited ('+code+'). Check its status.'));s.server.close();if(this.sessions.get(key)===s)this.sessions.delete(key);});
     }
-    if(signal.aborted){await this.end(s);throw new Error('발언이 중지되었습니다.');}
+    if(signal.aborted){await this.end(s);throw new Error('The reply was stopped.');}
     return new Promise((resolve,reject)=>{
       let settled=false;
       const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',cancel);s.turn=null;
@@ -219,8 +219,8 @@ class CliProvider {
           // Failure to confirm termination must never authorize a quota handoff.
           this.end(s).then(confirmed=>{error.terminationConfirmed=confirmed===true;reject(error);},()=>reject(error));
         }else{s.idleTimer=setTimeout(()=>this.end(s),300000).unref();resolve(value);}};
-      const cancel=()=>finish(new Error('발언이 중지되었습니다.'));
-      const timer=setTimeout(()=>finish(new Error('응답 시간이 10분을 초과했습니다.')),600000);
+      const cancel=()=>finish(new Error('The reply was stopped.'));
+      const timer=setTimeout(()=>finish(new Error('The reply took longer than 10 minutes.')),600000);
       const imageKey=this.id==='agy'&&input.images?.length?randomBytes(16).toString('hex'):null;
       s.turn={...input,imageKey,resolve:value=>finish(null,value),reject:error=>finish(error)};
       signal.addEventListener('abort',cancel,{once:true});
@@ -232,32 +232,32 @@ class CliProvider {
     let body='';req.on('data',d=>{body+=d;if(body.length>limit)req.destroy();});
     req.on('end',async()=>{
       try {
-        if(req.method!=='POST'||req.headers.authorization!=='Bearer '+s.token)throw new Error('접근할 수 없습니다.');
+        if(req.method!=='POST'||req.headers.authorization!=='Bearer '+s.token)throw new Error('Access denied.');
         const p=JSON.parse(body),turn=s.turn;
         let result;
         // MCP clients can cache the catalog at session startup. Only the call, not
         // discovery, requires the active turn and its unguessable image key.
         if(p.attachmentServer===true) {
-          if(this.id!=='agy')throw new Error('지원하지 않는 첨부 도구입니다.');
+          if(this.id!=='agy')throw new Error('Unsupported attachment tool.');
           if(p.action==='list')result={tools:[imageTool]};
           else if(p.action==='call'&&p.name===imageTool.name&&turn&&!turn.signal.aborted&&
             turn.imageKey&&p.arguments?.key===turn.imageKey&&Object.keys(p.arguments).length===1)
             result={content:turn.images.map(({mime,data})=>({type:'image',mimeType:mime,data}))};
-          else throw new Error('현재 메시지에 열 수 있는 이미지가 없습니다.');
+          else throw new Error('The current message has no image to open.');
           res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));return;
         }
-        if(!turn||turn.signal.aborted)throw new Error('발언이 종료되었습니다.');
+        if(!turn||turn.signal.aborted)throw new Error('The speaking turn has ended.');
         const {room,member}=turn;
         if(p.action==='list')result=await this.host('tools',{roomId:room.id,runId:room.runId,mode:room.mode});
         else {
-          if(room.mode==='chat')throw new Error('대화 전용 방에서는 도구를 사용할 수 없습니다.');
+          if(room.mode==='chat')throw new Error('Tools are not available in a chat-only room.');
           const read=['mobile_read','mobile_list','mobile_search','mobile_phone_status','mobile_phone_apps','mobile_phone_screen'];
           const mutating=!read.includes(p.name);
-          if(mutating && room.mode!=='write')throw new Error('읽기 전용 방에서는 수정·실행할 수 없습니다.');
+          if(mutating && room.mode!=='write')throw new Error('A read-only room cannot edit files or run commands.');
           if(mutating && member.approvalMode==='auto-review' && (this.id!=='claude'||!s.nativeAutoReview))
-            throw new Error('공급자의 자동 검토가 활성화되지 않았습니다.');
-          if(mutating && !await turn.approve(p.name,JSON.stringify(p.arguments,null,2)))throw new Error('사용자가 작업을 거절했습니다.');
-          if(turn.signal.aborted||s.turn!==turn)throw new Error('작업이 중지되었습니다.');
+            throw new Error('The provider\'s auto-review is not turned on.');
+          if(mutating && !await turn.approve(p.name,JSON.stringify(p.arguments,null,2)))throw new Error('The user declined the action.');
+          if(turn.signal.aborted||s.turn!==turn)throw new Error('The action was stopped.');
           turn.event({kind:'status',status:'working'});
           result=await this.host('tool',{roomId:room.id,runId:room.runId,projectKey:room.projectKey,mode:room.mode,name:p.name,arguments:p.arguments||{}});
         }

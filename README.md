@@ -2,7 +2,9 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.4** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.5** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+
+The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
 
 ## First run
 

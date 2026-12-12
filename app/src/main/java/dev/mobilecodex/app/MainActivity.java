@@ -46,7 +46,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         String path = uri.getPath();
         if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || path == null
                 || !(path.equals("/index.html") || path.equals("/app.css") || path.equals("/visual-system.css") || path.equals("/spacing.css")
-                || path.equals("/ensemble.js") || path.equals("/ensemble.css") || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/translations.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
+                || path.equals("/ensemble.js") || path.equals("/ensemble.css") || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
             return deniedResponse();
         }
         String mime = path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : "text/html";
@@ -197,8 +197,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
             }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
                 new AlertDialog.Builder(MainActivity.this).setTitle("Ensemble").setMessage(message)
-                    .setPositiveButton(t("확인"), (dialog, which) -> result.confirm())
-                    .setNegativeButton(t("취소"), (dialog, which) -> result.cancel())
+                    .setPositiveButton(t("OK"), (dialog, which) -> result.confirm())
+                    .setNegativeButton(t("Cancel"), (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel()).show();
                 return true;
             }
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), new ByteArrayInputStream(new byte[0]));
     }
     @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
-    @Override protected void onResume() { super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
+    @Override protected void onResume() { super.onResume(); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
     @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
@@ -287,7 +287,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     // Android can deliver the result before resuming the permission-covered Activity.
                     livePermissionReady = true; resumeLivePermission();
-                } else { livePermissionRequest = null; respond(id, null, new IllegalStateException(t("마이크 권한이 필요합니다."))); }
+                } else { livePermissionRequest = null; respond(id, null, new IllegalStateException(t("Microphone permission is required."))); }
             }
         } else if (code == MICROPHONE_PERMISSION) {
             if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) dictation.start(); else dictation.denied();
@@ -300,7 +300,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     private void beginLiveAudio(String id) {
         try {
-            if (!foreground || liveAudioKey.isBlank()) throw new IllegalStateException(t("음성 연결을 시작할 수 없습니다."));
+            if (!foreground || liveAudioKey.isBlank()) throw new IllegalStateException(t("Could not start the voice connection."));
             if (dictation != null) dictation.cancel();
             String key = liveAudioKey;
             liveAudioRequest = id;
@@ -308,7 +308,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                     if (liveAudioConnection != this) return;
                     try {
-                        if (!foreground || !key.equals(liveAudioKey)) throw new IllegalStateException(t("음성 연결이 취소되었습니다."));
+                        if (!foreground || !key.equals(liveAudioKey)) throw new IllegalStateException(t("The voice connection was canceled."));
                         liveAudioService = ((LiveAudioService.LocalBinder) binder).service();
                         liveAudioService.begin(key, () -> {});
                         liveMicrophoneAllowed = true;
@@ -323,7 +323,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
             liveAudioConnection = connection;
             if (!bindService(new Intent(this, LiveAudioService.class), connection, BIND_AUTO_CREATE)) {
                 liveAudioConnection = null;
-                throw new IllegalStateException(t("음성 연결을 시작할 수 없습니다."));
+                throw new IllegalStateException(t("Could not start the voice connection."));
             }
         } catch (Exception error) { liveAudioRequest = null; endLiveAudio(); respond(id, null, error); }
     }
@@ -353,8 +353,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
         liveMicrophoneAllowed = false;
         livePermissionReady = false;
         liveAudioKey = "";
-        if (livePermissionRequest != null) { respond(livePermissionRequest, null, new IllegalStateException(t("음성 연결이 취소되었습니다."))); livePermissionRequest = null; }
-        if (liveAudioRequest != null) { respond(liveAudioRequest, null, new IllegalStateException(t("음성 연결이 취소되었습니다."))); liveAudioRequest = null; }
+        if (livePermissionRequest != null) { respond(livePermissionRequest, null, new IllegalStateException(t("The voice connection was canceled."))); livePermissionRequest = null; }
+        if (liveAudioRequest != null) { respond(liveAudioRequest, null, new IllegalStateException(t("The voice connection was canceled."))); liveAudioRequest = null; }
         if (liveAudioService != null) { LiveAudioService service = liveAudioService; liveAudioService = null; service.stop(key); }
         if (liveAudioConnection != null) { ServiceConnection connection = liveAudioConnection; liveAudioConnection = null; unbindService(connection); }
         if (!foreground) engine.unobserve(this);
@@ -421,8 +421,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
             text.setText(approval.message); text.setTextIsSelectable(true); text.setTextSize(14); text.setPadding(space12, space8, space12, space8);
             ScrollView scroll = new ScrollView(this); scroll.addView(text);
             approvalDialog = new AlertDialog.Builder(this).setTitle(approval.title).setView(scroll)
-                .setPositiveButton(t("적용"), (dialog, which) -> approval.decision.complete(true))
-                .setNegativeButton(t("취소"), (dialog, which) -> approval.decision.complete(false))
+                .setPositiveButton(t("Apply"), (dialog, which) -> approval.decision.complete(true))
+                .setNegativeButton(t("Cancel"), (dialog, which) -> approval.decision.complete(false))
                 .setOnCancelListener(dialog -> approval.decision.complete(false)).create();
             approvalDialog.setOnDismissListener(dialog -> approvalId = "");
             approvalDialog.show();
@@ -432,7 +432,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         });
     }
     private void chooseFolder(String id, String projectKey) {
-        if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("폴더 선택이 진행 중입니다."))); return; }
+        if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("Folder selection is already in progress."))); return; }
         pendingPickerId = id;
         reconnectProjectKey = projectKey;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -441,7 +441,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         catch (Exception e) { pendingPickerId = null; reconnectProjectKey = ""; respond(id, null, e); }
     }
     private void chooseProjectFile(String id, String content) {
-        if (pendingProjectRequest != null) { respond(id, null, new IllegalStateException(t("파일 선택이 진행 중입니다."))); return; }
+        if (pendingProjectRequest != null) { respond(id, null, new IllegalStateException(t("File selection is already in progress."))); return; }
         pendingProjectRequest = id;
         try {
             if (content != null) {
@@ -489,15 +489,15 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             String content = ProjectTransferFiles.read(in);
                             // A recreated WebView has no pending confirmation; never import silently.
                             if (id != null) respond(id, obj("content", content), null);
-                            else event("notice", obj("message", t("화면이 다시 열렸습니다. 프로젝트 파일을 다시 선택해 주세요.")));
+                            else event("notice", obj("message", t("The screen was recreated. Select the project file again.")));
                         }
                     } else {
-                        if (cache == null) throw new java.io.IOException(t("다시 내보내 주세요."));
+                        if (cache == null) throw new java.io.IOException(t("Please export again."));
                         String content;
                         try (var in = new java.io.FileInputStream(cache)) { content = ProjectTransferFiles.read(in); }
                         try (var out = getContentResolver().openOutputStream(uri, "wt")) { ProjectTransferFiles.write(out, content); }
                         if (id != null) respond(id, obj("saved", true), null);
-                        event("notice", obj("message", t("프로젝트 정보를 저장했습니다.")));
+                        event("notice", obj("message", t("Project information saved.")));
                     }
                 } catch (Exception e) { if (id != null) respond(id, null, e); event("error", obj("message", e.getMessage())); }
                 finally { if (cache != null) cache.delete(); }
@@ -517,7 +517,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 org.json.JSONArray attachments = new org.json.JSONArray(), errors = new org.json.JSONArray();
                 for (Uri uri : uris) {
                     try { attachments.put(engine.attachments.importUri(uri)); }
-                    catch (Exception e) { errors.put(e.getMessage() == null ? t("파일을 읽지 못했습니다.") : e.getMessage()); }
+                    catch (Exception e) { errors.put(e.getMessage() == null ? t("Could not read the file.") : e.getMessage()); }
                 }
                 JSONObject receipt = obj("receiptId", java.util.UUID.randomUUID().toString(), "draftKey", scope,
                     "attachments", attachments, "errors", errors, "cancelled", uris.isEmpty());
@@ -532,10 +532,10 @@ public final class MainActivity extends Activity implements Engine.Ui {
             Uri destination = data.getData();
             engine.io.execute(() -> {
                 try (var in = engine.attachments.open(attachmentId); var out = getContentResolver().openOutputStream(destination)) {
-                    if (out == null) throw new java.io.IOException(t("저장 위치를 열 수 없습니다."));
+                    if (out == null) throw new java.io.IOException(t("Cannot open the save location."));
                     byte[] buffer = new byte[32768]; int count;
                     while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                    event("notice", obj("message", t("첨부 파일을 저장했습니다.")));
+                    event("notice", obj("message", t("Attachment saved.")));
                 } catch (Exception e) { event("error", obj("message", e.getMessage())); }
             });
         } else if (request == EXPORT_IMAGE) {
@@ -545,11 +545,11 @@ public final class MainActivity extends Activity implements Engine.Ui {
             engine.io.execute(() -> {
                 try {
                     try (var in = engine.images.open(id); var out = getContentResolver().openOutputStream(destination)) {
-                        if (out == null) throw new java.io.IOException(t("저장 위치를 열 수 없습니다."));
+                        if (out == null) throw new java.io.IOException(t("Cannot open the save location."));
                         byte[] buffer = new byte[32768]; int count;
                         while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
                     }
-                    event("notice", obj("message", t("이미지를 저장했습니다.")));
+                    event("notice", obj("message", t("Image saved.")));
                 } catch (Exception e) { event("error", obj("message", e.getMessage())); }
             });
         } else if (request == IMPORT_SKILL) {
@@ -578,21 +578,21 @@ public final class MainActivity extends Activity implements Engine.Ui {
         } else if (request == EXPORT_RECOVERY && result == RESULT_OK && data != null && data.getData() != null) {
             String id = exportId; exportId = ""; Uri destination = data.getData();
             engine.io.execute(() -> {
-                try { engine.documents.exportRecovery(id, destination); event("notice", obj("message", t("복구 사본을 저장했습니다."))); }
+                try { engine.documents.exportRecovery(id, destination); event("notice", obj("message", t("Recovery copy saved."))); }
                 catch (Exception e) { event("error", obj("message", e.getMessage())); }
             });
         }
     }
     private void installUpdate(String requestId, String sha256) {
         try {
-            if (!engine.canInstallUpdate()) throw new java.io.IOException(t("진행 중인 작업과 터미널 명령을 마친 뒤 설치해 주세요."));
-            if (!getPackageManager().canRequestPackageInstalls()) throw new java.io.IOException(t("먼저 이 앱의 업데이트 설치를 허용해 주세요."));
+            if (!engine.canInstallUpdate()) throw new java.io.IOException(t("Finish the current task and terminal command before installing."));
+            if (!getPackageManager().canRequestPackageInstalls()) throw new java.io.IOException(t("Allow this app to install updates first."));
             updates.prepareInstall(sha256, (file, failure) -> runOnUiThread(() -> {
                 if (failure != null) { respond(requestId, null, failure); return; }
                 try {
-                    if (isDestroyed() || isFinishing() || !foreground) throw new java.io.IOException(t("앱으로 돌아와 설치를 다시 눌러 주세요."));
-                    if (!engine.canInstallUpdate()) throw new java.io.IOException(t("진행 중인 작업과 터미널 명령을 마친 뒤 설치해 주세요."));
-                    if (!getPackageManager().canRequestPackageInstalls()) throw new java.io.IOException(t("앱 설치 허용 설정을 확인해 주세요."));
+                    if (isDestroyed() || isFinishing() || !foreground) throw new java.io.IOException(t("Return to the app and tap Install again."));
+                    if (!engine.canInstallUpdate()) throw new java.io.IOException(t("Finish the current task and terminal command before installing."));
+                    if (!getPackageManager().canRequestPackageInstalls()) throw new java.io.IOException(t("Check the permission to install apps."));
                     PhoneUseService.stopControl(); PhoneUseService.closeFloatingForUpdate();
                     Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".updates", file);
                     Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT, true);
@@ -603,7 +603,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
         } catch (Exception error) { respond(requestId, null, error); }
     }
     private final class Bridge {
-        @JavascriptInterface public String locale() { return AppLanguage.snapshot(MainActivity.this).toString(); }
         @JavascriptInterface public String textSize() { return AppTextSize.snapshot(MainActivity.this).toString(); }
         @JavascriptInterface public void postMessage(String raw) {
             if (raw == null || raw.length() > 2 * 1024 * 1024) return;
@@ -635,7 +634,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 }
                 if (action.equals("live.microphone")) {
                     runOnUiThread(() -> {
-                        if (!foreground || livePermissionRequest != null || liveAudioConnection != null || liveMicrophoneAllowed || LiveAudioService.active() != null) { respond(id, null, new IllegalStateException(t("음성 연결을 시작할 수 없습니다."))); return; }
+                        if (!foreground || livePermissionRequest != null || liveAudioConnection != null || liveMicrophoneAllowed || LiveAudioService.active() != null) { respond(id, null, new IllegalStateException(t("Could not start the voice connection."))); return; }
                         liveAudioKey = parameters.optString("key");
                         boolean microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
                         boolean bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
@@ -659,7 +658,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                                 if (key.equals(liveAudioKey)) endLiveAudio();
                                 engine.handle("live.stop", parameters, (result, error) -> respond(id, result, error));
                             } else if (service == null || !key.equals(service.snapshot().optString("key"))) {
-                                respond(id, null, new IllegalStateException(t("음성 연결이 종료되었습니다.")));
+                                respond(id, null, new IllegalStateException(t("The voice connection has ended.")));
                             } else if (action.equals("live.listen")) {
                                 service.listen(key); respond(id, service.snapshot(), null);
                             } else if (action.equals("live.mute")) {
@@ -671,7 +670,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     }); return;
                 }
                 if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) {
-                    respond(id, null, new IllegalStateException(t("제거된 기능입니다."))); return;
+                    respond(id, null, new IllegalStateException(t("This feature has been removed."))); return;
                 }
                 if (action.equals("attachments.recover")) {
                     String saved = getSharedPreferences("attachment-result", 0).getString("pending", "");
@@ -686,7 +685,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("attachments.pick")) {
                     String scope = args.getString("draftKey");
                     runOnUiThread(() -> {
-                        if (attachmentDraftKey != null) { respond(id, null, new IllegalStateException(t("파일 선택이 진행 중입니다."))); return; }
+                        if (attachmentDraftKey != null) { respond(id, null, new IllegalStateException(t("File selection is already in progress."))); return; }
                         pendingAttachmentRequest = id; attachmentDraftKey = scope;
                         try {
                             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
@@ -698,7 +697,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("attachments.export")) {
                     JSONObject attachment = engine.attachments.get(args.getString("id"));
                     runOnUiThread(() -> {
-                        if (exportAttachmentId != null) { respond(id, null, new IllegalStateException(t("첨부 파일 저장 위치를 선택 중입니다."))); return; }
+                        if (exportAttachmentId != null) { respond(id, null, new IllegalStateException(t("An attachment save location is being selected."))); return; }
                         exportAttachmentId = attachment.optString("id");
                         try {
                             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(attachment.optString("mime", "application/octet-stream"))
@@ -711,7 +710,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     String imageId = args.getString("id"), name = args.optString("name", "codex-image.png");
                     String mime = engine.images.mime(imageId);
                     runOnUiThread(() -> {
-                        if (pendingImageId != null) { respond(id, null, new IllegalStateException(t("이미지 저장 위치를 선택 중입니다."))); return; }
+                        if (pendingImageId != null) { respond(id, null, new IllegalStateException(t("An image save location is being selected."))); return; }
                         pendingImageId = imageId;
                         try {
                             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime)
@@ -779,14 +778,14 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("ui.phoneEnable")) {
                     runOnUiThread(() -> {
                         if (!PhoneUseService.status(MainActivity.this).optBoolean("connected")) {
-                            respond(id, null, new IllegalStateException(t("접근성 설정에서 Mobile Codex 휴대폰 제어를 먼저 켜 주세요."))); return;
+                            respond(id, null, new IllegalStateException(t("Enable Mobile Codex phone control in accessibility settings first."))); return;
                         }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("휴대폰 제어 켜기"))
-                            .setMessage(t("Codex가 요청을 수행하면서 다른 앱의 화면 내용과 스크린샷을 AI 서비스로 전송하고 탭·입력·스크롤할 수 있습니다. 화면 정보는 Codex 대화 기록에 남을 수 있습니다. 화면 위의 중지 버튼이나 앱 설정에서 언제든 끌 수 있습니다."))
-                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) -> {
+                        new AlertDialog.Builder(MainActivity.this).setTitle(t("Enable phone control"))
+                            .setMessage(t("While carrying out your request, Codex can send other apps' screen content and screenshots to the AI service and tap, type, and scroll. Screen information may remain in Codex conversation history. You can turn control off at any time with the on-screen stop button or in app settings."))
+                            .setPositiveButton(t("Agree and enable"), (dialog, which) -> {
                                 try { PhoneUseService.enableFromUi(); respond(id, PhoneUseService.status(MainActivity.this), null); }
                                 catch (Exception e) { respond(id, null, e); }
-                            }).setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
+                            }).setNegativeButton(t("Cancel"), (dialog, which) -> respond(id, obj("cancelled", true), null))
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
@@ -794,39 +793,36 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
                     runOnUiThread(() -> {
                         if (!engine.isDelegationSupported()) {
-                            respond(id, null, new IllegalStateException(t("ADB 작업 수신은 디버그 빌드에서만 사용할 수 있습니다."))); return;
+                            respond(id, null, new IllegalStateException(t("ADB task intake is only available in debug builds."))); return;
                         }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("ADB 작업 수신 켜기"))
-                            .setMessage(t("등록한 개발 호스트가 서명한 작업만 새 대화로 실행합니다. 기존 승인 설정은 유지되며 휴대폰 제어는 제공하지 않습니다. 실행 엔진을 중지하거나 연결이 끊기면 작업 수신이 꺼집니다."))
-                            .setPositiveButton(t("동의하고 켜기"), (dialog, which) -> engine.enableDelegationFromUi((result, error) -> respond(id, result, error)))
-                            .setNeutralButton(t("개발 호스트 등록"), (dialog, which) -> {
+                        new AlertDialog.Builder(MainActivity.this).setTitle(t("Enable ADB task intake"))
+                            .setMessage(t("Only signed tasks from a paired host open as new chats. Existing approvals stay in effect and Phone Control is unavailable. Intake turns off when the engine stops or disconnects."))
+                            .setPositiveButton(t("Agree and enable"), (dialog, which) -> engine.enableDelegationFromUi((result, error) -> respond(id, result, error)))
+                            .setNeutralButton(t("Pair development host"), (dialog, which) -> {
                                 android.widget.EditText publicKey = new android.widget.EditText(MainActivity.this);
                                 publicKey.setSingleLine(true);
                                 publicKey.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(256) });
-                                publicKey.setHint(t("P-256 공개 키 (Base64)"));
-                                new AlertDialog.Builder(MainActivity.this).setTitle(t("개발 호스트 등록"))
-                                    .setMessage(t("이 호스트의 공개 키만 입력하세요. 개인 키는 호스트에 보관하세요."))
+                                publicKey.setHint(t("P-256 public key (Base64)"));
+                                new AlertDialog.Builder(MainActivity.this).setTitle(t("Pair development host"))
+                                    .setMessage(t("Enter only the host public key. Keep the private key on the host."))
                                     .setView(publicKey)
-                                    .setPositiveButton(t("계속"), (entry, next) -> {
+                                    .setPositiveButton(t("Continue"), (entry, next) -> {
                                         try {
                                             var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(publicKey.getText().toString());
-                                            new AlertDialog.Builder(MainActivity.this).setTitle(t("개발 호스트 확인"))
-                                                .setMessage(t("이 키의 서명으로 개발 작업을 요청할 수 있습니다. 작업은 휴대폰 제어 없이 이 휴대폰의 현재 승인 설정으로 실행됩니다. 호스트에서 표시된 지문과 일치하는지 확인하세요.") + "\n\n" + host.fingerprint())
-                                                .setPositiveButton(t("등록"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
-                                                .setNegativeButton(t("취소"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
+                                            new AlertDialog.Builder(MainActivity.this).setTitle(t("Confirm development host"))
+                                                .setMessage(t("This key can request developer tasks. Tasks run without phone control and use this phone's current approval settings. Verify the fingerprint against the one shown on the host.") + "\n\n" + host.fingerprint())
+                                                .setPositiveButton(t("Pair"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
+                                                .setNegativeButton(t("Cancel"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
                                                 .setOnCancelListener(confirm -> respond(id, obj("cancelled", true), null)).show();
-                                        } catch (Exception invalid) { respond(id, null, new java.io.IOException(t("올바른 P-256 공개 키를 입력하세요."))); }
+                                        } catch (Exception invalid) { respond(id, null, new java.io.IOException(t("Enter a valid P-256 public key."))); }
                                     })
-                                    .setNeutralButton(t("등록 해제"), (entry, next) -> engine.revokeSignedHostFromUi((result, error) -> respond(id, result, error)))
-                                    .setNegativeButton(t("취소"), (entry, next) -> respond(id, obj("cancelled", true), null))
+                                    .setNeutralButton(t("Remove pairing"), (entry, next) -> engine.revokeSignedHostFromUi((result, error) -> respond(id, result, error)))
+                                    .setNegativeButton(t("Cancel"), (entry, next) -> respond(id, obj("cancelled", true), null))
                                     .setOnCancelListener(entry -> respond(id, obj("cancelled", true), null)).show();
                             })
-                            .setNegativeButton(t("취소"), (dialog, which) -> respond(id, obj("cancelled", true), null))
+                            .setNegativeButton(t("Cancel"), (dialog, which) -> respond(id, obj("cancelled", true), null))
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
-                }
-                if (action.equals("ui.locale")) {
-                    AppLanguage.set(MainActivity.this, args.optString("language", "system")); event("updates.changed", updates.snapshot()); respond(id, AppLanguage.snapshot(MainActivity.this), null); return;
                 }
                 if (action.equals("ui.textSize")) {
                     if (!args.has("percent")) { respond(id, AppTextSize.snapshot(MainActivity.this), null); return; }
@@ -842,7 +838,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 }
                 if (action.equals("skills.import")) {
                     runOnUiThread(() -> {
-                        if (pendingSkillId != null) { respond(id, null, new IllegalStateException(t("스킬 선택이 진행 중입니다."))); return; }
+                        if (pendingSkillId != null) { respond(id, null, new IllegalStateException(t("Skill selection is already in progress."))); return; }
                         pendingSkillId = id;
                         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), IMPORT_SKILL);
                     }); return;
@@ -851,7 +847,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     Uri uri = Uri.parse(args.getString("url"));
                     boolean messageLink = action.equals("ui.openLink");
                     if (!isBrowserUri(uri, messageLink))
-                        throw new IllegalArgumentException(messageLink ? t("올바른 HTTP 또는 HTTPS 주소만 열 수 있습니다.") : t("HTTPS 주소만 열 수 있습니다."));
+                        throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS URLs can be opened.") : t("Only HTTPS URLs can be opened."));
                     runOnUiThread(() -> {
                         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); respond(id, obj("ok", true), null); }
                         catch (Exception e) { respond(id, null, e); }
@@ -894,20 +890,20 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("ui.loginBrowser")) {
                     Uri uri = Uri.parse(args.getString("url"));
                     if (!"https".equals(uri.getScheme()) || !("auth.openai.com".equals(uri.getHost()) || "chatgpt.com".equals(uri.getHost())))
-                        throw new IllegalArgumentException(t("잘못된 로그인 주소입니다."));
+                        throw new IllegalArgumentException(t("Invalid login URL."));
                     runOnUiThread(() -> { startActivity(new Intent(Intent.ACTION_VIEW, uri)); respond(id, obj("ok", true), null); }); return;
                 }
                 if (action.equals("ui.providerLoginBrowser")) {
                     Uri uri = Uri.parse(args.getString("url"));
                     if (!"https".equals(uri.getScheme()) || !Set.of("claude.ai", "claude.com", "www.claude.com", "console.anthropic.com", "platform.claude.com", "auth.anthropic.com", "accounts.google.com", "antigravity.google", "antigravity.google.com").contains(uri.getHost()))
-                        throw new IllegalArgumentException(t("공식 공급자의 로그인 주소만 열 수 있습니다."));
+                        throw new IllegalArgumentException(t("Only official provider sign-in pages can be opened."));
                     runOnUiThread(() -> { startActivity(new Intent(Intent.ACTION_VIEW, uri)); respond(id, obj("ok", true), null); }); return;
                 }
                 if (action.equals("ui.copyCode")) {
                     String code = args.getString("code");
                     runOnUiThread(() -> {
                         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                        clipboard.setPrimaryClip(ClipData.newPlainText(t("로그인 코드"), code)); respond(id, obj("ok", true), null);
+                        clipboard.setPrimaryClip(ClipData.newPlainText(t("Sign-in code"), code)); respond(id, obj("ok", true), null);
                     }); return;
                 }
                 if (action.equals("recovery.export")) {

@@ -1,49 +1,49 @@
 # App updates and releases
 
-현재 배포 중인 앱 버전과 기기 검증 범위는 [최신 공개 릴리즈](https://github.com/nokryong/mobile-codex/releases/latest)에서 확인하세요.
+Check the [latest public release](https://github.com/nokryong/mobile-codex/releases/latest) for the currently distributed app version and the scope of device verification.
 
-공식 저장소를 사용하는 경우 앱을 열거나 다시 돌아올 때 최대 6시간에 한 번 업데이트를 자동 확인합니다. 요금이 부과되지 않는 Wi-Fi에서만 APK를 미리 받고 검증합니다. **설정 → 업데이트**에서 상태·릴리스 설명을 확인하며 **업데이트 확인**과 **다운로드**를 직접 실행할 수도 있습니다. 진행 중 취소할 수 있고, 완료 후 **업데이트 설치**로 Android 설치 확인 화면을 엽니다. 앱을 종료하거나 기기가 다운로드를 중단하면 남은 부분 파일을 다음 실행에서 정리하며, 처음부터 다시 다운로드할 수 있습니다. 완료한 APK는 보관하고 설치 전에 다시 검증합니다.
+When the official repository is used, the app automatically checks for updates at most once every 6 hours when it is opened or returned to. It only pre-downloads and verifies APKs on unmetered Wi-Fi. **Settings → Updates** shows the status and release notes, and you can also run **Check for updates** and **Download** yourself. A download can be cancelled while in progress; once complete, **Install update** opens the Android install confirmation screen. If the app is closed or the device interrupts the download, any leftover partial file is cleaned up on the next launch and the download can start again from the beginning. A completed APK is kept and verified again before installation.
 
-설치 허용이 필요하면 **이 앱의 설치 허용**으로 Android 설정을 열고 직접 허용한 뒤 돌아와 설치 버튼을 누릅니다. 자동으로 권한을 켜거나 설치하지 않습니다. 대화 작업·터미널 명령·음성 입력을 마친 뒤 설치하세요. 설치/설정 화면을 열 때 휴대폰 자동 조작을 중지하고 플로팅 창을 닫습니다. 플로팅 초안은 기존 보관 정책대로 유지합니다.
+If install permission is needed, **Allow installation from this app** opens Android settings; grant it yourself, come back and press the install button. The app never turns on the permission or installs automatically. Finish chat tasks, terminal commands and voice input before installing. Opening the install/settings screen stops phone automation and closes the floating window. Floating drafts are kept according to the existing retention policy.
 
 ## Release source
 
-기본 조회 대상은 공개 저장소 `nokryong/mobile-codex`입니다. 로그인 토큰 없이 GitHub Releases API의 최근 20개 릴리스를 확인합니다. 저장소를 `소유자/저장소` 형식으로 변경할 수 있으며, 변경하면 이전 저장소의 설치 후보를 해제합니다. 다른 저장소를 선택하면 릴리스 조회와 다운로드는 수동으로 실행합니다. 자동 다운로드는 선택한 Wi-Fi 연결에 고정되어 Wi-Fi가 끊겨도 셀룰러로 이어지지 않습니다. 앱이 종료된 동안에는 이 자동 조회가 실행되지 않습니다.
+The default source is the public repository `nokryong/mobile-codex`. The app checks the 20 most recent releases through the GitHub Releases API without a login token. The repository can be changed in `owner/repository` format; changing it releases the previous repository's install candidate. When a different repository is selected, release checks and downloads are run manually. Automatic downloads are bound to the selected Wi-Fi connection and do not continue over cellular if Wi-Fi drops. This automatic check does not run while the app is closed.
 
-지원하는 APK 파일 이름 형식은 `mobile-codex-<version>-arm64.apk`입니다. 버전은 숫자로 비교하고 `alpha`, `beta`, `rc` 및 번호를 지원합니다. GitHub 자산의 `digest`에 SHA-256이 있어야 하고, 파일 크기는 2 GiB 이하여야 합니다. ZIP 묶음, 다른 아키텍처, 초안 릴리스, 해시 없는 자산은 설치 후보로 삼지 않습니다. 시험판 제외 설정이면 시험판 릴리스와 시험판 APK 이름을 모두 제외합니다. 접근 거부·조회 한도·응답 오류·적합한 자산 없음은 최신 버전이라는 뜻으로 표시하지 않습니다.
+The supported APK file name format is `mobile-codex-<version>-arm64.apk`. Versions are compared numerically, with support for `alpha`, `beta`, `rc` and their numbers. The GitHub asset's `digest` must contain a SHA-256, and the file must be 2 GiB or smaller. ZIP bundles, other architectures, draft releases and assets without a hash are never install candidates. When prereleases are excluded, both prerelease releases and prerelease APK names are excluded. Access denied, rate limits, response errors and no suitable asset are never shown as meaning the app is up to date.
 
-현재 공개 릴리스가 설치된 개발 버전보다 오래됐다면 그 사실을 표시합니다. 새 버전의 main 빌드에서 Publish versioned GitHub release 단계까지 성공해야 릴리스가 게시됩니다. 같은 버전이 이미 게시되어 있으면 파일을 덮어쓰지 않고 건너뜁니다.
+If the current public release is older than the installed development version, the app says so. A release is published only when a main build of a new version succeeds through the Publish versioned GitHub release step. If the same version is already published, its files are skipped rather than overwritten.
 
 ## Verification and installation
 
-- GitHub HTTPS와 정해진 GitHub 자산 호스트로만 다운로드하며 리디렉션도 검사합니다. 로그인 정보는 전달하지 않습니다.
-- 실제 바이트 수와 SHA-256을 GitHub 자산 정보와 비교한 뒤, APK의 패키지명·증가한 versionCode·표시된 versionName·최소 Android 버전·서명 호환성을 검사합니다.
-- 설치 직전에 파일 전체를 다시 읽어 같은 검증을 수행합니다. 파일이 사라지거나 변경됐다면 설치 화면을 열지 않습니다.
-- 현재 서명 집합이 같거나, 단일 서명 앱의 새 APK 서명 이력에 현재 서명이 포함된 경우만 후보로 허용합니다. 예전 키로 되돌리는 것을 자동 허용하지 않습니다. 실제 APK 서명과 키 회전 권한의 최종 검증은 Android 패키지 설치 관리자가 수행합니다.
-- 서명이 다르면 기존 데이터 유지 업데이트를 진행할 수 없다는 설명을 표시합니다. 앱 삭제·데이터 초기화를 실행하지 않습니다. 기존 설치와 호환되는 서명키로 빌드해야 합니다.
-- 설치 파일은 앱 캐시에 보관하고, 읽기 권한을 부여한 해당 APK URI만 설치 관리자에 전달합니다. 파일 제공자는 업데이트 디렉터리만 노출합니다. 설치 화면이 열려 있는 동안 다운로드 교체·삭제·저장소 변경을 막습니다.
+- Downloads only go over GitHub HTTPS to the designated GitHub asset hosts, and redirects are checked too. Login credentials are never sent.
+- The actual byte count and SHA-256 are compared with the GitHub asset information, then the APK's package name, increased versionCode, displayed versionName, minimum Android version and signature compatibility are checked.
+- Right before installation the whole file is read again and the same verification is repeated. If the file has disappeared or changed, the install screen is not opened.
+- A candidate is accepted only if the current signer set is identical, or if the current signer is included in the new APK's signing lineage for a single-signer app. Reverting to an older key is never automatically allowed. Final verification of the actual APK signature and key rotation permissions is done by the Android package installer.
+- If the signature differs, the app explains that an update that keeps existing data cannot proceed. It never uninstalls the app or clears data. The APK must be built with a signing key compatible with the existing installation.
+- The install file is kept in the app cache, and only that APK URI, with read permission granted, is passed to the installer. The file provider only exposes the update directory. While the install screen is open, replacing or deleting the download and changing the repository are blocked.
 
 ## Preparing a release
 
-기존 서명 환경 변수로 APK를 빌드합니다. 기존 설치와 같은 키 또는 Android가 인정하는 올바른 키 회전이 필요합니다. debug CI 키를 배포 키라고 간주하면 안 됩니다. 키를 생성·교체하거나 소스 저장소에 올리지 마세요.
+Build the APK with the existing signing environment variables. It needs the same key as the existing installation or a valid key rotation recognized by Android. Do not treat the debug CI key as a release key. Do not generate, replace or commit keys to the source repository.
 
 ```sh
 python3 tools/prepare_update_release.py --build-tools "$ANDROID_HOME/build-tools/35.0.0"
 ```
 
-스크립트는 Android `apksigner verify` 성공 후 `aapt2`에서 실제 앱 ID·버전·ABI를 읽고 이름 있는 APK, `.sha256`, `mobile-codex-update.json`을 `artifacts/update`에 만듭니다. JSON은 버전·크기·해시·공개 서명 인증서 지문을 기록합니다. 앱의 다운로드 검증은 GitHub 자산의 `digest`를 사용합니다.
+After Android `apksigner verify` succeeds, the script reads the actual app ID, version and ABI with `aapt2` and creates the named APK, `.sha256` and `mobile-codex-update.json` in `artifacts/update`. The JSON records the version, size, hash and public signing certificate fingerprint. The app's download verification uses the GitHub asset's `digest`.
 
-main CI는 APK·체크섬·메타데이터와 대응 소스·라이선스를 버전별 GitHub Release에 함께 게시하며, 일반 배포에서 같은 APK를 Actions 산출물로 중복 업로드하지 않습니다. `apk_only` 수동 실행만 **mobile-codex-test-apk** 산출물을 7일간 보관하고 릴리스를 게시하지 않습니다. `prepare_update_release.py`는 파일 준비를, `publish_release.py`는 업로드와 게시를 담당합니다. `docs/releases/<version>.md`의 설명을 릴리스 본문 앞에 넣으므로 버전을 올릴 때 해당 문서도 함께 작성합니다.
+Main CI publishes the APK, checksum, metadata, corresponding source and licenses together in a per-version GitHub Release, and normal releases do not upload the same APK again as an Actions artifact. Only `apk_only` manual runs keep the **mobile-codex-test-apk** artifact for 7 days, and they do not publish a release. `prepare_update_release.py` prepares the files and `publish_release.py` handles uploading and publishing. The notes in `docs/releases/<version>.md` are placed at the start of the release body, so write that document as well when bumping the version.
 
 ## Actions signing
 
-`main`의 push 및 수동 실행은 저장소 Secret **`MOBILE_CODEX_SIGNING_JSON`**을 사용합니다. 테스트 후 APK를 기존 키로 다시 서명하고, 아래의 고정 인증서 SHA-256과 일치하는지 확인한 뒤 APK와 업데이트 메타데이터를 생성합니다.
+Pushes to `main` and manual runs use the repository Secret **`MOBILE_CODEX_SIGNING_JSON`**. After tests, the APK is re-signed with the existing key, checked against the pinned certificate SHA-256 below, and then the APK and update metadata are generated.
 
 ```text
 f9a8d59abf5ab33b44879ade1b9500c385b2cf03e1cb17f94936eadb85337bd7
 ```
 
-Secret 값은 다음 필드가 있는 JSON입니다. `keystoreBase64`는 기존 키스토어 파일 바이트를 Base64로 인코딩한 값이며, 나머지는 해당 키의 자격증명입니다. 예시 자리표시자를 실제 값으로 바꿔 저장소의 **Settings → Secrets and variables → Actions → New repository secret**에 등록합니다.
+The Secret value is JSON with the following fields. `keystoreBase64` is the existing keystore file bytes encoded in Base64, and the rest are that key's credentials. Replace the example placeholders with real values and register it under the repository's **Settings → Secrets and variables → Actions → New repository secret**.
 
 ```json
 {
@@ -54,17 +54,17 @@ Secret 값은 다음 필드가 있는 JSON입니다. `keystoreBase64`는 기존 
 }
 ```
 
-키와 이 JSON은 Git·Actions 캐시·Artifacts에 넣지 않습니다. 서명 단계에서만 Secret을 전달하며, 키 파일은 checkout 밖의 임시 디렉터리에 권한 0600으로 생성하고 성공·실패 시 모두 정리합니다. 비밀번호는 명령줄 인수가 아닌 환경 변수로 전달합니다. 공개 로그에는 인증서 지문만 출력합니다.
+The key and this JSON are never put in Git, the Actions cache or Artifacts. The Secret is passed only to the signing step, and the key file is created with permission 0600 in a temporary directory outside the checkout and cleaned up on both success and failure. Passwords are passed as environment variables, not command-line arguments. Only the certificate fingerprint is printed in public logs.
 
-Secret 누락·형식 오류·서명 오류·인증서 불일치는 빌드 실패로 처리하며 다른 키로 자동 대체하지 않습니다. `pull_request` 실행은 Secret을 전달받지 않고 빌드·테스트만 수행하며 설치용 APK를 업로드하지 않습니다. 기존 키를 사용하는 배포는 검토 후 `main`에 반영한 코드에 한정합니다.
+A missing Secret, format error, signing error or certificate mismatch fails the build and never falls back to another key automatically. `pull_request` runs do not receive the Secret; they only build and test, and do not upload installable APKs. Releases using the existing key are limited to code that has been reviewed and merged into `main`.
 
-키가 맞아도 설치된 앱의 패키지명·버전 조건이 맞아야 합니다. 이 설정은 초기 버전의 다른 패키지명을 되돌리거나 과거 임시 debug 키로 설치한 앱을 자동 이전하지 않습니다.
+Even with the right key, the installed app's package name and version conditions must match. This setup does not revert the different package name of early versions or automatically migrate apps installed with an old temporary debug key.
 
 ## Tests and physical-device limits
 
-자동 검사: 숫자/시험판 버전 정렬, 다른 저장소 URL·잘못된 해시·초안 제외, 스트림 크기·해시·취소, 패키지·버전·서명 정책, 모의 PackageManager의 APK 검사, 변조 후 설치 거부, 설치 중 파일 변경 방지, 다운로드 복구, FileProvider 경로 범위, 설정 변경 중 결과 경합, 명시적 설치 클릭, 진행 상태·오류 텍스트 표시. CI에서 실제 산출 APK에 `apksigner verify`를 실행합니다.
+Automated checks: numeric/prerelease version ordering, exclusion of other repository URLs, bad hashes and drafts, stream size/hash/cancellation, package/version/signature policy, APK checks against a mock PackageManager, rejecting installation after tampering, preventing file changes during installation, download recovery, FileProvider path scope, result races during settings changes, explicit install clicks, and progress/error text display. CI runs `apksigner verify` on the actual output APK.
 
-실기기 미확인: 삼성 설치 허용 화면, 설치 취소·재시도, 같은 키로 서명한 두 버전 사이의 실제 업데이트와 로그인·대화 유지, 실제 서명키 회전, 다운로드 중 앱 종료·저장 공간 부족. 모의 패키지 검사 성공은 이 실기기 검증을 대체하지 않습니다.
+Not verified on a physical device: the Samsung install permission screen, cancelling and retrying installation, a real update between two versions signed with the same key while keeping login and chats, real signing key rotation, and the app closing or running out of storage during a download. A successful mock package check does not replace this physical-device verification.
 
 References: [GitHub release assets](https://docs.github.com/en/rest/releases/assets), [Android PackageManager](https://developer.android.com/reference/android/content/pm/PackageManager), [Android FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider).
 

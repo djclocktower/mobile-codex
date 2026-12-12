@@ -49,16 +49,16 @@ final class ProContextBuilder {
 
     /** A Codex-authored consultation prompt; no implicit files, history or instruction sources. */
     static JSONObject buildConsultation(String prompt) throws IOException {
-        if (prompt == null || prompt.isBlank()) throw new IOException(t("Pro 자문 요청이 비어 있습니다."));
-        if (prompt.length() > 50_000) throw new IOException(t("Pro 자문 요청은 최대 50,000자까지 보낼 수 있습니다."));
+        if (prompt == null || prompt.isBlank()) throw new IOException(t("The Pro consultation request is empty."));
+        if (prompt.length() > 50_000) throw new IOException(t("Pro consultation requests can contain up to 50,000 characters."));
         byte[] bytes = prompt.getBytes(StandardCharsets.UTF_8);
         return obj("prompt", prompt, "requestedModel", MODEL_ID, "displayModel", DISPLAY_MODEL,
             "uploads", new JSONArray(), "contextHash", sha256(bytes), "contextBytes", bytes.length);
     }
 
     JSONObject build(String request, JSONArray attachmentIds, JSONArray mentions, JSONObject session, String gitDiff) throws Exception {
-        if (request == null || request.trim().isEmpty()) throw new IOException(t("메시지를 입력해 주세요."));
-        if (request.length() > 50_000) throw new IOException(t("메시지는 최대 50,000자까지 입력할 수 있습니다."));
+        if (request == null || request.trim().isEmpty()) throw new IOException(t("Enter a message."));
+        if (request.length() > 50_000) throw new IOException(t("Messages can contain up to 50,000 characters."));
 
         append("# Mobile Codex read-only context\n");
         append("You are responding inside Mobile Codex through the official ChatGPT web UI. Analyze, review, explain, or answer only. "
@@ -196,7 +196,7 @@ final class ProContextBuilder {
 
     private void addAttachments(JSONArray ids) throws Exception {
         if (ids == null) return;
-        if (ids.length() > MAX_FILES) throw new IOException(t("GPT-6-Pro에는 한 번에 최대 16개 파일을 보낼 수 있습니다."));
+        if (ids.length() > MAX_FILES) throw new IOException(t("You can send up to 16 files at a time to GPT-6-Pro."));
         for (int i = 0; i < ids.length(); i++) {
             JSONObject metadata = attachments.get(ids.getString(i));
             String path = metadata.getString("path"), name = metadata.optString("name", new File(path).getName());
@@ -213,16 +213,16 @@ final class ProContextBuilder {
         if (mentions == null) return;
         for (int i = 0; i < mentions.length(); i++) {
             JSONObject mention = mentions.optJSONObject(i);
-            if (mention == null) throw new IOException(t("멘션 정보가 올바르지 않습니다."));
+            if (mention == null) throw new IOException(t("Invalid mention information."));
             String path = mention.optString("path"), name = mention.optString("name", path);
             if (path.startsWith("app://") || path.startsWith("plugin://"))
-                throw new IOException(t("GPT-6-Pro 읽기 전용 모드에서는 앱·플러그인 멘션을 사용할 수 없습니다."));
+                throw new IOException(t("App and plugin mentions are unavailable in GPT-6-Pro read-only mode."));
             if (sensitive(path) || sensitive(name)) { exclude(name + ": sensitive path or filename"); continue; }
             File absolute = new File(path);
             if (absolute.isAbsolute()) {
                 File canonical = absolute.getCanonicalFile(), root = documents.directDirectory();
                 boolean inWorkspace = root != null && canonical.getPath().startsWith(root.getCanonicalPath() + File.separator);
-                if (!inWorkspace && !attachments.owns(canonical)) throw new IOException(t("멘션 파일을 읽을 수 없습니다."));
+                if (!inWorkspace && !attachments.owns(canonical)) throw new IOException(t("Cannot read the mentioned file."));
                 addFile("mentioned file", canonical, name);
             }
             else {
@@ -263,7 +263,7 @@ final class ProContextBuilder {
 
     private void append(String value) throws IOException {
         if (body.toString().getBytes(StandardCharsets.UTF_8).length + value.getBytes(StandardCharsets.UTF_8).length > MAX_TOTAL_BYTES + 64 * 1024)
-            throw new IOException(t("GPT-6-Pro 컨텍스트가 너무 큽니다. 첨부 파일이나 메시지를 줄여 주세요."));
+            throw new IOException(t("The GPT-6-Pro context is too large. Shorten the message or remove attachments."));
         body.append(value);
     }
 

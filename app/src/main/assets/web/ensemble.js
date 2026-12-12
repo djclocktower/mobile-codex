@@ -10,7 +10,7 @@
   };
   const L=window.MobileCodexLocale, t=L?.t||(text=>text);
   // Follow the app's language setting, not only the device locale.
-  const locale=()=>L?.language?.()==='ko'?'ko-KR':(navigator.language||'').toLowerCase().startsWith('ko')?'en-US':undefined;
+  const locale=()=>undefined;
   const names={codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'};
   const statusLabels={draft:'Draft',queued:'Scheduled',running:'Running',paused:'Paused',failed:'Failed',stopped:'Stopped',interrupted:'Interrupted',limited:'Stopped at a limit',completed:'Completed'};
   const repeatLabels={60:'Every hour',1440:'Every day',10080:'Every week'};
@@ -731,12 +731,12 @@
       $('ens-code').setAttribute('aria-pressed',String(prefs.code));
       $('ens-tools').hidden=!prefs.code;
       $('ens-mode').textContent=modes[prefs.mode][0];
-      $('prompt').placeholder=prefs.code?t('변경할 내용을 설명해 주세요…'):peers().length?t('팀에게 메시지 보내기…'):t('Codex에게 메시지 보내기…');
-      $('welcome-title').textContent=prefs.code?t('무엇을 만들까요?'):t('어떤 작업을 해 볼까요?');
-      $('welcome-description').textContent=prefs.code?t('파일을 살펴보고, 검사를 실행하고, 변경 사항을 검토하세요.'):peers().length?roster().map(a=>a.name).join('  ·  '):t('프로젝트를 고르거나 팀을 초대하세요.');
+      $('prompt').placeholder=prefs.code?t('Describe a change…'):peers().length?t('Message the team…'):t('Message Codex…');
+      $('welcome-title').textContent=prefs.code?t('What shall we build?'):t('What shall we work on?');
+      $('welcome-description').textContent=prefs.code?t('Inspect files, run checks and review changes.'):peers().length?roster().map(a=>a.name).join('  ·  '):t('Choose a project or invite your team.');
       if(s.authState==='signed_out'){
-        $('welcome-title').textContent=t('Ensemble에 오신 것을 환영합니다');
-        $('welcome-description').textContent=t('ChatGPT로 시작한 뒤 Claude나 Gemini를 추가하세요.');
+        $('welcome-title').textContent=t('Welcome to Ensemble');
+        $('welcome-description').textContent=t('Start with ChatGPT, then add Claude or Gemini.');
       }
       const high=usage().filter(a=>forecast(a)||a.used!=null&&a.used>=Math.min(prefs.warn,prefs.ceiling));
       const warning=$('ens-warning');

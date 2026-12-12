@@ -64,8 +64,8 @@ are maintenance-only; publish them with `[skip ci]` to avoid restarting Android
 release work. The one-time maintenance branch runs cleanup without an APK build
 and removes itself afterward.
 
-## Codex 실행 엔진 자동 업데이트
+## Automatic Codex runtime updates
 
-`.github/workflows/runtime-update.yml`이 매일 npm의 `@mmmbuto/codex-cli-termux` `latest` 버전을 확인합니다. `tools/runtime-lock.json`보다 새 버전이면 `tools/update_runtime.py`가 버전·주소·sha512 해시와 README·고지·설정 화면의 버전 표기를 바꾸고, `runtime/codex-termux-<버전>` 브랜치로 PR을 엽니다. 자동으로 병합하지 않습니다.
+`.github/workflows/runtime-update.yml` checks the `latest` version of `@mmmbuto/codex-cli-termux` on npm every day. If it is newer than `tools/runtime-lock.json`, `tools/update_runtime.py` updates the version, URL and sha512 hash along with the version shown in the README, notices and the settings screen, and opens a PR from the `runtime/codex-termux-<version>` branch. It never merges automatically.
 
-GitHub 기본 토큰으로 연 PR은 다른 워크플로를 시작하지 않으므로, 같은 작업이 그 브랜치에서 `Android APK`를 `apk_only`로 실행합니다. 실행 결과의 `mobile-codex-test-apk`로 기기에서 확인한 뒤 병합합니다. 저장소 설정의 Actions → General → Workflow permissions에서 "Allow GitHub Actions to create and approve pull requests"가 켜져 있어야 PR을 만들 수 있습니다.
+A PR opened with the default GitHub token does not start other workflows, so the same job runs `Android APK` as `apk_only` on that branch. Check the run's `mobile-codex-test-apk` on a device before merging. Creating the PR requires "Allow GitHub Actions to create and approve pull requests" to be enabled under Actions → General → Workflow permissions in the repository settings.

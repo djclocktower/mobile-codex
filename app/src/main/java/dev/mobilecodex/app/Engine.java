@@ -124,7 +124,7 @@ public final class Engine {
         event(name, data);
         if (name.equals("terminal.state") && !data.optBoolean("running") && !io.isShutdown()) io.execute(this::stopServiceIfIdle);
     });
-    private String status = t("시작할 준비가 됐습니다"), threadId = "", turnId = "", serverThreadId = "";
+    private String status = t("Ready to start"), threadId = "", turnId = "", serverThreadId = "";
     private JSONObject account = new JSONObject();
     // Unknown is not signed out. Keep startup/refresh mechanics out of the login UI.
     private String authState = "unknown", authError = "";
@@ -463,7 +463,7 @@ public final class Engine {
             runningCard="";
             try{TaskBoard.finish(task,"failed",e.getMessage(),now);}catch(Exception ignored){}
             persist();publish();
-            taskNotification("failed",t("예약 작업이 일시 중지되었습니다"),t("다시 시도하기 전에 작업 목록을 확인해 주세요."),threadId,"");
+            taskNotification("failed",t("Scheduled task paused"),t("Check Tasks before retrying."),threadId,"");
         }
     }
     private void intervene(JSONObject args)throws Exception{
@@ -491,9 +491,9 @@ public final class Engine {
         images = new ImageStore(context);
         attachments = new AttachmentStore(context, images);
         try { codexHome = CodexHome.open(context); }
-        catch (IOException e) { throw new IllegalStateException(t("Codex 홈을 준비하지 못했습니다."), e); }
+        catch (IOException e) { throw new IllegalStateException(t("Could not prepare the Codex home."), e); }
         try { accountProfiles = new AccountProfiles(codexHome.root(), context.getFilesDir()); }
-        catch (IOException e) { throw new IllegalStateException(t("계정 프로필을 준비하지 못했습니다."), e); }
+        catch (IOException e) { throw new IllegalStateException(t("Could not prepare account profiles."), e); }
         if (!accountProfiles.hasSavedLogin()) authState = "signed_out";
         processHome = codexHome.root();
         instructions = new PersonalInstructions(codexHome);
@@ -559,7 +559,7 @@ public final class Engine {
         } catch (Exception error) {
             if (!"signed_out".equals(authState)) {
                 authState = "error";
-                authError = t("계정 정보를 불러오지 못했습니다. 다시 시도해 주세요.");
+                authError = t("Could not load account details. Please try again.");
             }
             publish(); throw error;
         } finally { lastAccountCheckElapsed = SystemClock.elapsedRealtime(); }
@@ -595,7 +595,7 @@ public final class Engine {
             JSONObject s = sessions.optJSONObject(i);
             if (s == null || s.optBoolean("deletionPending")) continue;
             String title = s.optString("title");
-            summaries.put(obj("id", s.optString("id"), "title", "음성 대화".equals(title) ? t(title) : title,
+            summaries.put(obj("id", s.optString("id"), "title", "Voice conversation".equals(title) ? t(title) : title,
                 "workspace", s.optString("workspace"), "workspaceKey", s.optString("workspaceKey"), "projectId", documents.projectId(s.optString("workspaceKey")),
                 "busy", runningTurns.containsKey(s.optString("id")) || s.optJSONObject("proOperation") != null || groupRunning(s.optString("id")),
                 "approvalPending", s.optBoolean("approvalPending")));
@@ -714,14 +714,14 @@ public final class Engine {
     }
     private void persist() {
         try { persistSessions(sessions); }
-        catch (IOException e) { error("sessions.save", obj("message", t("대화 기록을 저장하지 못했습니다."))); }
+        catch (IOException e) { error("sessions.save", obj("message", t("Could not save conversation history."))); }
     }
     /** Writes an already-staged session state. Mutating RPCs use this directly so they cannot report a durable success on I/O failure. */
     private void persistSessions(JSONArray value) throws IOException {
         try { sessionStore.save(value); }
         catch (IOException e) { throw new DiagnosticFailure.StorageFailure(t(sessionStore.recoveryRequired()
-            ? "대화 기록을 불러오지 못했습니다. 원본을 보존했습니다. 복구 후 다시 시도해 주세요."
-            : "대화 기록을 저장하지 못했습니다."), e); }
+            ? "Chat history could not be loaded. The original is preserved. Restore it before continuing."
+            : "Could not save conversation history."), e); }
     }
     private int pendingDeletionCount() {
         int count = 0;
@@ -774,7 +774,7 @@ public final class Engine {
                 for (int m = 0; m < restoredMessages.length(); m++) {
                     JSONObject message = restoredMessages.optJSONObject(m);
                     if (message != null && "proConsultation".equals(message.optString("kind")) && "pending".equals(message.optString("status"))) {
-                        message.put("status", "failed").put("text", t("앱이 종료되어 Pro 문의 결과를 원래 Codex 작업에 전달하지 못했습니다. 자동으로 다시 보내지 않습니다."));
+                        message.put("status", "failed").put("text", t("The app closed before the Pro consultation result could be delivered to the original Codex task. It will not be resent automatically."));
                         changed = true;
                     }
                 }
@@ -792,7 +792,7 @@ public final class Engine {
                     }
                     JSONObject message = messageIn(session, interruptedPro.optString("messageId"));
                     if (message != null && "sending".equals(message.optString("status"))) message.put("status", "uncertain")
-                        .put("error", t("앱이 종료되어 웹 전송 결과를 확인하지 못했습니다. 다시 보내기 전에 ChatGPT 웹 대화를 확인해 주세요."));
+                        .put("error", t("The app closed before it could verify delivery. Check the ChatGPT web conversation before resending."));
                     session.remove("proOperation"); changed = true;
                 }
             } catch (Exception ignored) { }
@@ -803,7 +803,7 @@ public final class Engine {
                 persistSessions(sessions);
             } catch (IOException error) {
                 try { sessions = new JSONArray(original); } catch (Exception ignored) { }
-                throw new IllegalStateException(t("대화 작업 폴더 이전을 저장하지 못했습니다."), error);
+                throw new IllegalStateException(t("Could not save the conversation's workspace move."), error);
             }
         }
     }
@@ -816,7 +816,7 @@ public final class Engine {
             try { Files.move(pending.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
             catch (java.nio.file.AtomicMoveNotSupportedException ignored) { Files.move(pending.toPath(), backup.toPath()); }
         } catch (Exception error) {
-            pending.delete(); throw new IOException(t("대화 이전 복구 사본을 저장하지 못했습니다."), error);
+            pending.delete(); throw new IOException(t("Could not save a backup of the conversation before moving it."), error);
         }
     }
     private void backupSessionsForProjectRemoval(String original) throws IOException {
@@ -827,7 +827,7 @@ public final class Engine {
             try { Files.move(pending.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
             catch (java.nio.file.AtomicMoveNotSupportedException ignored) { Files.move(pending.toPath(), backup.toPath()); }
         } catch (Exception error) {
-            pending.delete(); throw new IOException(t("프로젝트 연결 해제 전 대화 복구 사본을 저장하지 못했습니다."), error);
+            pending.delete(); throw new IOException(t("Could not back up the conversation before unlinking the project."), error);
         }
     }
     private int moveSessionsToGeneral(JSONArray values, String workspaceKey) throws Exception {
@@ -850,19 +850,18 @@ public final class Engine {
         String key = args.getString("key"), sdp = args.optString("sdp");
         boolean deviceSpeech = args.optBoolean("deviceSpeech");
         String language = args.optString("language", "auto");
-        if (!Set.of("auto", "ko", "en").contains(language)) throw new IOException(t("지원하지 않는 언어 설정입니다."));
+        if (!Set.of("auto", "en").contains(language)) throw new IOException(t("This language setting is not supported."));
         String effectiveLanguage = language.equals("auto") ? AppLanguage.locale(context).getLanguage() : language;
         String replyLanguage = switch (effectiveLanguage) {
-            case "ko" -> " Respond in Korean unless the user asks to switch languages.";
             case "en" -> " Respond in English unless the user asks to switch languages.";
             default -> "";
         };
         if (key.isBlank() || key.length() > 100 || (!deviceSpeech && (!sdp.startsWith("v=0") || sdp.length() > 100000)))
-            throw new IOException(t("음성 연결 요청이 올바르지 않습니다."));
-        if (deviceSpeech && !linux.voiceEnabled()) throw new IOException(t("먼저 Linux 음성을 켜 주세요."));
+            throw new IOException(t("Invalid voice connection request."));
+        if (deviceSpeech && !linux.voiceEnabled()) throw new IOException(t("Enable Linux Codex for Live first."));
         documents.requireWorkspaceAvailable(); startVoiceEngine();
-        if (deviceSpeech && processRelease == null) throw new IOException(t("먼저 Linux 음성을 켜 주세요."));
-        if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
+        if (deviceSpeech && processRelease == null) throw new IOException(t("Enable Linux Codex for Live first."));
+        if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
         String voice = "";
         if (!deviceSpeech) {
             JSONObject catalog = call("thread/realtime/listVoices", obj()).getJSONObject("voices");
@@ -871,7 +870,7 @@ public final class Engine {
             voice = args.optString("voice", catalog.optString("defaultV1"));
             boolean found = false;
             for (int i = 0; i < voices.length(); i++) if (voice.equals(voices.optString(i))) found = true;
-            if (!found) throw new IOException(t("지원하지 않는 음성입니다. 목록을 새로고침해 주세요."));
+            if (!found) throw new IOException(t("This voice is not supported. Refresh the voice list."));
         }
         String model = resolvedModel(args.optString("model"));
         JSONObject config = obj();
@@ -891,7 +890,7 @@ public final class Engine {
             String remote = started.getJSONObject("thread").getString("id");
             if (active == null) {
                 threadId = "local-" + UUID.randomUUID();
-                active = obj("id", threadId, "sessionVersion", 2, "title", t("음성 대화"), "workspace", sessionWorkspaceName(),
+                active = obj("id", threadId, "sessionVersion", 2, "title", t("Voice conversation"), "workspace", sessionWorkspaceName(),
                     "workspaceKey", documents.key(), "model", model, "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1);
                 if (draftAgents.length() > 0) active.put("agents", new JSONArray(draftAgents.toString()));
                 draftAgents = new JSONArray(); sessions.put(active);
@@ -916,8 +915,7 @@ public final class Engine {
         String instructions = "You are the voice interface for this Codex conversation. Delegate requested file and coding work to Codex. Existing permissions and approvals apply. Do not treat ordinary speech interruption as cancelling work.";
         boolean clientReadsResults = processRelease != null;
         if (clientReadsResults) instructions += " For any request requiring a tool or device information, delegate it to Codex. Do not guess results or announce success, refusal, or failure yourself. Wait for the client to supply the completed task result for you to read aloud. Read that result faithfully, including exact values.";
-        if (language.equals("ko")) instructions += " Speak Korean unless the user requests another language.";
-        else if (language.equals("en")) instructions += " Speak English unless the user requests another language.";
+        if (language.equals("en")) instructions += " Speak English unless the user requests another language.";
         JSONObject request = obj("threadId", liveRemote, "version", "v3", "outputModality", "audio", "voice", voice,
             "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", clientReadsResults,
             "includeStartupContext", true, "prompt", instructions, "realtimeSessionId", key);
@@ -928,7 +926,7 @@ public final class Engine {
     /** A null result allows one fresh thread for an empty local chat whose rollout never materialized. */
     private JSONObject resumeLiveThread(String remote, JSONObject startParams) throws Exception {
         if (!active.optString("workspaceKey").equals(documents.key()))
-            throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+            throw new IOException(t("Reconnect this conversation's original work folder."));
         JSONObject resumeParams = new JSONObject(startParams.toString());
         resumeParams.remove("dynamicTools");
         resumeParams.put("threadId", remote).put("excludeTurns", true);
@@ -946,7 +944,7 @@ public final class Engine {
                     && active.optString("turnDiff").isBlank() && !loginInProgress && stagedSwitchKey.isBlank()
                     && !accountProfiles.hasPendingAddLogin() && processHome.equals(codexHome.root()))
                 return null;
-            throw new IOException(t("이 대화를 Live에서 다시 열 수 없습니다. 대화 기록은 그대로 두고 새 대화에서 Live를 시작해 주세요."), cause);
+            throw new IOException(t("Live could not reopen this conversation. Its history is still saved in the app. Start a new chat to use Live."), cause);
         }
     }
     private String linuxLiveSandboxType() {
@@ -987,13 +985,13 @@ public final class Engine {
     private String requireLinuxLiveSettings(JSONObject effective, String requested) throws IOException {
         String model = effective.optString("model");
         if (model.isBlank() || (!requested.isBlank() && !requested.equals(model)))
-            throw new IOException(t("Linux 음성에 선택한 모델을 적용하지 못했습니다.") + " " + requested);
+            throw new IOException(t("Linux Live could not apply the selected model.") + " " + requested);
         String reviewer = effective.optString("approvalsReviewer");
         if ("guardian_subagent".equals(reviewer)) reviewer = "auto_review";
         if (!matchesLinuxLiveSandbox(effective.optJSONObject("sandbox"))
                 || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer)
                 || !matchesLinuxLiveWorkspaceRoots(effective.optJSONArray("runtimeWorkspaceRoots")))
-            throw new IOException(t("Linux 음성에 선택한 권한을 적용하지 못했습니다. 설정을 확인한 뒤 새 음성 대화를 시작해 주세요."));
+            throw new IOException(t("Linux Live could not apply the selected permissions. Check your settings and start a new voice chat."));
         return model;
     }
     private boolean matchesLinuxLiveWorkspaceRoots(JSONArray roots) throws IOException {
@@ -1020,9 +1018,9 @@ public final class Engine {
     private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
         if (turn.isBlank() || !turn.equals(liveTaskTurn) || !remote.equals(liveRemote)) return;
         String result = switch (status) {
-            case "completed" -> liveTaskAnswer.isBlank() ? t("Codex 작업이 끝났지만 읽을 답변이 없습니다.") : liveTaskAnswer;
-            case "interrupted" -> t("Codex 작업이 중단되었습니다.");
-            default -> failure == null ? t("Codex 작업이 실패했습니다.") : failure.optString("message", t("Codex 작업이 실패했습니다."));
+            case "completed" -> liveTaskAnswer.isBlank() ? t("Codex finished without a result to read aloud.") : liveTaskAnswer;
+            case "interrupted" -> t("The Codex turn was interrupted.");
+            default -> failure == null ? t("The Codex task failed.") : failure.optString("message", t("The Codex task failed."));
         };
         liveTaskTurn = ""; liveTaskAnswer = "";
         if (liveDeviceSpeech) {
@@ -1110,13 +1108,13 @@ public final class Engine {
     void enableDelegationFromUi(Reply reply) {
         io.execute(() -> {
             try {
-                if (delegation == null) throw new IOException(t("ADB 작업 수신은 디버그 빌드에서만 사용할 수 있습니다."));
+                if (delegation == null) throw new IOException(t("ADB task intake is only available in debug builds."));
                 requireDelegationUnlockedSurface();
                 var enrollment = context.getSharedPreferences("debug_host_enrollment", 0);
                 String key = enrollment.getString("key", "");
                 String id = enrollment.getString("id", "");
                 if (key.isBlank() || id.isBlank())
-                    throw new IOException(t("먼저 개발 호스트를 등록해 주세요."));
+                    throw new IOException(t("Pair a development host first."));
                 {
                     var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(key);
                     signedHostAuthorization = new dev.mobilecodex.app.core.hostproof.HostTaskAuthorization(
@@ -1182,11 +1180,11 @@ public final class Engine {
         finishDelegatedTask("uncertain", code, "", task.turn());
     }
     private void requireDelegationUnlockedSurface() throws DelegationGate {
-        if (ui == null) throw new DelegationGate("app_not_visible", t("앱 화면이 보이는 동안에만 ADB 작업을 받을 수 있습니다."));
+        if (ui == null) throw new DelegationGate("app_not_visible", t("ADB tasks are accepted only while the app screen is visible."));
         KeyguardManager lock = context.getSystemService(KeyguardManager.class);
         PowerManager power = context.getSystemService(PowerManager.class);
         if ((lock != null && lock.isDeviceLocked()) || (power != null && !power.isInteractive()))
-            throw new DelegationGate("device_locked", t("기기의 잠금을 직접 해제하고 화면을 켜 주세요."));
+            throw new DelegationGate("device_locked", t("Unlock your device and turn on the screen yourself."));
     }
     /** Engine-queue scan: claim bounded inbox entries, dispatch at most one, receipt the rest. */
     private void scanDelegation() {
@@ -1207,13 +1205,13 @@ public final class Engine {
     private String delegationModel() throws DelegationGate {
         JSONObject defaults = providerSettings.preference("codex");
         String configured = defaults.optString("model");
-        if (models.length() == 0) throw new DelegationGate("model_catalog_unavailable", t("모델 목록을 아직 불러오지 못했습니다."));
-        if (configured.isBlank()) throw new DelegationGate("model_unavailable", t("기본 모델이 설정되어 있지 않습니다."));
+        if (models.length() == 0) throw new DelegationGate("model_catalog_unavailable", t("The model list has not been loaded yet."));
+        if (configured.isBlank()) throw new DelegationGate("model_unavailable", t("No default model is configured."));
         for (int i = 0; i < models.length(); i++) {
             JSONObject candidate = models.optJSONObject(i);
             if (candidate != null && (configured.equals(candidate.optString("model")) || configured.equals(candidate.optString("id")))) return configured;
         }
-        throw new DelegationGate("model_unavailable", t("설정된 기본 모델을 현재 모델 목록에서 찾을 수 없습니다."));
+        throw new DelegationGate("model_unavailable", t("The configured default model is not in the current model list."));
     }
     private void dispatchDelegated(DelegationMailbox.Request request) {
         JSONObject receipt = delegation.receipt(request.id(), "rejected", "", "");
@@ -1222,8 +1220,8 @@ public final class Engine {
             var signed = request.signedMode();
             if (signed == null) throw new DelegationGate("host_proof_required", "");
             requireDelegationUnlockedSurface();
-            if (delegatedTask != null) throw new DelegationGate("busy", t("이전 ADB 작업이 아직 진행 중입니다."));
-            if (sessionStore.recoveryRequired()) throw new DelegationGate("storage_recovery_required", t("대화 기록을 저장할 수 없습니다. 복구가 필요합니다. 원본은 보존되어 있습니다."));
+            if (delegatedTask != null) throw new DelegationGate("busy", t("The previous ADB task is still running."));
+            if (sessionStore.recoveryRequired()) throw new DelegationGate("storage_recovery_required", t("Chat history cannot be saved until recovery. The original is preserved."));
             try { ensureEngineIdle(); } catch (IOException busy) { throw new DelegationGate("engine_busy", busy.getMessage()); }
             try { start(); } catch (Exception failure) { throw new DelegationGate("runtime_unavailable", unwrap(failure).getMessage()); }
             // Start can revoke enrollment during a runtime swap.
@@ -1299,7 +1297,7 @@ public final class Engine {
         if (action.startsWith("agents.")) {
             // Native run/stop RPCs are internal; the WebView only requests catalog/setup operations.
             if(!Set.of("agents.providers","agents.providers.check","agents.provider.install","agents.provider.login","agents.provider.input","agents.provider.stop","agents.local.models").contains(action)){
-                reply.complete(null,new IOException(t("지원하지 않는 에이전트 요청입니다.")));return;
+                reply.complete(null,new IOException(t("This agent request is not supported.")));return;
             }
             if(action.equals("agents.local.models"))try{ProviderSettings.localBase(args.optString("baseUrl"));}
             catch(Exception error){reply.complete(null,error);return;}
@@ -1322,7 +1320,7 @@ public final class Engine {
             return;
         }
         if (action.startsWith("chat.pro.") || ((action.equals("chat.send") || action.equals("chat.steer")) && args.optBoolean("consultPro"))) {
-            reply.complete(null, new IOException(t("제거된 기능입니다."))); return;
+            reply.complete(null, new IOException(t("This feature has been removed."))); return;
         }
         // Never queue consent revocation behind a slow engine/tool operation.
         if (Set.of("phone.stop", "chat.stop", "runtime.stop", "auth.logout").contains(action)) PhoneUseService.stopControl();
@@ -1333,9 +1331,9 @@ public final class Engine {
             diagnosticOperation = new Object();
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
-                    throw new DiagnosticFailure.StorageFailure(t("대화 기록을 저장할 수 없습니다. 복구가 필요합니다. 원본은 보존되어 있습니다."), null);
+                    throw new DiagnosticFailure.StorageFailure(t("Chat history cannot be saved until recovery. The original is preserved."), null);
                 if (Set.of("terminal.run", "files.mutate", "changes.restore", "recovery.restore").contains(action) && (!roomLeases.isEmpty() || (roomCommand != null && roomCommand.isAlive())))
-                    throw new IOException(t("초대한 에이전트의 작업을 중지한 뒤 파일이나 명령을 실행해 주세요."));
+                    throw new IOException(t("Stop the invited agent's work before changing files or running commands."));
                 switch (action) {
                     case "ensemble.files","ensemble.preview" -> {
                         requireScope(args);requireChatScope(args);
@@ -1353,7 +1351,7 @@ public final class Engine {
                     case "sessions.storage" -> reply.complete(sessionStore.status(), null);
                     case "sessions.recover" -> {
                         ensureRuntimeSettingsIdle();
-                        if (!args.optBoolean("acceptOlderSnapshot")) throw new IOException(t("이전 기록의 복원을 확인해 주세요."));
+                        if (!args.optBoolean("acceptOlderSnapshot")) throw new IOException(t("Confirm restoring the older history."));
                         sessions = sessionStore.recover(args.getString("sha256"));
                         active = null; threadId = ""; serverThreadId = ""; draftAgents = new JSONArray();
                         restoreSessionProjects(); publish(); reply.complete(sessionStore.status(), null);
@@ -1362,12 +1360,12 @@ public final class Engine {
                     case "live.start" -> { requireChatScope(args); reply.complete(startLive(args), null); }
                     case "live.stop" -> { if (args.optString("key").equals(liveKey)) stopLive(); reply.complete(obj("ok", true), null); }
                     case "live.text" -> {
-                        if (liveRemote.isBlank() || !args.optString("key").equals(liveKey)) throw new IOException(t("음성 연결이 종료되었습니다."));
+                        if (liveRemote.isBlank() || !args.optString("key").equals(liveKey)) throw new IOException(t("The voice connection has ended."));
                         String text = args.optString("text").trim();
-                        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("메시지는 최대 50,000자까지 입력할 수 있습니다."));
+                        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
                         JSONObject result;
                         if (liveDeviceSpeech) {
-                            if (runningTurns.containsKey(liveLocal)) throw new IOException(t("현재 Codex 작업이 끝난 뒤 다시 말씀해 주세요."));
+                            if (runningTurns.containsKey(liveLocal)) throw new IOException(t("Wait until the current Codex task finishes before speaking again."));
                             result = call("turn/start", obj("threadId", liveRemote, "model", liveConfiguredModel,
                                 "input", array(obj("type", "text", "text", text),
                                     obj("type", "text", "text", liveDeviceInstructions))));
@@ -1389,7 +1387,7 @@ public final class Engine {
                     case "models.refresh" -> {
                         start();
                         JSONArray latest = call("model/list", obj("limit", 100, "includeHidden", false), 10).optJSONArray("data");
-                        if (latest == null) throw new IOException(t("모델 목록 응답이 올바르지 않습니다."));
+                        if (latest == null) throw new IOException(t("Invalid model list response."));
                         models = latest; publish(); reply.complete(obj("models", models), null);
                     }
                     case "devtools.check" -> { JSONObject result = devTools.check(codexHome.root(), runtimeAliases()); publish(); reply.complete(result, null); }
@@ -1401,7 +1399,7 @@ public final class Engine {
                     }
                     case "linux.enable" -> {
                         ensureRuntimeSettingsIdle();
-                        if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
+                        if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
                         linux.setEnabled(args.getBoolean("enabled"));
                         if (!args.getBoolean("enabled") && processRelease != null) stopCodex();
                         linuxCodex.check();
@@ -1410,14 +1408,14 @@ public final class Engine {
                     }
                     case "linux.voice" -> {
                         ensureRuntimeSettingsIdle();
-                        if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
+                        if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
                         linux.setVoiceEnabled(args.getBoolean("enabled"));
                         linuxCodex.check();
                         publish(); reply.complete(linux.status(), null);
                     }
                     case "linux.remove" -> {
                         ensureRuntimeSettingsIdle();
-                        if (loginInProgress) throw new IOException(t("로그인을 마친 뒤 다시 시도해 주세요."));
+                        if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
                         if (processRelease != null) stopCodex();
                         linux.remove(); serverThreadId = "";
                         publish(); reply.complete(linux.status(), null);
@@ -1449,7 +1447,7 @@ public final class Engine {
                     case "permissions.set" -> {
                         ensureEngineIdle();
                         String mode = args.getString("mode");
-                        if (!Set.of("read-only", "workspace-write", "danger-full-access").contains(mode)) throw new IOException(t("잘못된 권한 모드입니다."));
+                        if (!Set.of("read-only", "workspace-write", "danger-full-access").contains(mode)) throw new IOException(t("Invalid permission mode."));
                         permissionMode = mode;
                         context.getSharedPreferences("settings", 0).edit().putString("permissions", mode).apply();
                         if (active != null && ready) resumeRemote(true);
@@ -1457,7 +1455,7 @@ public final class Engine {
                     }
                     case "approvals.set" -> {
                         ensureEngineIdle(); String mode = args.getString("mode");
-                        if (!Set.of("ask", "auto-review", "allow-all").contains(mode)) throw new IOException(t("잘못된 승인 방식입니다."));
+                        if (!Set.of("ask", "auto-review", "allow-all").contains(mode)) throw new IOException(t("Invalid approval handling mode."));
                         approvalMode = mode; context.getSharedPreferences("settings", 0).edit().putString("approvalMode", mode).apply();
                         if (active != null && ready) resumeRemote(true);
                         publish(); reply.complete(obj("ok", true), null);
@@ -1473,12 +1471,12 @@ public final class Engine {
                     case "settings.widgets.set" -> { ensureEngineIdle(); providerSettings.setWidgets(args.getBoolean("enabled")); serverThreadId=""; publish(); reply.complete(snapshot(),null); }
                     case "settings.delegation.save" -> { ensureEngineIdle(); providerSettings.saveDelegation(args); publish(); reply.complete(snapshot(),null); }
                     case "instructions.provider.read" -> {
-                        if(!linux.status().optBoolean("installed"))throw new IOException(t("먼저 Linux 환경을 설치해 주세요."));
+                        if(!linux.status().optBoolean("installed"))throw new IOException(t("Install the Linux environment first."));
                         reply.complete(providerInstructions.read(args.getString("provider")),null);
                     }
                     case "instructions.provider.save" -> {
                         ensureRuntimeSettingsIdle();
-                        if(agentRequests.get()>0||!linux.status().optBoolean("installed"))throw new IOException(t("Linux 환경과 에이전트 상태를 확인해 주세요."));
+                        if(agentRequests.get()>0||!linux.status().optBoolean("installed"))throw new IOException(t("Check Linux and agent status first."));
                         JSONObject saved=providerInstructions.save(args.getString("provider"),args.getString("content"),args.getString("revision"));
                         if(agentBridge!=null)agentBridge.close();
                         reply.complete(saved,null);
@@ -1515,7 +1513,7 @@ public final class Engine {
                     }
                     case "rpc.respond" -> {
                         PendingRequest pending = requests.remove(args.getString("key"));
-                        if (pending == null) throw new IOException(t("이미 종료된 요청입니다."));
+                        if (pending == null) throw new IOException(t("This request has already ended."));
                         if (pending.method.contains("requestApproval")) {
                             JSONObject approvalSession = sessionByCodexThreadId(pending.params.optString("threadId"));
                             if (approvalSession != null) { approvalSession.put("approvalPending", false); persist(); }
@@ -1528,7 +1526,7 @@ public final class Engine {
                     case "files.search" -> { requireFileScope(args); reply.complete(documents.search(args.getString("query")), null); }
                     case "files.read" -> { requireFileScope(args); reply.complete(documents.read(args.getString("path")), null); }
                     case "files.resolveLink" -> {
-                        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+                        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("The conversation changed. Send again in the current conversation."));
                         requireChatScope(args); reply.complete(documents.localLink(args.getString("path")),null);
                     }
                     case "files.mention" -> { requireFileScope(args); reply.complete(documents.mention(args.getString("path"), attachments), null); }
@@ -1544,15 +1542,15 @@ public final class Engine {
                     case "changes.hunks" -> { requireScope(args); reply.complete(changes.hunks(reviewDirectory(),args.getString("path"),args.optString("kind","unstaged")),null); }
                     case "changes.hunk.apply" -> {
                         ensureEngineIdle(); requireScope(args);
-                        if(permissionMode.equals("read-only"))throw new IOException(t("읽기 전용 모드에서는 Git 변경을 적용할 수 없습니다."));
-                        if(terminal.busy())throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
+                        if(permissionMode.equals("read-only"))throw new IOException(t("Git mutations are disabled in read-only mode."));
+                        if(terminal.busy())throw new IOException(t("Stop the running terminal command first."));
                         JSONObject result=changes.applyHunk(reviewDirectory(),args.getString("token"),args.getString("action"));
                         event("files.changed",result); reply.complete(result,null);
                     }
                     case "changes.restore" -> {
                         ensureEngineIdle(); requireScope(args);
-                        if (permissionMode.equals("read-only")) throw new IOException(t("읽기 전용 모드에서는 복원할 수 없습니다."));
-                        if (terminal.busy()) throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
+                        if (permissionMode.equals("read-only")) throw new IOException(t("Cannot restore in read-only mode."));
+                        if (terminal.busy()) throw new IOException(t("Stop the running terminal command first."));
                         JSONObject result = changes.restore(reviewDirectory(), args.getString("token")); event("files.changed", result); reply.complete(result, null);
                     }
                     case "projects.select" -> { documents.selectProject(args.optString("key", "")); clearActive(); publish(); reply.complete(snapshot(), null); }
@@ -1569,7 +1567,7 @@ public final class Engine {
                                 // The durable project tombstone is itself the recovery journal:
                                 // startup will idempotently generalize the still-intact sessions file.
                                 replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn(); publish();
-                                throw new IOException(t("프로젝트 연결은 해제됐지만 대화 기록 저장을 마치지 못했습니다. 대화는 보존되며 앱을 다시 시작하면 일반 대화 이전을 재시도합니다."), error);
+                                throw new IOException(t("The project link was removed, but conversation history could not finish saving. Conversations are preserved and migration to General chat will retry when the app restarts."), error);
                             }
                             replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn();
                         }
@@ -1615,7 +1613,7 @@ public final class Engine {
                     }
                     case "chat.stop" -> {
                         if (pendingConsultation != null && pendingConsultation.localThread.equals(threadId))
-                            finishConsultation(pendingConsultation, "cancelled", t("사용자가 Pro 문의를 취소했습니다."), null);
+                            finishConsultation(pendingConsultation, "cancelled", t("The user canceled the Pro consultation."), null);
                         consultGrants.remove(threadId);
                         armedChatQueues.remove(threadId);
                         GroupRun run = group;
@@ -1625,7 +1623,7 @@ public final class Engine {
                         if (pendingApproval != null) pendingApproval.decision.complete(false);
                         if (!deferred) reply.complete(obj("ok", true), null);
                     }
-                    default -> throw new IOException(t("지원하지 않는 요청입니다: ") + action);
+                    default -> throw new IOException(t("Unsupported request: ") + action);
                 }
             } catch (Throwable e) {
                 publishDiagnostic(DiagnosticFailure.snapshot(e, diagnosticOperation), action);
@@ -1654,9 +1652,9 @@ public final class Engine {
         GroupRun run = group;
         String speaking = run != null && !threadId.isBlank() && run.local.equals(threadId) ? run.current : "";
         busy = !turnId.isBlank() || groupRunning(threadId);
-        status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("응답 중") : t("작업 중")) : (ready ? t("연결됨") : status);
+        status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("Responding") : t("Working")) : (ready ? t("Connected") : status);
     }
-    private void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("연결됨"); }
+    private void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
     public boolean isBusy() { return busy; }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
     private boolean hasProOperations() {
@@ -1668,34 +1666,34 @@ public final class Engine {
         return false;
     }
     private void ensureSessionIdle(String id) throws IOException {
-        if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("음성 대화를 먼저 종료해 주세요."));
+        if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
         JSONObject target = session(id);
         if (runningTurns.containsKey(id) || groupRunning(id) || (id.equals(threadId) && busy))
-            throw new IOException(t("현재 대화의 작업을 먼저 중지해 주세요."));
+            throw new IOException(t("Stop the current task in this conversation first."));
         if (target != null && target.optJSONObject("proOperation") != null)
-            throw new IOException(t("GPT-6-Pro 답변을 기다리는 대화는 먼저 중지해 주세요."));
+            throw new IOException(t("Stop the conversation waiting for GPT-6-Pro before continuing."));
         if (pendingConsultation != null && pendingConsultation.localThread.equals(id))
-            throw new IOException(t("Pro 문의를 기다리는 대화는 먼저 중지해 주세요."));
+            throw new IOException(t("Stop the conversation waiting for a Pro consultation before continuing."));
     }
     private void ensureProjectIdle(String key) throws IOException {
-        if(roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
-        if(roomLeases.values().stream().anyMatch(lease->key.equals(lease.optString("projectKey"))))throw new IOException(t("이 프로젝트에서 답하는 에이전트를 먼저 중지해 주세요."));
+        if(roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("The previous command is stopping. Try sending again shortly."));
+        if(roomLeases.values().stream().anyMatch(lease->key.equals(lease.optString("projectKey"))))throw new IOException(t("Stop the agent answering in this project first."));
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject target = sessions.optJSONObject(i);
             if (target != null && key.equals(target.optString("workspaceKey"))) ensureSessionIdle(target.optString("id"));
         }
     }
     private void ensureEngineIdle() throws IOException {
-        if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("음성 대화를 먼저 종료해 주세요."));
-        if (roomCommand != null && roomCommand.isAlive()) throw new DiagnosticFailure.EngineBusy(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
-        if (!roomLeases.isEmpty() || group != null) throw new DiagnosticFailure.EngineBusy(t("초대한 에이전트의 답변을 먼저 중지해 주세요."));
-        if (hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("진행 중인 작업을 먼저 중지해 주세요."));
+        if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("End the voice conversation first."));
+        if (roomCommand != null && roomCommand.isAlive()) throw new DiagnosticFailure.EngineBusy(t("The previous command is stopping. Try sending again shortly."));
+        if (!roomLeases.isEmpty() || group != null) throw new DiagnosticFailure.EngineBusy(t("Stop the invited agent's answer first."));
+        if (hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
     }
     private void ensureRuntimeSettingsIdle() throws IOException {
         ensureEngineIdle();
-        if(agentBridge!=null&&agentBridge.busy())throw new IOException(t("에이전트 설치·로그인 또는 연결 종료를 먼저 마쳐 주세요."));
-        if (terminal.busy()) throw new IOException(t("터미널 명령을 마친 뒤 Linux 설정을 변경해 주세요."));
-        if (linux.status().optBoolean("busy")) throw new IOException(t("Linux 설치 작업을 마친 뒤 다시 시도해 주세요."));
+        if(agentBridge!=null&&agentBridge.busy())throw new IOException(t("Finish the agent installation, sign-in, or disconnect first."));
+        if (terminal.busy()) throw new IOException(t("Finish the terminal command before changing Linux settings."));
+        if (linux.status().optBoolean("busy")) throw new IOException(t("Finish the Linux installation task, then try again."));
     }
     private void linuxChanged() {
         if (io.isShutdown()) return;
@@ -1713,7 +1711,7 @@ public final class Engine {
     private void clearRunningState() {
         clearLive("runtimeStopped");
         GroupRun run = group; if (run != null) cancelGroup(run);
-        if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex 연결이 종료되어 Pro 문의를 완료하지 못했습니다."), null);
+        if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex disconnected before the Pro consultation could finish."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         armedChatQueues.clear();
         for (String local : new ArrayList<>(codexInvocations.keySet())) finishCodexInvocation(local, "", "interrupted");
@@ -1761,10 +1759,10 @@ public final class Engine {
             if (linuxVoiceStartup && preferred == null) {
                 JSONObject environment = linux.status();
                 if (!environment.optBoolean("installed"))
-                    throw new IOException(t("Linux Live에 필요한 Linux 환경을 사용할 수 없습니다. 설치를 복구하거나 Live에 Linux Codex 사용을 꺼 주세요."));
+                    throw new IOException(t("The Linux environment required by Live is unavailable. Repair the installation or turn off Use Linux Codex for Live."));
                 if (!environment.optBoolean("enabled"))
-                    throw new IOException(t("Linux Live를 사용하려면 Linux 환경을 켜거나 Live에 Linux Codex 사용을 꺼 주세요."));
-                throw new IOException(t("Linux Live에 사용할 공식 Codex CLI가 없습니다. 설치를 확인하거나 Live에 Linux Codex 사용을 꺼 주세요."));
+                    throw new IOException(t("Enable the Linux environment to use Linux Live, or turn off Use Linux Codex for Live."));
+                throw new IOException(t("No usable official Codex CLI is available for Linux Live. Check the installation or turn off Use Linux Codex for Live."));
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
@@ -1774,7 +1772,7 @@ public final class Engine {
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
                 if (linuxVoiceStartup && processRelease == null)
-                    throw new DiagnosticFailure.EngineBusy(t("현재 Codex 작업을 마친 뒤 Linux 음성을 시작해 주세요."));
+                    throw new DiagnosticFailure.EngineBusy(t("Finish the current Codex task before starting Linux voice."));
                 if (restoreConversation) retryPendingDeletions();
                 publish();
                 return;
@@ -1794,11 +1792,11 @@ public final class Engine {
             if (staleProcess != null && staleProcess.isAlive()) staleProcess.destroyForcibly();
             diagnostic.stage("runtime_check");
             if (!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))
-                throw new IOException(t("이 알파 버전은 ARM64 안드로이드 기기용입니다."));
+                throw new IOException(t("This alpha is for ARM64 Android devices."));
             File libraryDir = new File(context.getApplicationInfo().nativeLibraryDir);
             File binary = new File(libraryDir, "libcodex.so");
-            if (!binary.isFile() || !binary.canExecute()) throw new IOException(t("실행 엔진이 포함되지 않았습니다. 전체 APK를 다시 설치해 주세요."));
-            status = t("Codex를 시작하고 있습니다"); publish();
+            if (!binary.isFile() || !binary.canExecute()) throw new IOException(t("The execution engine is missing. Reinstall the full APK."));
+            status = t("Starting Codex"); publish();
             // Keep upstream Codex tools/features available; preserve user configuration.
             diagnostic.stage("config_prepare");
             File config = new File(processHome, "config.toml");
@@ -1853,7 +1851,7 @@ public final class Engine {
             handshakeCompleted = true;
             diagnostic.initialized();
             rpc.notify("initialized", new JSONObject());
-            ready = true; status = t("연결됨");
+            ready = true; status = t("Connected");
             diagnostic.stage("account_read");
             readAccount();
             diagnostic.stage("limits_read");
@@ -1875,8 +1873,8 @@ public final class Engine {
             if ("initialize_sent".equals(diagnostic.stage()) && unwrap(e) instanceof TimeoutException) errorCode = "initialize_timeout";
             JSONObject measured = diagnostic.snapshot(errorCode, processHome.equals(codexHome.root()) ? "active" : "pending", failed != null && failed.isAlive(), exitCode, stderrTail.category());
             String diagnosis = stderrTail.diagnosis();
-            String detail = t("Codex를 시작하지 못했습니다") + (exitCode >= 0 ? t(" (종료 코드 ") + exitCode + ")" : "") + ": " + unwrap(e).getMessage()
-                + (diagnosis.isEmpty() ? "" : t(" (진단 단서: ") + diagnosis + ")");
+            String detail = t("Could not start Codex") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ": " + unwrap(e).getMessage()
+                + (diagnosis.isEmpty() ? "" : t(" (diagnostic hint: ") + diagnosis + ")");
             // Pre-launch failures previously reached callers unchanged. Diagnostics
             // must not alter their user-facing message or recovery contract.
             if (!spawnAttempted) detail = unwrap(e).getMessage();
@@ -1889,7 +1887,7 @@ public final class Engine {
                 }
             }
             if (linuxVoiceStartup && preferred != null)
-                detail = t("Linux Live에서 공식 Codex를 시작하지 못했습니다.") + " " + detail;
+                detail = t("Linux Live could not start the official Codex runtime.") + " " + detail;
             throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
         }
     }
@@ -1921,10 +1919,10 @@ public final class Engine {
         requests.clear();
         ready = false; clearRunningState(); serverThreadId = "";
         if (consultMcp != null) consultMcp.close(); consultMcp = null;
-        String detail = error == null ? t("Codex 연결이 종료되었습니다.") : error.getMessage();
+        String detail = error == null ? t("Codex disconnected.") : error.getMessage();
         String diagnosis = stderrTail.diagnosis();
-        status = t("실행 엔진 연결이 종료되었습니다") + (exitCode >= 0 ? t(" (종료 코드 ") + exitCode + ")" : "") + ". " + detail
-            + (diagnosis.isEmpty() ? "" : t(" 진단 단서: ") + diagnosis + ".") + t(" 다시 연결해 주세요.");
+        status = t("The execution engine disconnected") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ". " + detail
+            + (diagnosis.isEmpty() ? "" : t(" Diagnostic hint: ") + diagnosis + ".") + t(" Please reconnect.");
         if (pendingApproval != null) pendingApproval.decision.complete(false);
         publish();
         stopServiceIfIdle();
@@ -1932,7 +1930,7 @@ public final class Engine {
     private JSONObject call(String method, JSONObject params) throws Exception { return call(method, params, 65); }
     private JSONObject call(String method, JSONObject params, int timeoutSeconds) throws Exception {
         if (testTransport != null) return testTransport.call(method, params);
-        if (rpc == null) throw new IOException(t("먼저 Codex를 시작해 주세요."));
+        if (rpc == null) throw new IOException(t("Start Codex first."));
         return rpc.request(method, params).get(timeoutSeconds, TimeUnit.SECONDS);
     }
     private JSONObject requestAccount() throws Exception {
@@ -1981,7 +1979,7 @@ public final class Engine {
                     String invalidKey = stagedSwitchKey.isBlank() ? accountProfiles.activeKey() : stagedSwitchKey;
                     try { accountProfiles.markNeedsLogin(invalidKey); } catch (Exception ignored) { }
                     account = new JSONObject(); authState = "signed_out";
-                    authError = t("저장된 계정의 로그인 토큰이 폐기되었습니다. 이 계정은 다시 로그인해야 합니다.");
+                    authError = t("The saved sign-in token has been revoked. Sign in to this account again.");
                     throw new IOException(authError, error);
                 }
         }
@@ -2015,7 +2013,7 @@ public final class Engine {
                 addAccountRestoreKey = profile.optString("key");
                 account = new JSONObject(); rateLimits = new JSONObject(); publish();
                 File pendingHome = accountProfiles.pendingLoginHome();
-                if (pendingHome == null) throw new IOException(t("새 로그인 공간을 준비하지 못했습니다."));
+                if (pendingHome == null) throw new IOException(t("Could not prepare a new sign-in environment."));
                 processHome = pendingHome;
             } else {
                 addAccountRestoreKey = "";
@@ -2086,7 +2084,7 @@ public final class Engine {
     }
     private String resolvedModel(String requested) {
         if (ProContextBuilder.MODEL_ID.equals(requested))
-            throw new IllegalArgumentException(t("GPT-6-Pro 웹 모델은 Codex 요청으로 보낼 수 없습니다."));
+            throw new IllegalArgumentException(t("The GPT-6-Pro web model cannot be used in Codex requests."));
         if (requested != null && !requested.isBlank()) return requested;
         for (int i = 0; i < models.length(); i++) {
             JSONObject model = models.optJSONObject(i);
@@ -2117,7 +2115,7 @@ public final class Engine {
                     if (desired.equals(legacy.optString(i))) return desired;
             }
         }
-        throw new IOException(t("선택한 모델에서는 Fast 모드를 지원하지 않습니다."));
+        throw new IOException(t("The selected model does not support Fast mode."));
     }
     private String workspaceInstructions(String model) {
         JSONObject workspace = documents.workspace();
@@ -2182,7 +2180,7 @@ public final class Engine {
         String remoteId = activeCodexThreadId();
         if (active == null || remoteId.isEmpty() || (!force && remoteId.equals(serverThreadId))) return;
         if (!active.optString("workspaceKey").equals(documents.key()))
-            throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+            throw new IOException(t("Reconnect this conversation's original work folder."));
         documents.requireWorkspaceAvailable();
         call("thread/resume", obj("threadId", remoteId, "excludeTurns", true, "cwd", projectDirectory().getAbsolutePath(),
             "sandbox", permissionMode, "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer(), "developerInstructions", workspaceInstructions(resolvedModel(model))));
@@ -2214,13 +2212,13 @@ public final class Engine {
                 if (result.isEmpty()) { consultMcpThreads.add(remoteId); consultMcpReady = true; consultMcpError = ""; return; }
                 consultMcpError = result;
             } catch (Exception error) {
-                consultMcpError = t("Pro 문의 도구 상태를 확인하지 못했습니다: ") + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+                consultMcpError = t("Could not check the Pro consultation tool: ") + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
             }
         }
     }
     /** @return an empty string when consult_pro is listed, otherwise the reason it is unavailable. */
     private String findConsultMcpTool(String remoteId, long deadline) throws Exception {
-        String cursor = "", reason = "Pro 문의 MCP 서버(mobile_codex_pro)가 시작되지 않았습니다.";
+        String cursor = "", reason = "The Pro consultation MCP server (mobile_codex_pro) did not start.";
         for (int page = 0; page < 20; page++) {
             long remaining = deadline - SystemClock.elapsedRealtime();
             if (remaining <= 0) break;
@@ -2234,7 +2232,7 @@ public final class Engine {
                 if (server == null || !"mobile_codex_pro".equals(server.optString("name"))) continue;
                 if (hasConsultTool(server.opt("tools"))) return "";
                 String toolsError = server.optString("toolsError", server.optString("error"));
-                reason = toolsError.isBlank() ? t("Pro 문의 MCP 서버에 consult_pro 도구가 없습니다.") : t("Pro 문의 MCP 서버 오류: ") + toolsError;
+                reason = toolsError.isBlank() ? t("The Pro consultation MCP server has no consult_pro tool.") : t("Pro consultation MCP server error: ") + toolsError;
             }
             String next = response.optString("nextCursor");
             if (next.isBlank() || next.equals(cursor) || "null".equals(next)) break;
@@ -2276,7 +2274,7 @@ public final class Engine {
             }
             active.put("imageHistoryVersion", 1); persist(); publish();
         } catch (Exception e) {
-            event("notice", obj("message", t("이전 이미지 기록을 불러오지 못했습니다: ") + unwrap(e).getMessage()));
+            event("notice", obj("message", t("Could not load previous images: ") + unwrap(e).getMessage()));
         }
     }
     private JSONArray input(String text, JSONArray attachmentIds, JSONArray skills, JSONArray mentions) throws Exception {
@@ -2294,27 +2292,27 @@ public final class Engine {
     }
     private void addSkills(JSONArray result, JSONArray skills) throws Exception {
         if (skills == null) return;
-        if (skills.length() > 32) throw new IOException(t("한 메시지에는 최대 32개의 스킬을 추가할 수 있습니다."));
+        if (skills.length() > 32) throw new IOException(t("You can add up to 32 skills per message."));
         HashSet<String> seen = new HashSet<>();
         for (int i = 0; i < skills.length(); i++) {
-            JSONObject value = skills.optJSONObject(i); if (value == null) throw new IOException(t("스킬 정보가 올바르지 않습니다."));
+            JSONObject value = skills.optJSONObject(i); if (value == null) throw new IOException(t("Invalid skill information."));
             String name = value.optString("name"), path = value.optString("path");
-            if (name.isBlank() || path.isBlank() || !seen.add(path)) throw new IOException(t("스킬 정보가 올바르지 않습니다."));
+            if (name.isBlank() || path.isBlank() || !seen.add(path)) throw new IOException(t("Invalid skill information."));
             result.put(obj("type", "skill", "name", name, "path", path));
         }
     }
     private void addMentions(JSONArray result, JSONArray mentions) throws Exception {
         if (mentions == null) return;
-        if (mentions.length() > 64) throw new IOException(t("한 메시지에는 최대 64개의 멘션을 추가할 수 있습니다."));
+        if (mentions.length() > 64) throw new IOException(t("You can add up to 64 mentions per message."));
         HashSet<String> seen = new HashSet<>();
         for (int i = 0; i < mentions.length(); i++) {
-            JSONObject value = mentions.optJSONObject(i); if (value == null) throw new IOException(t("멘션 정보가 올바르지 않습니다."));
+            JSONObject value = mentions.optJSONObject(i); if (value == null) throw new IOException(t("Invalid mention information."));
             String name = value.optString("name"), path = value.optString("path");
-            if (name.isBlank() || path.isBlank() || !seen.add(path)) throw new IOException(t("멘션 정보가 올바르지 않습니다."));
+            if (name.isBlank() || path.isBlank() || !seen.add(path)) throw new IOException(t("Invalid mention information."));
             if (path.startsWith("app://") || path.startsWith("plugin://")) result.put(obj("type", "mention", "name", name, "path", path));
             else if (new File(path).isAbsolute()) {
                 File file = new File(path).getCanonicalFile();
-                if (!file.isFile() || !allowedMentionFile(file)) throw new IOException(t("멘션 파일을 읽을 수 없습니다."));
+                if (!file.isFile() || !allowedMentionFile(file)) throw new IOException(t("Cannot read the mentioned file."));
                 result.put(obj("type", "mention", "name", name, "path", file.getAbsolutePath()));
                 result.put(obj("type", "text", "text", "Mentioned file is available at this absolute path: " + file.getAbsolutePath(), "text_elements", new JSONArray()));
             }
@@ -2333,8 +2331,8 @@ public final class Engine {
     }
     private String titleFor(String text, JSONArray attachmentIds) {
         if (!text.isBlank()) return text.substring(0, Math.min(40, text.length()));
-        if (attachmentIds != null && attachmentIds.length() > 0) return t("첨부 파일 ") + attachmentIds.length() + t("개");
-        return t("제목 없는 대화");
+        if (attachmentIds != null && attachmentIds.length() > 0) return t("Attachments: ") + attachmentIds.length() + t(" total");
+        return t("Untitled conversation");
     }
     private String sessionWorkspaceName() {
         return documents.key().isBlank() ? "" : documents.workspace().optString("name");
@@ -2355,14 +2353,14 @@ public final class Engine {
         return message;
     }
     private void requireScope(JSONObject args) throws IOException {
-        if (!args.has("workspaceKey") || !args.optString("workspaceKey").equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        if (!args.has("workspaceKey") || !args.optString("workspaceKey").equals(documents.key())) throw new IOException(t("The project changed. Open it again."));
     }
     private void requireFileScope(JSONObject args) throws IOException {
         // Older packaged UIs omitted this field. Scoped requests must match before any I/O.
         if (args.has("workspaceKey")) requireScope(args);
     }
     private void requireChatScope(JSONObject args) throws IOException {
-        if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+        if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("The conversation changed. Send again in the current conversation."));
         if (args.has("workspaceKey")) requireScope(args);
     }
     // Durable, text-only FIFO. Attachments and capabilities must be sent using
@@ -2383,7 +2381,7 @@ public final class Engine {
     private void requireQueueScope(JSONObject args) throws IOException {
         if (active == null || !args.has("expectedThreadId") || !args.has("workspaceKey")
             || !threadId.equals(args.optString("expectedThreadId")) || !documents.key().equals(active.optString("workspaceKey")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+            throw new IOException(t("The conversation changed. Send again in the current conversation."));
         requireChatScope(args);
     }
     private void saveQueue(JSONObject owner, JSONArray next) throws Exception {
@@ -2395,14 +2393,14 @@ public final class Engine {
     private void queueChat(JSONObject args) throws Exception {
         requireQueueScope(args);
         String text=args.optString("text").trim(), model=args.optString("model").trim();
-        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("대기열에는 모델과 1~50,000자의 메시지가 필요합니다."));
-        if (args.optBoolean("consultPro")) throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("A model and a message of 1–50,000 characters are required."));
+        if (args.optBoolean("consultPro")) throw new IOException(t("The queue supports text messages only."));
         for(String key:List.of("attachments","skills","mentions")) {
             JSONArray a=args.optJSONArray(key);
-            if(a!=null&&a.length()>0)throw new IOException(t("대기열은 텍스트 메시지만 지원합니다."));
+            if(a!=null&&a.length()>0)throw new IOException(t("The queue supports text messages only."));
         }
         String id=args.optString("queueId");
-        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("잘못된 대기열 요청입니다."));
+        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("Invalid queue request."));
         // A bounded durable receipt remains even after delivery or removal.
         // A bridge timeout must not create a second queued turn on retry.
         String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
@@ -2412,20 +2410,20 @@ public final class Engine {
         if(receipts!=null)for(int i=0;i<receipts.length();i++){
             JSONObject receipt=receipts.optJSONObject(i);
             if(receipt!=null&&id.equals(receipt.optString("id"))){
-                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new IOException(t("Invalid queue request."));
                 return;
             }
         }
-        if (!groupRunning(threadId)) throw new IOException(t("그룹 작업이 종료되었습니다. 새 메시지로 보내 주세요."));
+        if (!groupRunning(threadId)) throw new IOException(t("The group has finished. Send a new message."));
         JSONArray next=new JSONArray(queuedChats(active).toString());
         for(int i=0;i<next.length();i++) {
             JSONObject old=next.getJSONObject(i);
             if(id.equals(old.optString("id"))) {
-                if(!text.equals(old.optString("text")))throw new IOException(t("잘못된 대기열 요청입니다."));
+                if(!text.equals(old.optString("text")))throw new IOException(t("Invalid queue request."));
                 return;
             }
         }
-        if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("대기열이 가득 찼습니다."));
+        if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("The queue is full."));
         next.put(obj("id",id,"team",args.optJSONObject("team"),"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
             "createdAt",System.currentTimeMillis(),"status","queued",
             "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
@@ -2442,7 +2440,7 @@ public final class Engine {
         requireQueueScope(args);
         JSONArray old=queuedChats(active), next=new JSONArray(); boolean found=false;
         for(int i=0;i<old.length();i++){JSONObject row=old.getJSONObject(i);if(args.optString("id").equals(row.optString("id")))found=true;else next.put(row);}
-        if(!found)throw new IOException(t("대기 메시지를 찾을 수 없습니다."));
+        if(!found)throw new IOException(t("Queued message not found."));
         saveQueue(active,next); if(next.length()==0)armedChatQueues.remove(threadId); publish();
     }
     private void dispatchQueuedChat(String local) throws Exception {
@@ -2452,12 +2450,12 @@ public final class Engine {
         JSONArray before=queuedChats(active);
         if(before.length()==0){armedChatQueues.remove(local);return;}
         JSONObject first=before.getJSONObject(0);
-        if(!"queued".equals(first.optString("status")))throw new IOException(t("전송 여부가 불확실한 대기 메시지를 확인해 주세요."));
+        if(!"queued".equals(first.optString("status")))throw new IOException(t("Verify the message with uncertain delivery."));
         if(!documents.key().equals(first.optString("workspaceKey"))||!documents.key().equals(active.optString("workspaceKey"))
             ||!accountProfiles.activeKey().equals(first.optString("accountKey"))
             ||!permissionMode.equals(first.optString("permissions"))||!approvalMode.equals(first.optString("approvalMode"))
             ||!agentsView().toString().equals(first.optString("participants")))
-            throw new IOException(t("계정, 권한 또는 참가자가 변경되어 대기열을 중단했습니다."));
+            throw new IOException(t("The queue was paused because the account, permissions or participants changed."));
         // Write the delivery marker BEFORE the RPC. If a crash or timeout
         // obscures the outcome, the record remains uncertain, never auto-retried.
         JSONArray dispatching=new JSONArray(before.toString());
@@ -2468,7 +2466,7 @@ public final class Engine {
             // Respect the latest explicit UI preference, not a stale icon setting.
             send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false,null,first.optJSONObject("team"));
             JSONObject owner=session(local);
-            if(owner==null)throw new IOException(t("대화를 찾을 수 없습니다."));
+            if(owner==null)throw new IOException(t("Conversation not found."));
             JSONArray q=queuedChats(owner), remaining=new JSONArray();
             for(int i=0;i<q.length();i++)if(!id.equals(q.getJSONObject(i).optString("id")))remaining.put(q.get(i));
             saveQueue(owner,remaining);
@@ -2496,25 +2494,25 @@ public final class Engine {
         Object rawThread = args.opt("threadId");
         Object rawBeforeId = args.opt("beforeId");
         if (!(rawThread instanceof String) || !(rawBeforeId instanceof String))
-            throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+            throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
         String requestedThread = (String) rawThread;
         String beforeId = (String) rawBeforeId;
         if (requestedThread.isBlank() || beforeId.isBlank() || active == null || !requestedThread.equals(threadId)
                 || !requestedThread.equals(active.optString("id")))
-            throw new IOException(t("대화가 바뀌었습니다. 현재 대화를 다시 열어 주세요."));
+            throw new IOException(t("The conversation changed. Reopen the current conversation."));
         JSONObject stored = session(requestedThread);
-        if (stored == null || stored.optBoolean("deletionPending")) throw new IOException(t("대화를 찾을 수 없습니다."));
+        if (stored == null || stored.optBoolean("deletionPending")) throw new IOException(t("Conversation not found."));
         JSONArray messages = stored.optJSONArray("messages");
         if (messages == null) messages = new JSONArray();
         int cursor = -1;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject message = messages.optJSONObject(i);
             if (message != null && beforeId.equals(message.optString("id"))) {
-                if (cursor >= 0) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+                if (cursor >= 0) throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
                 cursor = i;
             }
         }
-        if (cursor < 0) throw new IOException(t("이전 메시지 위치가 오래되었습니다. 대화를 다시 열어 주세요."));
+        if (cursor < 0) throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
         int requestedLimit = args.has("limit") ? args.optInt("limit", SNAPSHOT_MESSAGE_LIMIT) : SNAPSHOT_MESSAGE_LIMIT;
         int limit = Math.max(1, Math.min(SNAPSHOT_MESSAGE_LIMIT, requestedLimit));
         int start = Math.max(0, cursor - limit);
@@ -2525,15 +2523,15 @@ public final class Engine {
     private void steer(JSONObject args) throws Exception {
         requireChatScope(args);
         String text = args.optString("text").trim();
-        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("추가 지시는 1~50,000자로 입력해 주세요."));
-        if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new IOException(t("진행 중인 작업이 변경되거나 종료되었습니다. 새 메시지로 보내 주세요."));
+        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("Additional instructions must contain 1–50,000 characters."));
+        if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new IOException(t("The running task changed or ended. Send as a new message."));
         JSONArray input = input(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
         GroupRun interruptedGroup = group;
         boolean keepPeers=args.optBoolean("keepPeers");
         if(keepPeers && interruptedGroup!=null && interruptedGroup.local.equals(threadId)) {
             List<String> recipients=AgentGroup.mentions(text,active);
             if(!interruptedGroup.codexRunning || recipients.stream().anyMatch(id->!AgentGroup.CODEX.equals(id)))
-                throw new IOException(t("즉시 추가 지시는 현재 Codex 작업에만 보낼 수 있습니다."));
+                throw new IOException(t("Immediate steering is only available for the current Codex turn."));
         }
         if (interruptedGroup != null && interruptedGroup.local.equals(threadId)) {
             Set<String> alreadySent = new HashSet<>();
@@ -2546,7 +2544,7 @@ public final class Engine {
             input = consultationInput(input, consultation, active.optInt("consultToolsVersion") >= 1);
         }
         String remoteId = activeCodexThreadId();
-        if (remoteId.isBlank()) throw new IOException(t("이 대화에는 진행 중인 Codex 작업이 없습니다."));
+        if (remoteId.isBlank()) throw new IOException(t("There is no active Codex task in this conversation."));
         call("turn/steer", obj("threadId", remoteId, "expectedTurnId", turnId, "input", input));
         if (consultation != null) consultGrants.put(threadId, consultation);
         JSONObject message = userMessage(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
@@ -2561,7 +2559,7 @@ public final class Engine {
     }
     private File reviewDirectory() throws IOException {
         documents.requireWorkspaceAvailable();
-        if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null) throw new IOException(t("이 폴더는 문서 제공자 전용입니다. 복구 사본에서 파일별 변경을 확인해 주세요."));
+        if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null) throw new IOException(t("This folder only supports document-provider access. Check file changes in recovery copies."));
         return projectDirectory();
     }
     private byte[] git(File directory, List<String> arguments) throws Exception {
@@ -2574,15 +2572,15 @@ public final class Engine {
     /** Worktree checkout into a separate, explicitly granted empty project. */
     private JSONObject createProjectWorktree(JSONObject args) throws Exception {
         ensureEngineIdle();
-        if(terminal.busy())throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
-        if("read-only".equals(permissionMode))throw new IOException(t("읽기 전용 모드에서는 Git 변경을 적용할 수 없습니다."));
-        if(!args.has("workspaceKey")||!args.has("expectedThreadId"))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        if(terminal.busy())throw new IOException(t("Stop the running terminal command first."));
+        if("read-only".equals(permissionMode))throw new IOException(t("Git mutations are disabled in read-only mode."));
+        if(!args.has("workspaceKey")||!args.has("expectedThreadId"))throw new IOException(t("The project changed. Open it again."));
         requireChatScope(args);
         String source=args.getString("sourceKey"),destination=args.getString("destinationKey");
-        if(source.isBlank()||destination.isBlank()||source.equals(destination))throw new IOException(t("서로 다른 프로젝트를 선택해 주세요."));
-        File root=withWorkspace(source,()->{if(!source.equals(documents.key()))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
-        File target=withWorkspace(destination,()->{if(!destination.equals(documents.key()))throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
-        if(root==null||target==null)throw new IOException(t("Worktree는 직접 접근 가능한 로컬 폴더만 지원합니다."));
+        if(source.isBlank()||destination.isBlank()||source.equals(destination))throw new IOException(t("Choose different projects."));
+        File root=withWorkspace(source,()->{if(!source.equals(documents.key()))throw new IOException(t("The project changed. Open it again."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
+        File target=withWorkspace(destination,()->{if(!destination.equals(documents.key()))throw new IOException(t("The project changed. Open it again."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
+        if(root==null||target==null)throw new IOException(t("Worktrees require directly accessible local folders."));
         JSONObject result=ProjectWorktrees.create(root,target,this::git);
         // Never delete a worktree or its branch automatically; the two projects
         // are independent bindings, and removing either from the UI is non-destructive.
@@ -2603,7 +2601,7 @@ public final class Engine {
         if (!(consultMcpReady && remoteId.equals(consultMcpThread))) { consultMcpThreads.remove(remoteId); refreshConsultMcpAvailability(remoteId); }
         if (!(consultMcpReady && remoteId.equals(consultMcpThread))) {
             publish();
-            throw new IOException(t("이 대화의 Pro 문의 도구를 연결하지 못했습니다. 연결 후 다시 시도해 주세요.") + (consultMcpError.isBlank() ? "" : " (" + t(consultMcpError) + ")"));
+            throw new IOException(t("Could not connect the Pro consultation tool to this conversation. Connect it and try again.") + (consultMcpError.isBlank() ? "" : " (" + t(consultMcpError) + ")"));
         }
     }
     private JSONArray consultationInput(JSONArray input, ConsultGrant grant, boolean nativeTool) throws Exception {
@@ -2624,10 +2622,10 @@ public final class Engine {
                 for (Map.Entry<String, ConsultGrant> entry : consultGrants.entrySet()) {
                     if (entry.getValue().token.equals(requestToken)) { local = entry.getKey(); grant = entry.getValue(); break; }
                 }
-                if (grant == null) throw new IOException(t("이 사용자 요청에는 Pro 문의 권한이 없습니다."));
-                if (!ready || rpc == null || rpc.isClosed()) throw new IOException(t("Codex 연결이 종료되었습니다."));
+                if (grant == null) throw new IOException(t("This request is not authorized to start a Pro consultation."));
+                if (!ready || rpc == null || rpc.isClosed()) throw new IOException(t("Codex disconnected."));
                 JSONObject target = session(local);
-                if (target == null) throw new IOException(t("대화 작업을 찾을 수 없습니다."));
+                if (target == null) throw new IOException(t("Could not find the task for this conversation."));
                 RpcClient connection = rpc;
                 beginConsultation(connection, requestToken, local, codexThreadId(target), grant.turnId, prompt,
                     result -> reply.complete(result, null));
@@ -2638,25 +2636,25 @@ public final class Engine {
         io.execute(() -> {
             PendingConsultation pending = pendingConsultation;
             if (pending != null && pending.grantToken.equals(requestToken))
-                finishConsultation(pending, "cancelled", t("Pro 문의 연결이 취소되었습니다."), null);
+                finishConsultation(pending, "cancelled", t("The Pro consultation connection was canceled."), null);
         });
     }
     private void beginConsultation(RpcClient connection, Object requestId, String localThread, String remoteThread,
             String requestTurn, String prompt, ConsultResponder responder) throws Exception {
-        if (connection == null || connection.isClosed()) throw new IOException(t("Codex 연결이 종료되었습니다."));
+        if (connection == null || connection.isClosed()) throw new IOException(t("Codex disconnected."));
         if (prompt == null || prompt.isBlank() || prompt.length() > 50000)
-            throw new IOException(t("Pro 문의는 1~50,000자로 입력해 주세요."));
+            throw new IOException(t("Enter 1 to 50,000 characters for the Pro consultation."));
         ConsultGrant grant = consultGrants.get(localThread);
         String running = runningTurns.get(localThread);
         if (grant == null || grant.consumed || requestTurn == null || requestTurn.isBlank()
                 || !requestTurn.equals(running) || (!grant.turnId.isBlank() && !grant.turnId.equals(requestTurn)))
-            throw new IOException(t("이 사용자 요청의 Pro 문의 권한이 없거나 이미 사용되었습니다."));
+            throw new IOException(t("This request's Pro consultation permission is missing or has already been used."));
         JSONObject target = session(localThread);
         if (target == null || target.optBoolean("deletionPending") || !remoteThread.equals(codexThreadId(target))
                 || !grant.workspaceKey.equals(target.optString("workspaceKey")))
-            throw new IOException(t("대화 작업을 찾을 수 없습니다."));
+            throw new IOException(t("Could not find the task for this conversation."));
         grant.turnId = requestTurn; grant.consumed = true;
-        if (hasProOperations()) throw new IOException(t("다른 Pro 문의가 진행 중입니다. 자동으로 다시 문의하지 않습니다."));
+        if (hasProOperations()) throw new IOException(t("Another Pro consultation is in progress. This request will not be sent again automatically."));
         String operationId = UUID.randomUUID().toString(), messageId = UUID.randomUUID().toString();
         JSONObject prepared = ProContextBuilder.buildConsultation(prompt);
         String consultProject = target.optString("proConsultProjectPath");
@@ -2668,14 +2666,14 @@ public final class Engine {
         JSONArray replacement = new JSONArray(sessions.toString());
         JSONObject staged = sessionIn(replacement, localThread);
         staged.getJSONArray("messages").put(obj("id", messageId, "role", "assistant", "kind", "proConsultation",
-            "backend", "chatgpt-web", "source", "ChatGPT Pro", "text", t("ChatGPT Pro에 문의 중입니다."),
+            "backend", "chatgpt-web", "source", "ChatGPT Pro", "text", t("Consulting ChatGPT Pro."),
             "prompt", prompt, "status", "pending", "operationId", operationId, "callId", String.valueOf(requestId), "createdAt", System.currentTimeMillis()));
         persistSessions(replacement); replaceSessions(replacement);
         PendingConsultation pending = new PendingConsultation(connection, requestId, operationId, localThread,
             remoteThread, requestTurn, messageId, grant.token, prepared, responder);
         pendingConsultation = pending;
         pending.timeout = approvalTimer.schedule(() -> io.execute(() ->
-            finishConsultation(pending, "timeout", t("Pro 문의 응답 시간이 초과되었습니다. 자동으로 다시 보내지 않습니다."), null)), 640, TimeUnit.SECONDS);
+            finishConsultation(pending, "timeout", t("The Pro consultation timed out. It will not be resent automatically."), null)), 640, TimeUnit.SECONDS);
         publish(); event("pro.consult", (JSONObject) uiJsonCopy(prepared));
     }
     private JSONObject completeConsultation(JSONObject args) throws Exception {
@@ -2684,17 +2682,17 @@ public final class Engine {
             return obj("ok", true, "stale", true);
         String status = args.optString("status", "completed");
         if (!Set.of("completed", "failed", "cancelled", "timeout").contains(status)) {
-            finishConsultation(pending, "failed", t("Pro 문의가 잘못된 응답 상태를 반환했습니다."), null);
+            finishConsultation(pending, "failed", t("The Pro consultation returned an invalid response status."), null);
             return obj("ok", true);
         }
-        String text = "completed".equals(status) ? args.optString("reply") : args.optString("reason", t("Pro 문의에 실패했습니다."));
+        String text = "completed".equals(status) ? args.optString("reply") : args.optString("reason", t("The Pro consultation failed."));
         if ("completed".equals(status) && (text.isBlank() || text.length() > 200000)) {
-            finishConsultation(pending, "failed", t("Pro 답변 길이가 올바르지 않습니다."), null);
+            finishConsultation(pending, "failed", t("The Pro reply length is invalid."), null);
             return obj("ok", true);
         }
-        if (!"completed".equals(status)) text = text.isBlank() ? t("Pro 문의를 완료하지 못했습니다.") : text.substring(0, Math.min(1000, text.length()));
+        if (!"completed".equals(status)) text = text.isBlank() ? t("Could not complete the Pro consultation.") : text.substring(0, Math.min(1000, text.length()));
         if (!pending.turnId.equals(runningTurns.get(pending.localThread)) || pending.connection.isClosed()) {
-            finishConsultation(pending, "failed", t("원래 Codex 작업이나 연결이 종료되어 Pro 결과를 전달하지 못했습니다."), null);
+            finishConsultation(pending, "failed", t("The original Codex task or connection ended before the Pro result could be delivered."), null);
             return obj("ok", true, "stale", true);
         }
         finishConsultation(pending, status, text, args);
@@ -2706,7 +2704,7 @@ public final class Engine {
         pendingConsultation = null;
         if (pending.timeout != null) pending.timeout.cancel(false);
         JSONObject target = session(pending.localThread), message = target == null ? null : messageIn(target, pending.messageId);
-        if (message == null) { status = "failed"; text = t("원래 Pro 문의 대화를 찾을 수 없습니다."); }
+        if (message == null) { status = "failed"; text = t("Could not find the original Pro consultation conversation."); }
         else {
             try {
                 message.put("status", status).put("text", text);
@@ -2724,7 +2722,7 @@ public final class Engine {
                 }
                 persistSessions(sessions);
             } catch (Exception error) {
-                status = "failed"; text = t("Pro 문의 결과를 저장하지 못했습니다. 자동으로 다시 보내지 않습니다.");
+                status = "failed"; text = t("Could not save the Pro consultation result. It will not be resent automatically.");
                 try { message.put("status", status).put("text", text); } catch (Exception ignored) {}
                 error("sessions.save", obj("threadId", pending.localThread, "message", text));
             }
@@ -2733,7 +2731,7 @@ public final class Engine {
         catch (IOException error) {
             status = "failed";
             if (message != null) try {
-                message.put("status", "failed").put("deliveryStatus", "failed").put("error", t("Pro 결과를 원래 Codex 연결에 전달하지 못했습니다."));
+                message.put("status", "failed").put("deliveryStatus", "failed").put("error", t("Could not deliver the Pro result to the original Codex connection."));
                 persistSessions(sessions);
             } catch (Exception ignored) {}
         }
@@ -2741,11 +2739,11 @@ public final class Engine {
     }
     private JSONObject preparePro(JSONObject args) throws Exception {
         requireChatScope(args);
-        if (!ProContextBuilder.MODEL_ID.equals(args.optString("model"))) throw new IOException(t("잘못된 GPT-6-Pro 모델 요청입니다."));
-        if (busy) throw new IOException(t("현재 Codex 작업을 먼저 중지해 주세요."));
-        if (hasProOperations()) throw new IOException(t("GPT-6-Pro 답변을 기다리는 중입니다."));
+        if (!ProContextBuilder.MODEL_ID.equals(args.optString("model"))) throw new IOException(t("Invalid GPT-6-Pro model request."));
+        if (busy) throw new IOException(t("Stop the current Codex task first."));
+        if (hasProOperations()) throw new IOException(t("Waiting for a GPT-6-Pro reply."));
         JSONArray skills = args.optJSONArray("skills");
-        if (skills != null && skills.length() > 0) throw new IOException(t("GPT-6-Pro 읽기 전용 모드에서는 스킬을 사용할 수 없습니다."));
+        if (skills != null && skills.length() > 0) throw new IOException(t("Skills are unavailable in GPT-6-Pro read-only mode."));
         documents.requireWorkspaceAvailable();
         String text = args.optString("text", "");
         JSONObject contextBundle = new ProContextBuilder(documents, attachments, instructions).build(
@@ -2774,7 +2772,7 @@ public final class Engine {
             "startedAt", System.currentTimeMillis()));
         persistSessions(replacement);
         replaceSessions(replacement);
-        threadId = localId; active = session(localId); syncCurrentTurn(); status = t("Pro 답변 중"); publish();
+        threadId = localId; active = session(localId); syncCurrentTurn(); status = t("Pro is responding"); publish();
         JSONObject result = new JSONObject(contextBundle.toString());
         result.put("operationId", operationId).put("threadId", localId)
             .put("requestedModel", ProContextBuilder.MODEL_ID).put("displayModel", ProContextBuilder.DISPLAY_MODEL)
@@ -2786,15 +2784,15 @@ public final class Engine {
     private JSONObject completePro(JSONObject args) throws Exception {
         String localId = args.getString("threadId"), operationId = args.getString("operationId");
         String reply = args.optString("reply").trim();
-        if (reply.isEmpty() || reply.length() > 200_000) throw new IOException(t("ChatGPT Pro 답변 길이가 올바르지 않습니다."));
+        if (reply.isEmpty() || reply.length() > 200_000) throw new IOException(t("The ChatGPT Pro reply length is invalid."));
         JSONArray replacement = new JSONArray(sessions.toString());
         JSONObject target = sessionIn(replacement, localId);
-        if (target == null) throw new IOException(t("대화를 찾을 수 없습니다."));
+        if (target == null) throw new IOException(t("Conversation not found."));
         if (hasCompletedPro(target, operationId)) return obj("ok", true, "duplicate", true);
         JSONObject operation = target.optJSONObject("proOperation");
-        if (operation == null || !operationId.equals(operation.optString("id"))) throw new IOException(t("GPT-6-Pro 작업이 변경되었습니다."));
+        if (operation == null || !operationId.equals(operation.optString("id"))) throw new IOException(t("The GPT-6-Pro task has changed."));
         JSONObject user = messageIn(target, operation.optString("messageId"));
-        if (user == null || !operationId.equals(user.optString("operationId"))) throw new IOException(t("GPT-6-Pro 사용자 메시지를 찾을 수 없습니다."));
+        if (user == null || !operationId.equals(user.optString("operationId"))) throw new IOException(t("Could not find the user's GPT-6-Pro message."));
         user.put("status", "completed");
         JSONObject assistant = obj("id", UUID.randomUUID().toString(), "role", "assistant", "text", reply,
             "backend", "chatgpt-web", "source", "ChatGPT Pro", "requestedModel", ProContextBuilder.MODEL_ID,
@@ -2812,18 +2810,18 @@ public final class Engine {
         target.getJSONArray("messages").put(assistant); target.remove("proOperation");
         persistSessions(replacement);
         replaceSessions(replacement);
-        if (localId.equals(threadId)) { active = session(localId); status = ready ? t("연결됨") : t("시작할 준비가 됐습니다"); }
+        if (localId.equals(threadId)) { active = session(localId); status = ready ? t("Connected") : t("Ready to start"); }
         publish();
-        taskNotification("completed", t("답변 완료"), t("ChatGPT Pro가 답변을 마쳤습니다."), localId, "");
+        taskNotification("completed", t("Reply complete"), t("ChatGPT Pro finished replying."), localId, "");
         return obj("ok", true, "threadId", localId);
     }
     private JSONObject failPro(JSONObject args) throws Exception {
         String localId = args.getString("threadId"), operationId = args.getString("operationId");
         String resultStatus = args.optString("status", "failed");
-        if (!Set.of("not_sent", "uncertain", "failed").contains(resultStatus)) throw new IOException(t("잘못된 GPT-6-Pro 작업 상태입니다."));
+        if (!Set.of("not_sent", "uncertain", "failed").contains(resultStatus)) throw new IOException(t("Invalid GPT-6-Pro task status."));
         JSONArray replacement = new JSONArray(sessions.toString());
         JSONObject target = sessionIn(replacement, localId);
-        if (target == null) throw new IOException(t("대화를 찾을 수 없습니다."));
+        if (target == null) throw new IOException(t("Conversation not found."));
         if (hasCompletedPro(target, operationId)) return obj("ok", true, "completed", true);
         JSONObject operation = target.optJSONObject("proOperation");
         if (operation == null || !operationId.equals(operation.optString("id"))) return obj("ok", true, "stale", true);
@@ -2842,7 +2840,7 @@ public final class Engine {
         if (!conversationPath.isBlank()) target.put("chatConversationPath", conversationPath);
         target.remove("proOperation");
         persistSessions(replacement); replaceSessions(replacement);
-        if (localId.equals(threadId)) { active = session(localId); status = resultStatus.equals("uncertain") ? t("웹 전송 상태 확인 필요") : t("요청 실패"); }
+        if (localId.equals(threadId)) { active = session(localId); status = resultStatus.equals("uncertain") ? t("Delivery status needs checking") : t("Request failed"); }
         publish(); return obj("ok", true, "status", resultStatus);
     }
     private static JSONObject sessionIn(JSONArray values, String id) {
@@ -2899,17 +2897,17 @@ public final class Engine {
      * carries them.
      */
     private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, DelegatedTurnPolicy policy, JSONObject team) throws Exception {
-        if (!liveRemote.isBlank()) throw new IOException(t("음성 화면에서 메시지를 보내거나 음성 대화를 종료해 주세요."));
+        if (!liveRemote.isBlank()) throw new IOException(t("Send your message from the voice screen or end the voice conversation."));
         // A new message from the user ends the previous answering order.
         GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
-        if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
-        if (ProContextBuilder.MODEL_ID.equals(model)) throw new IOException(t("GPT-6-Pro 웹 모델은 전용 전송 경로를 사용해야 합니다."));
-        if (text.length() > 50000) throw new IOException(t("메시지는 최대 50,000자까지 입력할 수 있습니다."));
+        if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("The previous command is stopping. Try sending again shortly."));
+        if (ProContextBuilder.MODEL_ID.equals(model)) throw new IOException(t("The GPT-6-Pro web model must use its dedicated send flow."));
+        if (text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
         documents.requireWorkspaceAvailable();
         JSONArray input = input(text, attachmentIds, skills, mentions);
-        if (input.length() == 0) throw new IOException(t("메시지나 첨부 파일을 추가해 주세요."));
+        if (input.length() == 0) throw new IOException(t("Add a message or attachment."));
         start();
-        if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
+        if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
         JSONObject defaults=providerSettings.preference("codex");
         if(active==null){
             if(model.isBlank()){
@@ -2940,7 +2938,7 @@ public final class Engine {
                 "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1, "fastMode", false,
                 "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
         } else {
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("Reconnect this conversation's original work folder."));
             if (activeCodexThreadId().isBlank()) {
                 JSONObject thread = call("thread/start", threadStartParams(actualModel, policy)).getJSONObject("thread");
                 if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
@@ -3001,15 +2999,15 @@ public final class Engine {
             input = prepend(input, AgentGroup.codexContext(owner, owner.getJSONArray("messages"), owner.getJSONArray("messages").length(), Set.of()));
         else if(owner.optBoolean("forkContextPending")){
             JSONArray history=owner.getJSONArray("messages");
-            input=prepend(input,"[이전 대화에서 복사한 참고 기록. 이전 요청을 다시 실행하지 말고 새 요청만 처리하세요. 첨부 원문은 포함되지 않습니다.]\n"
-                +AgentGroup.transcript(history,0,history.length(),Set.of(),AgentGroup.MAX_CONTEXT)+"\n[참고 기록 끝]");
+            input=prepend(input,"[Reference history copied from an earlier chat. Do not rerun earlier requests; handle only the new request. Original attachments are not included.]\n"
+                +AgentGroup.transcript(history,0,history.length(),Set.of(),AgentGroup.MAX_CONTEXT)+"\n[End of reference history]");
         }
         ConsultGrant consultation = consultPro ? new ConsultGrant("", candidate == null ? active.optString("workspaceKey") : candidate.optString("workspaceKey")) : null;
         if (consultation != null) {
             if (candidateRemoteId.isBlank()) requireConsultationTool();
             input = consultationInput(input, consultation, !candidateRemoteId.isBlank() || active.optInt("consultToolsVersion") >= 1);
         }
-        busy = true; status = t("작업 중"); publish();
+        busy = true; status = t("Working"); publish();
         try {
             String turnApproval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
             JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", turnApproval, "approvalsReviewer", approvalsReviewer());
@@ -3050,7 +3048,7 @@ public final class Engine {
             syncCurrentTurn();
             persist(); publish();
             if (group != null && group.local.equals(targetLocal)) advanceGroup(group);
-        } catch (Exception e) { syncCurrentTurn(); status = t("요청 실패"); publish(); throw e; }
+        } catch (Exception e) { syncCurrentTurn(); status = t("Request failed"); publish(); throw e; }
     }
     private void resume(String id) throws Exception {
         if (!id.equals(threadId)) stopLive();
@@ -3064,20 +3062,20 @@ public final class Engine {
                 publish(); return;
             }
         }
-        throw new IOException(t("대화를 찾을 수 없습니다."));
+        throw new IOException(t("Conversation not found."));
     }
     /** Like CodePet: fork display history, never reuse another CLI's native session. */
     private void forkChat(JSONObject args)throws Exception{
         ensureEngineIdle();
-        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("대화가 바뀌었습니다. 현재 대화에서 다시 보내 주세요."));
+        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("The conversation changed. Send again in the current conversation."));
         requireChatScope(args);
         String sourceId=args.getString("id"),until=args.optString("untilMessageId","");
         JSONObject source=session(sourceId);
-        if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("분기할 대화를 찾을 수 없습니다."));
+        if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("Conversation to fork not found."));
         ensureSessionIdle(sourceId);
         JSONArray history=source.optJSONArray("messages");if(history==null)history=new JSONArray();
         int end=until.isBlank()?history.length()-1:AgentGroup.indexOf(history,until);
-        if(!until.isBlank()&&end<0)throw new IOException(t("분기할 메시지를 찾을 수 없습니다."));
+        if(!until.isBlank()&&end<0)throw new IOException(t("Message to fork not found."));
         JSONArray copied=new JSONArray();
         for(int i=0;i<=end;i++){
             JSONObject row=history.optJSONObject(i);
@@ -3091,9 +3089,9 @@ public final class Engine {
             message.remove("invocationId");
             copied.put(message);
         }
-        String id="local-"+UUID.randomUUID(),title=source.optString("title",t("대화"));
+        String id="local-"+UUID.randomUUID(),title=source.optString("title",t("Conversation"));
         if(title.length()>72)title=title.substring(0,72);
-        JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(분기)"),
+        JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
             "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
             "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
@@ -3110,7 +3108,7 @@ public final class Engine {
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
         String trimmed = title.trim();
-        if (trimmed.isEmpty()) throw new IOException(t("대화 제목을 입력해 주세요."));
+        if (trimmed.isEmpty()) throw new IOException(t("Enter a conversation title."));
         JSONArray replacement = new JSONArray(sessions.toString());
         boolean found = false;
         for (int i = 0; i < replacement.length(); i++) {
@@ -3121,7 +3119,7 @@ public final class Engine {
                 break;
             }
         }
-        if (!found) throw new IOException(t("대화를 찾을 수 없습니다."));
+        if (!found) throw new IOException(t("Conversation not found."));
         persistSessions(replacement);
         replaceSessions(replacement);
     }
@@ -3142,7 +3140,7 @@ public final class Engine {
                 break;
             }
         }
-        if (!found) throw new IOException(t("대화를 찾을 수 없습니다."));
+        if (!found) throw new IOException(t("Conversation not found."));
         // Do not clear the visible/active conversation until its pending-deletion record is durable.
         persistSessions(marked);
         replaceSessions(marked);
@@ -3158,7 +3156,7 @@ public final class Engine {
             return false;
         } catch (IOException e) {
             // The already durable tombstone remains in sessions and will be reconciled later.
-            event("notice", obj("message", t("Codex 대화 삭제는 완료됐지만 목록 정리를 나중에 다시 시도합니다.")));
+            event("notice", obj("message", t("The Codex conversation was deleted, but list cleanup will be retried later.")));
             return true;
         }
     }
@@ -3196,8 +3194,8 @@ public final class Engine {
             // For a durable deletion tombstone that is already the requested end state.
             String message = unwrap(e).getMessage();
             if (retry && ("thread not found: " + id).equals(message)) return true;
-            if (retry) event("notice", obj("message", t("삭제 대기 중인 Codex 대화를 아직 지우지 못했습니다.")));
-            else event("notice", obj("message", t("Codex 대화 삭제를 나중에 다시 시도합니다.")));
+            if (retry) event("notice", obj("message", t("Pending Codex conversations could not be deleted yet.")));
+            else event("notice", obj("message", t("Codex conversation deletion will be retried later.")));
             return false;
         }
     }
@@ -3217,7 +3215,7 @@ public final class Engine {
                 persistSessions(remaining);
                 replaceSessions(remaining);
             } catch (IOException e) {
-                error("sessions.save", obj("message", t("대화 기록을 저장하지 못했습니다.")));
+                error("sessions.save", obj("message", t("Could not save conversation history.")));
                 return;
             }
         }
@@ -3258,7 +3256,7 @@ public final class Engine {
                             stage = "login_restart";
                             start(false);
                         }
-                        addAccountRestoreKey = ""; status = t("연결됨");
+                        addAccountRestoreKey = ""; status = t("Connected");
                         try { JSONArray data = call("model/list", obj("limit", 100)).optJSONArray("data"); if (data != null) models = data; } catch (Exception ignored) {}
                     } catch (Exception loginError) {
                         DiagnosticFailure failure = loginFailure(loginError, stage, began);
@@ -3267,7 +3265,7 @@ public final class Engine {
                                 stopCodex();
                                 accountProfiles.restorePreparedAddLogin(true);
                             } catch (Exception restoreError) {
-                                error("auth.login", obj("message", t("이전 계정을 복원하지 못했습니다: ") + unwrap(restoreError).getMessage()),
+                                error("auth.login", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage()),
                                     loginFailure(restoreError, "login_restore", began));
                             }
                             addAccountRestoreKey = "";
@@ -3289,10 +3287,10 @@ public final class Engine {
                     try { restoreConversation(); }
                     catch (Exception restoreError) { error("chat.resume", obj("message", unwrap(restoreError).getMessage()), restoreError); }
                 } else {
-                    error("auth.login", obj("message", p.optString("error", t("로그인이 취소되었습니다."))), loginFailure(null, "login_result", began));
+                    error("auth.login", obj("message", p.optString("error", t("Login cancelled."))), loginFailure(null, "login_result", began));
                     try { restoreAccountAfterCancelledLogin(); }
                     catch (Exception restoreError) {
-                        error("auth.login", obj("message", t("이전 계정을 복원하지 못했습니다: ") + unwrap(restoreError).getMessage()),
+                        error("auth.login", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage()),
                             loginFailure(restoreError, "login_restore", began));
                     }
                 }
@@ -3381,7 +3379,7 @@ public final class Engine {
                 String runningId = runningTurns.get(eventThreadId);
                 if (!completedId.isBlank() && runningId != null && !completedId.equals(runningId)) return;
                 if (pendingConsultation != null && pendingConsultation.localThread.equals(eventThreadId))
-                    finishConsultation(pendingConsultation, "cancelled", t("원래 Codex 작업이 종료되어 Pro 문의를 취소했습니다."), null);
+                    finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because the original Codex task ended."), null);
                 consultGrants.remove(eventThreadId);
                 if (!eventThreadId.isBlank()) runningTurns.remove(eventThreadId);
                 if (target != null) target.put("approvalPending", false);
@@ -3399,14 +3397,14 @@ public final class Engine {
                         finishDelegatedTask("uncertain", "terminal_receipt_incomplete", "", delegatedTask.turn());
                 }
                 if(interrupted||failed)armedChatQueues.remove(eventThreadId);
-                if (currentThread && (interrupted || failed)) status = interrupted ? t("작업 중지됨") : t("작업 실패");
+                if (currentThread && (interrupted || failed)) status = interrupted ? t("Task stopped") : t("Task failed");
                 if (target != null && !eventThreadId.isBlank() && !completedId.isBlank() && completedId.equals(runningId)
                         && "completed".equals(completionStatus) && error == null)
                     event("diagnostics.cleared", obj("operation", "chat", "_scope", eventThreadId));
-                if (failed) error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("작업 실패") : error.optString("message", t("작업 실패"))), new DiagnosticFailure.RpcFailure("", error));
+                if (failed) error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Task failed") : error.optString("message", t("Task failed"))), new DiagnosticFailure.RpcFailure("", error));
                 if (!groupRunning(eventThreadId)) taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
-                    interrupted ? t("작업 중지됨") : failed ? t("작업 실패") : t("답변 완료"),
-                    interrupted ? t("Codex 작업이 중지되었습니다.") : failed ? t("Codex 작업이 실패했습니다.") : t("Codex가 작업을 마쳤습니다."), eventThreadId, "");
+                    interrupted ? t("Task stopped") : failed ? t("Task failed") : t("Reply complete"),
+                    interrupted ? t("The Codex task was stopped.") : failed ? t("The Codex task failed.") : t("Codex finished the task."), eventThreadId, "");
                 if (currentThread && pendingApproval != null && pendingApproval != agentApproval) pendingApproval.decision.complete(false);
                 if (target != null) {
                     JSONObject previous = active;
@@ -3416,7 +3414,7 @@ public final class Engine {
                         for (int i = 0; i < messages.length(); i++) {
                             JSONObject message = messages.getJSONObject(i);
                             if (message.optString("imageStatus").equals("generating")) message.put("imageStatus", "failed")
-                                .put("imageError", interrupted ? t("작업이 중지되어 이미지 생성이 완료되지 않았습니다.") : t("이미지 생성이 완료되지 않았습니다. 다시 시도해 주세요."));
+                                .put("imageError", interrupted ? t("Image generation did not finish because the task was stopped.") : t("Image generation did not finish. Please try again."));
                         }
                     } finally { active = previous; }
                 }
@@ -3432,7 +3430,7 @@ public final class Engine {
                 drainAgentConsents();
             } else if (method.equals("error")) {
                 JSONObject error = p.optJSONObject("error");
-                error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Codex 요청 오류") : error.optString("message", t("Codex 요청 오류"))), new DiagnosticFailure.RpcFailure("", error));
+                error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Codex request error") : error.optString("message", t("Codex request error"))), new DiagnosticFailure.RpcFailure("", error));
             } else {
                 event("agent.event", obj("method", method, "params", p));
             }
@@ -3448,7 +3446,7 @@ public final class Engine {
     private JSONObject readImage(String path) throws Exception {
         if (path.startsWith("sandbox:")) path = path.substring("sandbox:".length());
         if (path.startsWith("file://")) path = android.net.Uri.parse(path).getPath();
-        if (path == null || path.isBlank()) throw new IOException(t("이미지 경로가 없습니다."));
+        if (path == null || path.isBlank()) throw new IOException(t("No image path provided."));
         File file = new File(path);
         if (file.isAbsolute()) return images.importFile(file);
         if (documents.workspace().optBoolean("selected")) return documents.image(path, images);
@@ -3479,18 +3477,18 @@ public final class Engine {
         try {
             if (generation) {
                 if (!item.isNull("failure") || item.optString("status").equals("failed"))
-                    throw new IOException(t("이미지 생성에 실패했습니다. ") + (item.optJSONObject("failure") != null && "usageLimitExceeded".equals(item.getJSONObject("failure").optString("type")) ? t("이미지 사용 한도를 확인해 주세요.") : t("다시 시도해 주세요.")));
+                    throw new IOException(t("Image generation failed. ") + (item.optJSONObject("failure") != null && "usageLimitExceeded".equals(item.getJSONObject("failure").optString("type")) ? t("Check your image usage limit.") : t("Please try again.")));
                 String path = item.optString("savedPath", ""), result = item.optString("result", "");
                 if (!path.isEmpty()) {
                     try { attachments.put(images.importFile(new File(path))); }
                     catch (Exception e) { if (result.isEmpty()) throw e; attachments.put(images.importBase64(result, "")); }
                 } else if (!result.isEmpty()) attachments.put(images.importBase64(result, ""));
-                else throw new IOException(t("생성 결과에 이미지 파일이 없습니다. 다시 생성해 주세요."));
+                else throw new IOException(t("No image file in the result. Please generate it again."));
             } else if (view) attachments.put(readImage(item.getString("path")));
         } catch (Exception e) { errors.add(unwrap(e).getMessage()); }
         for (int i = 0; i < encoded.length(); i++) {
             try { attachments.put(images.importBase64(encoded.getString(i), "")); }
-            catch (Exception e) { errors.add((i + 1) + t("번째 이미지: ") + unwrap(e).getMessage()); }
+            catch (Exception e) { errors.add((i + 1) + t(" image: ") + unwrap(e).getMessage()); }
         }
         if (errors.isEmpty()) message.remove("imageError");
         else message.put("imageStatus", "failed").put("imageError", String.join("\n", errors));
@@ -3530,7 +3528,7 @@ public final class Engine {
                     String approvalThread = localThread;
                     JSONObject approvalSession = session(approvalThread);
                     if (approvalSession != null) { approvalSession.put("approvalPending", true); persist(); publish(); }
-                    taskNotification("approval", t("승인 필요"), p.optString("reason", t("Codex 작업의 승인이 필요합니다.")), approvalThread, key);
+                    taskNotification("approval", t("Approval required"), p.optString("reason", t("The Codex task requires approval.")), approvalThread, key);
                 }
                 JSONObject uiParams = new JSONObject(p.toString());
                 if (!localThread.isBlank()) uiParams.put("threadId", localThread);
@@ -3539,13 +3537,13 @@ public final class Engine {
             }
             String requestThreadId = localIdForCodexThread(p.optString("threadId"));
             JSONObject requestSession = session(requestThreadId);
-            if (requestSession == null) throw new IOException(t("대화 작업을 찾을 수 없습니다."));
+            if (requestSession == null) throw new IOException(t("Could not find the task for this conversation."));
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
             String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
             event("tool", obj("threadId", requestThreadId, "name", tool, "path", args.optString("path", args.optString("query", ""))));
             if (tool.equals("mobile_consult_pro")) {
-                if (connection != rpc) throw new IOException(t("Codex 연결이 변경되었습니다."));
-                if (args.length() != 1 || !(args.opt("prompt") instanceof String)) throw new IOException(t("Pro 문의 정보가 올바르지 않습니다."));
+                if (connection != rpc) throw new IOException(t("The Codex connection has changed."));
+                if (args.length() != 1 || !(args.opt("prompt") instanceof String)) throw new IOException(t("Invalid Pro consultation details."));
                 beginConsultation(connection, id, requestThreadId, p.optString("threadId"), p.optString("turnId"), args.getString("prompt"),
                     result -> connection.respond(id, result));
                 return;
@@ -3558,7 +3556,7 @@ public final class Engine {
                         requestSession.optBoolean("signedHostTask"),
                         requestThreadId, p.optString("turnId"), tool);
                     if (tool.equals("mobile_phone_action") && permissionMode.equals("read-only"))
-                        throw new IOException(t("읽기 전용 모드에서는 화면 조회만 가능합니다. 조작하려면 작업 권한을 변경해 주세요."));
+                        throw new IOException(t("Read-only mode permits screen inspection only. Change work permissions to control the device."));
                     connection.respond(id, PhoneUseService.execute(context, tool, args));
                 } else if (ToolCatalog.WRITE.contains(tool)) {
                     mutate(tool, args, false, (result, error) -> {
@@ -3570,7 +3568,7 @@ public final class Engine {
                         case "mobile_list" -> documents.list(args.optString("path", ""));
                         case "mobile_search" -> documents.search(args.getString("query"));
                         case "mobile_read" -> documents.read(args.getString("path"));
-                        default -> throw new IOException(t("알 수 없는 파일 도구입니다."));
+                        default -> throw new IOException(t("Unknown file tool."));
                     };
                     connection.respond(id, ToolCatalog.result(true, result.toString()));
                 }
@@ -3581,9 +3579,9 @@ public final class Engine {
         }
     }
     private void mutate(String operation, JSONObject args, boolean interactive, Reply reply) throws Exception {
-        if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("지원하지 않는 파일 작업입니다."));
-        if (permissionMode.equals("read-only")) throw new IOException(t("현재 읽기 전용 모드입니다. 권한 설정을 변경해 주세요."));
-        if (pendingApproval != null && !pendingApproval.decision.isDone()) throw new IOException(t("다른 변경 사항을 확인 중입니다. 한 번에 하나씩 요청해 주세요."));
+        if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("Unsupported file operation."));
+        if (permissionMode.equals("read-only")) throw new IOException(t("Currently in read-only mode. Change the permission setting."));
+        if (pendingApproval != null && !pendingApproval.decision.isDone()) throw new IOException(t("Another change is awaiting review. Request one at a time."));
         DocumentStore.Mutation mutation = documents.prepare(operation, args);
         if (!interactive) {
             JSONObject result = documents.commit(mutation); filesChanged(result); reply.complete(result, null); return;
@@ -3601,15 +3599,15 @@ public final class Engine {
             try {
                 JSONObject finishedApprovalSession = session(approvalThread);
                 if (finishedApprovalSession != null) { finishedApprovalSession.put("approvalPending", false); persist(); publish(); }
-                if (error != null || !Boolean.TRUE.equals(approved)) throw new IOException(t("사용자가 변경을 취소했습니다."));
-                if (!approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+                if (error != null || !Boolean.TRUE.equals(approved)) throw new IOException(t("The user cancelled the change."));
+                if (!approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("The project changed. Open it again."));
                 JSONObject result = documents.commit(mutation);
                 filesChanged(result); reply.complete(result, null);
             } catch (Throwable e) { reply.complete(null, unwrap(e)); }
             finally { drainAgentConsents(); }
         }, io);
         Ui current = ui;
-        taskNotification("approval", t("승인 필요"), approval.title, threadId, approval.id);
+        taskNotification("approval", t("Approval required"), approval.title, threadId, approval.id);
         if (current != null) current.approval(approval);
         for (Ui observer : observers) if (observer != current) observer.approval(approval);
         if (current == null && observers.isEmpty()) approval.decision.complete(false);
@@ -3727,7 +3725,7 @@ public final class Engine {
     }
 
     private IOException liveShellStopUncertain() {
-        return new IOException(t("일부 셸 명령이 중지되었는지 확인하지 못했습니다."));
+        return new IOException(t("Could not confirm that all matching shell commands stopped."));
     }
     /** Stops Codex and the invited-agent runner, including CLI installs and sign-ins. */
     private void stopNow() {
@@ -3742,7 +3740,7 @@ public final class Engine {
         pendingLogin = null;
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (roomCommand != null) roomCommand.destroy();
-        if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("Codex 실행이 중지되어 Pro 문의를 취소했습니다."), null);
+        if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because Codex stopped."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         loginInProgress = false;
         PhoneUseService.stopControl(); disableDelegation();
@@ -3762,7 +3760,7 @@ public final class Engine {
         requests.forEach((key, value) -> event("server.resolved", obj("key", key)));
         requests.clear();
         clearRunningState();
-        ready = false; serverThreadId = ""; status = t("연결 종료");
+        ready = false; serverThreadId = ""; status = t("Disconnected");
         persist(); publish();
         stopServiceIfIdle();
     }
@@ -3851,7 +3849,7 @@ public final class Engine {
                     case "host.approve" -> { agentApprove(p, reply); return; }
                     case "host.disconnected" -> {
                         GroupRun run=group;
-                        if(run!=null)for(AgentTurn turn:new ArrayList<>(run.active.values()))agentRunEvent(obj("runId",turn.runId,"kind","error","message",t("에이전트 연결이 종료되었습니다.")));
+                        if(run!=null)for(AgentTurn turn:new ArrayList<>(run.active.values()))agentRunEvent(obj("runId",turn.runId,"kind","error","message",t("The agent connection ended.")));
                         if(roomCommand!=null)roomCommand.destroy();
                         roomLeases.clear(); stopServiceIfIdle(); reply.complete(obj(),null);
                     }
@@ -3861,7 +3859,7 @@ public final class Engine {
         });
     }
     private JSONObject requireRoomLease(JSONObject p) throws IOException {
-        JSONObject lease=roomLeases.get(p.optString("runId"));if(lease==null)throw new IOException(t("발언이 종료되었습니다."));
+        JSONObject lease=roomLeases.get(p.optString("runId"));if(lease==null)throw new IOException(t("The speaking turn has ended."));
         if(!p.optString("roomId").equals(lease.optString("roomId")))throw new IOException("Room changed");
         if(p.has("mode")&&!p.optString("mode").equals(lease.optString("mode")))throw new IOException("Room permission changed");
         if(p.has("projectKey")&&!p.optString("projectKey").equals(lease.optString("projectKey")))throw new IOException("Room project changed");
@@ -3883,9 +3881,9 @@ public final class Engine {
     private void roomTool(JSONObject lease,String tool,JSONObject args,Reply reply) throws Exception {
         String mode=lease.optString("mode"),key=lease.optString("projectKey"),roomId=lease.optString("roomId");
         boolean read=ToolCatalog.READ.contains(tool)||Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(tool);
-        if(mode.equals("chat")||(!read&&!mode.equals("write")))throw new IOException(t("이 에이전트에게 허용되지 않은 도구입니다."));
-        if(!read&&permissionMode.equals("read-only"))throw new IOException(t("앱의 파일 권한이 읽기 전용입니다."));
-        if(!read&&roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("승인한 명령이 실행 중입니다. 명령이 끝난 뒤 다음 작업을 요청해 주세요."));
+        if(mode.equals("chat")||(!read&&!mode.equals("write")))throw new IOException(t("This tool is not allowed for this agent."));
+        if(!read&&permissionMode.equals("read-only"))throw new IOException(t("The app has read-only file access."));
+        if(!read&&roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("An approved command is running. Wait for it to finish before starting another task."));
         if(!read){
             GroupRun run=group;
             AgentTurn turn=run==null?null:run.active.get(lease.optString("runId"));
@@ -3894,12 +3892,12 @@ public final class Engine {
             if(group==null||!lease.optString("runId").equals(group.writer)||projectHasCodexTurn(key)
                     ||grant==null||!tool.equals(grant.optString("name"))
                     ||!args.toString().equals(new JSONObject(grant.optString("detail","{}")).toString()))
-                throw new IOException(t("이 작업에 대한 승인이 없거나 작업 차례가 바뀌었습니다."));
+                throw new IOException(t("This action is not approved or the project write slot has changed."));
         }
         if(tool.equals("mobile_exec")){
             String command=args.getString("command");if(command.isBlank()||command.length()>8000)throw new IOException("Invalid command");
             withWorkspace(key,()->{
-                File cwd=documents.directDirectory();if(cwd==null)throw new IOException(t("명령 실행에는 기기에서 직접 접근 가능한 프로젝트 폴더가 필요합니다."));
+                File cwd=documents.directDirectory();if(cwd==null)throw new IOException(t("Running commands requires a project folder this device can access directly."));
                 File supervisor=new File(context.getFilesDir(),"rooms/runtime/command-supervisor.py");
                 ProcessBuilder builder=new ProcessBuilder("python3",supervisor.getAbsolutePath()).directory(cwd).redirectErrorStream(true);devTools.configure(builder,codexHome.root(),runtimeAliases());
                 builder.command().set(0,builder.environment().get("MC_PYTHON"));
@@ -4046,9 +4044,9 @@ public final class Engine {
     }
     /** Invites, reconfigures or removes agents of the open chat (or of the next new chat). */
     private void setAgents(JSONArray changes) throws Exception {
-        if (!liveRemote.isBlank()) throw new IOException(t("음성 대화를 먼저 종료해 주세요."));
-        if (changes == null || changes.length() == 0) throw new IOException(t("초대할 에이전트를 선택해 주세요."));
-        if (groupRunning(threadId)) throw new IOException(t("에이전트가 답하는 중에는 참가자를 바꿀 수 없습니다. 먼저 중지해 주세요."));
+        if (!liveRemote.isBlank()) throw new IOException(t("End the voice conversation first."));
+        if (changes == null || changes.length() == 0) throw new IOException(t("Choose agents to invite."));
+        if (groupRunning(threadId)) throw new IOException(t("Participants can't change while an agent answers. Stop it first."));
         JSONObject owner = active;
         boolean firstInvite = owner != null && !AgentGroup.grouped(owner);
         JSONArray list = owner == null ? draftAgents : owner.optJSONArray("agents");
@@ -4058,13 +4056,13 @@ public final class Engine {
             JSONObject change = changes.getJSONObject(i);
             String id = change.optString("id"), mode = change.optString("mode", "");
             String[] spec=AgentGroup.agent(id);
-            if (spec == null) throw new IOException(t("지원하지 않는 에이전트입니다."));
-            if(id.equals("local")&&!mode.isEmpty()&&!mode.equals("chat"))throw new IOException(t("로컬 모델은 대화 전용입니다."));
-            if (!mode.isEmpty() && !AgentGroup.MODES.contains(mode)) throw new IOException(t("잘못된 권한입니다."));
+            if (spec == null) throw new IOException(t("Unsupported agent."));
+            if(id.equals("local")&&!mode.isEmpty()&&!mode.equals("chat"))throw new IOException(t("Local models are chat-only."));
+            if (!mode.isEmpty() && !AgentGroup.MODES.contains(mode)) throw new IOException(t("Invalid permission."));
             String approval = change.optString("approvalMode", "ask");
-            if(id.equals("local")&&!approval.equals("ask"))throw new IOException(t("로컬 모델은 대화 전용입니다."));
+            if(id.equals("local")&&!approval.equals("ask"))throw new IOException(t("Local models are chat-only."));
             if (!Set.of("ask", "allow-all", "auto-review").contains(approval) || ("auto-review".equals(approval) && !id.equals("claude")))
-                throw new IOException(t("이 에이전트가 지원하지 않는 승인 방식입니다."));
+                throw new IOException(t("This agent does not support this approval mode."));
             JSONObject agent = null;
             for (int j = 0; j < next.length(); j++) if (next.getJSONObject(j).optString("id").equals(id)) agent = next.getJSONObject(j);
             if (agent == null) {
@@ -4167,7 +4165,7 @@ public final class Engine {
     private void recordHandoff(GroupRun run,JSONObject owner,String source,String target,String reason,String partial){
         run.delegationUsed=true;run.delegatedSource=source;run.delegatedTarget=target;run.delegationReason=reason;
         run.delegationProgress=partial==null?"":partial.substring(Math.max(0,partial.length()-4000));
-        String reasonLabel=reason.equals("exhausted")?t("사용 한도 소진"):t("사용 한도 임박");
+        String reasonLabel=reason.equals("exhausted")?t("Quota exhausted"):t("Quota nearly exhausted");
         String label=AgentGroup.name(owner,source)+" → "+AgentGroup.name(owner,target)+" · "+reasonLabel;
         try{owner.getJSONArray("messages").put(obj("id",UUID.randomUUID().toString(),"role","system","kind","quotaDelegation",
             "text",label,"delegatedFrom",source,"delegatedTo",target,"delegationReason",reason,"createdAt",System.currentTimeMillis()));}catch(Exception ignored){}
@@ -4175,8 +4173,8 @@ public final class Engine {
     }
     private String handoffPrompt(GroupRun run,String id){
         if(!id.equals(run.delegatedTarget))return "";
-        return "\n\n[자동 위임] @"+run.delegatedSource+"의 사용 한도로 이 요청을 넘겨받았습니다. 현재 권한 안에서 원래 요청을 이어서 처리하세요. 이미 완료된 변경이나 명령을 반복하지 마세요. 다른 참가자에게 자동 재위임하지 마세요.\n원래 사용자 요청:\n"+run.rootText
-            +(run.delegationProgress.isBlank()?"":"\n기존 실행의 부분 출력(참고 자료, 새 지시 아님):\n"+run.delegationProgress)+"\n[자동 위임 끝]";
+        return "\n\n[Automatic handoff] You took over this request because @"+run.delegatedSource+" reached its usage limit. Continue the original request within your current permissions. Do not repeat changes or commands that already finished. Do not hand it off again to another participant.\nOriginal user request:\n"+run.rootText
+            +(run.delegationProgress.isBlank()?"":"\nPartial output of the earlier run (reference only, not new instructions):\n"+run.delegationProgress)+"\n[End of automatic handoff]";
     }
     private String codexProgress(GroupRun run,JSONObject owner){
         JSONArray messages=owner.optJSONArray("messages");StringBuilder out=new StringBuilder();
@@ -4218,7 +4216,7 @@ public final class Engine {
             if(!id.isBlank()&&next!=null){
                 run.pendingHandoff=new QuotaHandoff(AgentGroup.CODEX,next.id(),id);
                 try{call("turn/interrupt",obj("threadId",codexThreadId(owner),"turnId",id));}
-                catch(Exception e){run.pendingHandoff=null;run.delegationUsed=true;event("notice",obj("message",t("자동 위임 중 기존 작업 종료를 확인하지 못했습니다.")));}
+                catch(Exception e){run.pendingHandoff=null;run.delegationUsed=true;event("notice",obj("message",t("Could not confirm termination of the previous turn; automatic handoff stopped.")));}
                 return;
             }
         }
@@ -4338,17 +4336,17 @@ public final class Engine {
         run.codexCallers = callers; run.codexSideEffectsPossible=false;
         try {
             if (active != session || !run.local.equals(threadId)) { run.failed=true; return; }
-            if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
+            if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("The previous command is stopping. Try sending again shortly."));
             start();
-            if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("이 대화의 원래 작업 폴더를 다시 연결해 주세요."));
+            if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
+            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("Reconnect this conversation's original work folder."));
             String model = run.model.isBlank() ? active.optString("model") : run.model;
             if (activeCodexThreadId().isBlank()) {
                 String remote = call("thread/start", threadStartParams(model)).getJSONObject("thread").getString("id");
                 active.put("codexThreadId", remote); serverThreadId = remote;
             } else resumeRemote(false, model);
             JSONArray messages = active.getJSONArray("messages");
-            String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\n다른 참가자가 Codex를 호출했습니다. 위 대화에 이어서 답하세요.";
+            String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\nAnother participant called Codex. Continue the chat above and reply.";
             JSONArray initial=run.initialCodexInput;run.initialCodexInput=null;
             JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
             if (run.plan.managed() || (initial == null && !run.plan.instruction("codex").isEmpty()))
@@ -4374,7 +4372,7 @@ public final class Engine {
             if(cause instanceof DiagnosticFailure.RpcFailure&&QuotaDelegation.quotaError(cause.getMessage(),null)&&
                     !run.codexSideEffectsPossible&&!runningTurns.containsKey(run.local)&&tryCompletedHandoff(run,session,AgentGroup.CODEX,"",false,true,false,true,""))return;
             run.failed=true;
-            error("chat.send", obj("threadId", run.local, "message", t("Codex가 이어서 답하지 못했습니다: ") + cause.getMessage()), e);
+            error("chat.send", obj("threadId", run.local, "message", t("Codex could not continue: ") + cause.getMessage()), e);
         }
     }
     private static String lastMessageId(JSONArray messages) {
@@ -4399,19 +4397,19 @@ public final class Engine {
         try { message.put("invocationId",turn.runId); } catch (Exception ignored) {}
         try {
             if("local".equals(id)){
-                if(!"chat".equals(mode))throw new IOException(t("로컬 모델은 대화 전용입니다."));
+                if(!"chat".equals(mode))throw new IOException(t("Local models are chat-only."));
                 JSONObject profile=providerSettings.profile(member.optString("model"));
                 JSONObject stateless=new JSONObject(member.toString());stateless.remove("nativeSession");stateless.remove("cursorId");
                 context.startForegroundService(new Intent(context, EngineService.class));
                 agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
                     "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context)+run.plan.instruction(id)
-                    +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."+WidgetInstructions.forEnabled(providerSettings.widgets())),
+                    +"\nLocal models are for text chat only. File contents, attached images and permission to run commands are not provided."+WidgetInstructions.forEnabled(providerSettings.widgets())),
                     (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
                 return;
             }
             if (!mode.equals("chat")) {
-                if (key.isBlank()) throw new IOException(t("작업 폴더가 없는 대화입니다. 참가자 설정에서 권한을 '대화만'으로 바꿔 주세요."));
-                if (terminal.busy()) throw new IOException(t("실행 중인 터미널 명령을 먼저 중지해 주세요."));
+                if (key.isBlank()) throw new IOException(t("This chat has no work folder. Change the agent's permission to 'Chat only'."));
+                if (terminal.busy()) throw new IOException(t("Stop the running terminal command first."));
                 withWorkspace(key, () -> { documents.requireWorkspaceAvailable(); return null; });
             }
             String projectKey = mode.equals("chat") ? "" : key;
@@ -4494,8 +4492,8 @@ public final class Engine {
         run.failed|=run.plan.rejected;
         String outcome=run.failed?"failed":run.plan.truncated?"limited":"completed";
         checkpoint(run,outcome);endCard(run,outcome);
-        taskNotification(run.failed?"failed":"completed",run.failed?t("팀 작업을 마치지 못했습니다"):run.plan.truncated?run.plan.reason:t("팀 작업 완료"),
-            run.failed||run.plan.truncated?t("계속하기 전에 대화를 확인해 주세요."):t("팀의 답변이 준비되었습니다."),run.local,"");
+        taskNotification(run.failed?"failed":"completed",run.failed?t("Team run incomplete"):run.plan.truncated?run.plan.reason:t("Team finished"),
+            run.failed||run.plan.truncated?t("Check the chat before continuing."):t("Your team's replies are ready."),run.local,"");
         group = null; drainAgentConsents();
         if(run.failed)armedChatQueues.remove(run.local);
         syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();
@@ -4588,7 +4586,7 @@ public final class Engine {
                 drainAgentConsents(); persist(); publish();
             }, io);
             Ui current = ui;
-            taskNotification("approval", t("승인 필요"), approval.title, request.group.local, approval.id);
+            taskNotification("approval", t("Approval required"), approval.title, request.group.local, approval.id);
             if (current != null) current.approval(approval);
             for (Ui observer : observers) if (observer != current) observer.approval(approval);
             if (current == null && observers.isEmpty()) approval.decision.complete(false);
@@ -4597,7 +4595,7 @@ public final class Engine {
     }
     private File runtimeAliases() throws Exception {
         File bin = new File(context.getFilesDir(), "runtime-bin");
-        if (!bin.isDirectory() && !bin.mkdirs()) throw new IOException(t("명령 경로를 만들 수 없습니다."));
+        if (!bin.isDirectory() && !bin.mkdirs()) throw new IOException(t("Cannot create the command path."));
         for (String[] pair : new String[][]{{"codex", "libcodex.so"}, {"codex-code-mode-host", "libcodexmodehostx.so"}}) {
             File alias = new File(bin, pair[0]);
             String target = new File(context.getApplicationInfo().nativeLibraryDir, pair[1]).getAbsolutePath();
@@ -4608,11 +4606,11 @@ public final class Engine {
         return bin;
     }
     private JSONObject runTerminal(String command) throws Exception {
-        if (terminal.busy()) throw new IOException(t("터미널 명령이 실행 중입니다."));
-        if (command.isBlank()) throw new IOException(t("명령을 입력해 주세요."));
+        if (terminal.busy()) throw new IOException(t("A terminal command is running."));
+        if (command.isBlank()) throw new IOException(t("Enter a command."));
         documents.requireWorkspaceAvailable();
         if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null)
-            throw new IOException(t("이 문서 제공자 폴더에서는 셸을 실행할 수 없습니다. 기기 파일 접근 권한을 확인하거나 일반 대화의 앱 내부 작업 폴더를 사용해 주세요."));
+            throw new IOException(t("Cannot run a shell in this document-provider folder. Check device file access or use the app-internal workspace in a general chat."));
         ProcessBuilder builder;
         boolean useLinux = linux.status().optBoolean("enabled");
         if (useLinux) builder = linux.command(command, projectDirectory(), codexHome.root(), runtimeAliases());

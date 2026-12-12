@@ -26,7 +26,7 @@ public final class CodexNotificationReceiver extends BroadcastReceiver {
         String approvalId = intent.getStringExtra("approvalId");
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL, t("Codex 작업 알림"), NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel channel = new NotificationChannel(CHANNEL, t("Codex task notifications"), NotificationManager.IMPORTANCE_HIGH);
             channel.enableVibration(prefs.getBoolean("vibration", true));
             channel.setVibrationPattern(new long[]{0, 180, 100, 180});
             manager.createNotificationChannel(channel);

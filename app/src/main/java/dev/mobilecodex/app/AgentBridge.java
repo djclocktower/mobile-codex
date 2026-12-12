@@ -32,7 +32,7 @@ final class AgentBridge implements AutoCloseable {
     boolean running() { return process!=null && process.isAlive(); }
     boolean busy() { return closing || !setups.isEmpty(); }
     private synchronized void start() throws Exception {
-        if(closing)throw new IOException(t("에이전트 연결을 종료하고 있습니다. 잠시 뒤 다시 시도해 주세요."));
+        if(closing)throw new IOException(t("The agent connection is closing. Try again shortly."));
         if(rpc!=null&&!rpc.isClosed()&&running())return;
         root.mkdirs();
         File code=new File(root,"runtime");code.mkdirs();
@@ -58,7 +58,7 @@ final class AgentBridge implements AutoCloseable {
                 if(process!=launched)return;
                 setups.clear();
                 host.request("host.disconnected",obj(),(r,e)->{});
-                if(!closing)events.event("agents.error",obj("message",t("에이전트 연결이 종료되었습니다. 다시 보내면 새로 연결합니다.")));
+                if(!closing)events.event("agents.error",obj("message",t("The agent disconnected. Send again to reconnect.")));
                 if(launched.isAlive())launched.destroy();
             }
         });
@@ -70,7 +70,7 @@ final class AgentBridge implements AutoCloseable {
             try{
                 start();
                 boolean setup=action.equals("agents.provider.install")||action.equals("agents.provider.login");
-                if(setup){if(!setups.isEmpty())throw new IOException(t("진행 중인 설치 또는 로그인을 먼저 마쳐 주세요."));setups.add(args.optString("provider"));}
+                if(setup){if(!setups.isEmpty())throw new IOException(t("Finish the installation or sign-in already in progress first."));setups.add(args.optString("provider"));}
                 // Status checks run one CLI at a time and each is bounded by the runner.
                 rpc.request(action,args,action.equals("agents.providers.check")?300:60).whenComplete((result,error)->{
                     if(setup&&error!=null)setups.remove(args.optString("provider"));
