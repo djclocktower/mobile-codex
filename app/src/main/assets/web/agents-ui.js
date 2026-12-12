@@ -501,12 +501,16 @@
             if(setupView?.id===data.provider&&setupView.guided){
               const view=setupView;
               const state=catalog.find(c=>c.id===data.provider)?.state;
-              if(!failure&&(state==='ready'||(progress.action==='install'&&state==='login_required'))){
+              const packageError=/could not fully load metadata|invalid or corrupted package|failed to prepare transaction/i.test(progress.text);
+              if(!failure&&!packageError&&(state==='ready'||(progress.action==='install'&&state==='login_required'))){
                 progress.text='';progress.screen=null;
                 view.dialog.close();
               }else{
                 drawSetup();
-                view.summary.textContent='Couldn’t confirm setup. Check the details below, then retry or close to go back to Agents.';
+                if(packageError){
+                  view.retry.hidden=true;
+                  view.summary.textContent=getState().linux?.separateAgents?'The fresh Linux package installation failed before sign-in. Keep the setup details for troubleshooting.':'The Linux package installation failed before sign-in. Close this window and choose Repair agent tools under Agents.';
+                }else view.summary.textContent='Couldn’t confirm setup. Check the details below, then retry or close to go back to Agents.';
               }
             }
             updateGuide?.();

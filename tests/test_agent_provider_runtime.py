@@ -198,6 +198,8 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
 
     def test_agy_usage_is_empty_when_signed_out_and_ignores_other_lines(self):
         self.assertEqual(runtime.agy_status(1, 'Authentication required. Please sign in.\n', ''), (False, []))
+        self.assertEqual(runtime.agy_status(0, 'Welcome to Antigravity! Choose an account', ''), (None, []))
+        self.assertEqual(runtime.agy_status(0, 'Fetching usage...', ''), (None, []))
         self.assertEqual(runtime.parse_agy_usage('Remaining credits: lots\nnot a usage row\n'), [])
 
     def test_agy_failures_that_say_nothing_about_the_account_are_not_a_sign_out(self):

@@ -118,9 +118,7 @@ class CliProvider {
     this.emit('agents.providers',{providers:[this.cap]});return this.cap;
   }
   settle({kind,steps,...data}) {
-    if(data.state==='unverified'&&this.cap.state==='ready') {
-      this.cap={...this.cap,reason:'Could not check the status again, so the last known status is shown. '+data.reason};return;
-    }
+    if(data.state==='ready'&&data.auth!=='signed_in')data={...data,state:'unverified',auth:'unknown'};
     this.checkedAt=data.state==='ready'?Date.now():0;
     // Retained quota rows keep their original observation time after a failed probe.
     const usageUpdatedAt=data.state==='ready'&&data.usage?.length?Date.now():this.cap.usageUpdatedAt||0;

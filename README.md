@@ -2,7 +2,7 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.5** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.6** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
 
@@ -19,6 +19,12 @@ The app is English-only. Beta 5 removes the Korean interface and language settin
 If the browser or setup window closes, return to **Agents**. Use **Continue sign-in** for a running login or **Check connections** to verify the saved session. Advanced controls remain available under Settings.
 
 Claude and Gemini share one Linux environment, so their package installs take turns. If an earlier setup was cancelled or the app closed during an install, the next attempt removes the leftover package lock automatically. A lock held by an install that is still running is kept until that install finishes.
+
+### Recover an interrupted package installation
+
+If setup reports corrupted OpenSSL metadata, use **Agents → Repair agent tools → Download fresh tools**. This downloads and verifies a separate Linux environment for both agents, leaving the original shell and ChatGPT data in place. Wait for it to finish, then install Claude Code and Google Antigravity individually. Existing Linux files remain on the phone. Removing Linux under Settings removes both environments. The repair is optional and requires space for a second installation.
+
+Status checks and sign-in no longer run a package upgrade. Only an explicit install can do so. An unanswered check leaves the connection unverified. Gemini needs a recognized usage row to confirm its session.
 
 ## Workflows
 

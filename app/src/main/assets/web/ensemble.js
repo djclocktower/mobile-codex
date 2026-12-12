@@ -555,6 +555,7 @@
           }else if(checking||progress.verifying){
             row.append(hint('Checking connection…'));
           }else if(ready){
+            add(row,'Sign in again',()=>launch('login'),false,busy||pending);
             if(!joined)add(row,'Add '+name+' to chat',()=>step('Adding '+name+'…',async()=>{
               const state=await agentUi.addToChat(id);
               if(state?.agents)renderState(state);
@@ -566,12 +567,29 @@
             row.append(hint(id==='claude'?'Use your Claude subscription in the browser.':'Use the Google account for your Gemini plan.'));
             add(row,id==='claude'?'Sign in with Claude':'Sign in with Google',()=>launch('login'),true,busy||pending);
           }else{
-            row.append(hint('Couldn’t confirm the connection. Check again or restart setup.'));
+            row.append(hint('Sign-in unconfirmed. Check the connection or sign in below.'));
             if(cap.reason)row.append(hint(cap.reason));
-            add(row,'Retry sign-in',()=>launch('login'),false,busy||pending);
+            add(row,'Sign in again',()=>launch('login'),false,busy||pending);
             add(row,'Repair installation',()=>launch('install'),false,busy||pending);
           }
         }
+        if(info.error)sheet.append(hint(info.error));
+        if(!info.separateAgents){
+          const repair=make('section',null,'ens-card');
+          repair.append(heading('Setup stuck on OpenSSL?'));
+          const start=()=>step('Preparing a clean environment…',async()=>{
+            checked=false;
+            await runtime('repairAgents');
+          });
+          add(repair,'Repair agent tools',()=>{
+            repair.replaceChildren(heading('Set up fresh agent tools?'),
+              hint('Download a separate Linux environment for Claude and Gemini. Your original Linux files, ChatGPT sign-in and chats stay in place. Both agents will need a fresh install and sign-in.'),
+              hint(size(info.downloadBytes||151744988)+' download · allow at least '+size(info.requiredFreeBytes||1620172444)+' free, plus space for the agents.'));
+            add(repair,'Download fresh tools',start);
+            add(repair,'Cancel',()=>{guideKey='';drawGuide();},false);
+          },false,checking||busy||setup.some(p=>p.running||p.verifying));
+          sheet.append(repair);
+        }else sheet.append(hint('Using separate agent tools. Install each agent above, then sign in.'));
         add(sheet,'Check connections',()=>checkAgents(true),false,checking||busy||setup.some(p=>p.running||p.verifying));
       }
       if(preparing)sheet.append(hint(preparing));

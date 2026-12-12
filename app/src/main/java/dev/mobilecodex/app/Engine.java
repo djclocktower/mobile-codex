@@ -1392,6 +1392,17 @@ public final class Engine {
                     }
                     case "devtools.check" -> { JSONObject result = devTools.check(codexHome.root(), runtimeAliases()); publish(); reply.complete(result, null); }
                     case "linux.status" -> reply.complete(linux.status(), null);
+                    case "linux.repairAgents" -> {
+                        ensureRuntimeSettingsIdle();
+                        if(loginInProgress||agentRequests.get()>0)throw new IOException("Wait for account checks to finish.");
+                        context.startForegroundService(new Intent(context,EngineService.class));
+                        try{
+                            linux.repairAgents(codexHome.root(),runtimeAliases());
+                            if(agentBridge!=null){agentBridge.close();agentBridge=null;}
+                            agentProviders=new JSONArray();
+                            publish();reply.complete(linux.status(),null);
+                        }catch(Exception e){stopServiceIfIdle();throw e;}
+                    }
                     case "linux.install" -> {
                         context.startForegroundService(new Intent(context, EngineService.class));
                         try { linux.install(codexHome.root(), runtimeAliases()); reply.complete(linux.status(), null); }
@@ -3790,6 +3801,16 @@ public final class Engine {
             event("files.changed", payload);
         } catch (Exception ignored) { event("files.changed", result); }
     }
+    static String providerBootstrap(String action,String binary,String install){
+        String check="/usr/bin/python3 -c 'import ssl, json, pty' >/dev/null 2>&1 && /usr/bin/curl --version >/dev/null 2>&1 && test -s /etc/ssl/certs/ca-certificates.crt";
+        if(action.equals("install"))
+            return "if ! ( "+check+" ); then "+install+" || exit $?; fi; ";
+        if(action.equals("probe")){
+            return "if [ ! -x "+binary+" ]; then printf '%s\\n' '{\"kind\":\"probe\",\"state\":\"missing\",\"auth\":\"signed_out\",\"models\":[]}'; exit 0; fi; "
+                +"if ! ( "+check+" ); then printf '%s\\n' '{\"kind\":\"probe\",\"state\":\"unavailable\",\"auth\":\"unknown\",\"reason\":\"Phone tools need repair.\",\"models\":[]}'; exit 0; fi; ";
+        }
+        return "if [ ! -x "+binary+" ] || ! ( "+check+" ); then echo 'Install the agent tools before signing in.' >&2; exit 1; fi; ";
+    }
     /** Every room tool is authorized again here, below the CLI/MCP boundary. */
     private void roomHost(String method, JSONObject p, Reply reply) {
         io.execute(() -> {
@@ -3827,14 +3848,11 @@ public final class Engine {
                             + "mc_i=$((mc_i+1)); [ $mc_i -ge 600 ] && { echo 'Another package install is still running. Try again after it finishes.' >&2; exit 75; }; sleep 1; done; "
                             + "mc_pacman() { pacman \"$@\" >&2; mc_s=$?; exec 9>&-; "
                             + "[ $mc_s -eq 0 ] || [ ! -e \"$mc_db/db.lck\" ] || echo 'The package database is locked by another install. Wait for it to finish, then tap Try again.' >&2; return $mc_s; }; ";
-                        // Sign in can be pressed before Install CLI on a rootfs without Python.
-                        // stdout belongs to the JSONL protocol; mc_pacman sends pacman progress to stderr.
+                        // Only explicit installation may modify packages. Read-only probes also work before Python exists.
                         String installPackages = "mc_pacman -Syyu --noconfirm --needed python curl ca-certificates";
-                        String bootstrap = action.equals("install")
-                            ? guardPackages + configureDownloadUser + installPackages + " && "
-                            : "if ! /usr/bin/python3 -c 'import sys' >/dev/null 2>&1; then "
-                                + guardPackages + configureDownloadUser + installPackages + " || exit $?; fi; ";
-                        ProcessBuilder builder=linux.command(bootstrap+"exec /usr/bin/python3 /workspace/provider-runtime.py "+provider+" "+action,directory,codexHome.root(),runtimeAliases());
+                        String binary="/root/mobile-codex/"+provider+"/.local/bin/"+provider;
+                        String bootstrap=providerBootstrap(action,binary,guardPackages+configureDownloadUser+installPackages);
+                        ProcessBuilder builder=linux.agentCommand(bootstrap+"exec /usr/bin/python3 /workspace/provider-runtime.py "+provider+" "+action,directory,codexHome.root(),runtimeAliases());
                         reply.complete(obj("argv",new JSONArray(builder.command())),null);
                     }
                     case "host.tools" -> {

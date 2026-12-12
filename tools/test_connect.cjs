@@ -32,6 +32,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
           let result={};
           if(action==='auth.login')result={loginId:'one',userCode:'SAMPLE',verificationUrl:'https://auth.openai.com/codex/device'};
           else if(action==='linux.install')result={...s.linux,busy:true,state:'downloading'};
+          else if(action==='linux.repairAgents')result={...s.linux,busy:true,state:'downloading'};
           else if(action==='linux.enable')result={...s.linux,enabled:true};
           else if(action==='agents.providers.check'){
             s.agentProviders=Object.entries(window.tokens).map(([id,state])=>({id,state,auth:state==='ready'?'signed_in':'signed_out',models:[{id:'sample'}]}));
@@ -66,6 +67,24 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       });
       await page.waitForSelector('[data-account="claude"] button');
       await snap('providers'+width);
+      if(width===393){
+        await click('Install Claude Code');
+        await page.waitForSelector('.ens-provider');
+        await page.evaluate(()=>{
+          window.mobileCodexEvent('agents.setup',{provider:'claude',kind:'output',text:'warning: could not fully load metadata for package openssl-4.1.1-1'});
+          window.mobileCodexEvent('agents.setup',{provider:'claude',kind:'exit',code:1});
+        });
+        await page.locator('.ens-provider').getByText(/failed before sign-in/).waitFor();
+        await page.click('.ens-provider .dialog-head button');
+        await click('Repair agent tools');
+        await click('Download fresh tools');
+        await page.waitForSelector('#ens-sheet progress');
+        await page.evaluate(()=>{
+          const s=window.UiReview.state;
+          s.linux={...s.linux,busy:false,installed:true,enabled:true,separateAgents:true,state:'ready'};
+          window.mobileCodexEvent('linux.changed',s.linux);
+        });
+      }
       await click('Install Claude Code');
       await page.waitForSelector('.ens-provider');
       await page.evaluate(()=>{
@@ -108,7 +127,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       assert.equal(calls.filter(c=>c.action==='linux.install').length,1);
       assert.equal(calls.filter(c=>c.action==='linux.enable').length,1);
       assert.equal(calls.filter(c=>c.action==='agents.provider.login').length,2);
-      assert.equal(calls.filter(c=>c.action==='agents.provider.install').length,1);
+      assert.equal(calls.filter(c=>c.action==='agents.provider.install').length,width===393?2:1);
       assert.equal(calls.filter(c=>c.action==='chat.send').length,0);
       assert.deepEqual(calls.filter(c=>c.action==='chat.agents.set').map(c=>c.args.agents[0].mode),['chat','chat']);
       assert.ok(await page.evaluate(()=>!Object.values(localStorage).includes('test-code')));

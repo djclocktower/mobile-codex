@@ -38,13 +38,12 @@ function probing(t,answers,id='claude') {
 const models=[{id:'m',efforts:[]}],usage=[{label:'week',remainingPercent:50}];
 const ready={state:'ready',auth:'signed_in',reason:'',models,usage,nativeAutoReview:true},slow={state:'unverified',auth:'unknown',reason:'slow',models:[]};
 
-test('a failed check keeps the last good connection and lists',{timeout:10000},async t=>{
+test('a failed check invalidates sign-in but keeps the last model and usage lists',{timeout:10000},async t=>{
  const provider=probing(t,[ready,slow,undefined,{...ready,models:[],usage:[]},ready]);
  assert.equal((await provider.check()).state,'ready');
  for(let i=0;i<2;i++){
   const cap=await provider.check({force:true});
-  assert.equal(cap.state,'ready');assert.equal(cap.auth,'signed_in');assert.deepEqual(cap.models,models);assert.deepEqual(cap.usage,usage);assert.equal(cap.nativeAutoReview,true);
-  assert.match(cap.reason,/last known status/);
+  assert.equal(cap.state,'unverified');assert.equal(cap.auth,'unknown');assert.deepEqual(cap.models,models);assert.deepEqual(cap.usage,usage);assert.equal(cap.nativeAutoReview,false);
  }
  const partial=await provider.check({force:true});
  assert.deepEqual(partial.models,models);assert.deepEqual(partial.usage,usage);assert.equal(partial.reason,'');

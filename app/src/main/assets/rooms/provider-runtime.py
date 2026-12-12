@@ -298,9 +298,10 @@ def agy_status(code, usage, error):
         return None, []
     if SIGNED_OUT.search(text):
         return False, []
-    if code or not usage.strip():
+    rows = parse_agy_usage(text)
+    if code or not rows:
         return None, []
-    return True, parse_agy_usage(usage)
+    return True, rows
 
 def terminal(argv, env, onboarding=False):
     from terminal_io import run_terminal
