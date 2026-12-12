@@ -99,11 +99,9 @@ async function main(){
     await page.getByLabel('Claude 승인 방식').selectOption('auto-review');
     await page.waitForFunction(()=>window.__agentFx.calls.some(c=>c.action==='chat.agents.set'&&c.args.agents[0].approvalMode==='auto-review'));
     assert.deepEqual(await page.getByLabel('Claude 승인 방식').locator('option').evaluateAll(items=>items.map(i=>i.value)),['ask','auto-review','allow-all']);
-    // Provider-specific portraits are now the default; no legacy pack is needed.
-    assert.equal(await page.getByLabel('Claude 캐릭터').inputValue(),'');
-    await page.waitForFunction(()=>['.agent-card[data-agent=claude] .agent-avatar img','#agents-avatars .agent-avatar[data-agent=claude] img'].every(selector=>{
-      const image=document.querySelector(selector);return image&&image.complete&&image.naturalWidth>0&&image.getAttribute('src').includes('/agent-art/claude/01.webp');
-    }));
+    // Agents use plain letter avatars; no character artwork is packaged.
+    for(const selector of ['.agent-card[data-agent=claude] .agent-avatar','#agents-avatars .agent-avatar[data-agent=claude]'])
+      assert.equal(await page.locator(selector).evaluate(el=>el.textContent+'|'+el.querySelectorAll('img').length),'C|0');
     await page.locator('.agent-card[data-agent=codex] .agent-row').click();
     assert.equal(await page.getByLabel('Codex 모델').inputValue(),'review-model');
     const panel=await page.locator('#agents-panel').boundingBox();assert.ok(panel.x>=0&&panel.x+panel.width<=width+1);

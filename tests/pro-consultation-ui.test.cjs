@@ -121,7 +121,7 @@ test('consultation answers have a safe reply card, optional prompt details and r
   w.mobileCodexEvent('state', {...snapshot, messages:[answer]});
   const d = w.document, card = d.querySelector('[data-id="consult"]');
   assert.match(card.textContent, /Pro 검토 답변/); assert.match(card.textContent, /구현의 경계/);
-  assert.equal(card.querySelectorAll('script, img:not(.chat-character)').length, 0);
+  assert.equal(card.querySelectorAll('script, img').length, 0);
   const details = card.querySelector('details'); assert.ok(details); assert.equal(details.open, false);
   assert.match(details.textContent, /비공개 검토 질문/);
   card.querySelector('.msg-copy-btn').click(); await tick(); assert.deepEqual(copied, [answer.text]);

@@ -95,23 +95,10 @@ html[data-theme=dark] .invite-row:has(input:checked) { background: var(--fill-2)
 .provider-login-link small { flex-basis: 100%; overflow-wrap: anywhere; }
 .provider-usage { margin: var(--s-2) 0 var(--s-3); }
 .provider-usage[hidden] { display: none; }
-/* A character pack's idle icon in place of the letter avatar. */
-.agent-avatar.agent-avatar-image.chat-character { margin: 0; padding: 0; background: var(--surface); object-fit: cover; box-shadow: inset 0 0 0 1px var(--border); }
-.agents-toggle .agent-avatar.agent-avatar-image.chat-character { width: 20px; height: 20px; }
-.agent-row .agent-avatar.agent-avatar-image.chat-character { width: 30px; height: 30px; }
-
-/* Group message metadata from CodePet's invocation tracking. */
+/* Group message metadata from invocation tracking. */
 .agent-speaker { flex-wrap: wrap; }
 .agent-call-source, .agent-work-time { font-size: var(--fs-xs); color: var(--muted); font-weight: 400; }
 
-/* CodePet face crops. Profile portraits are separate from optional stickers. */
-.agent-avatar.agent-avatar-art { position:relative; overflow:hidden; background:var(--surface); }
-.agent-avatar.agent-avatar-art::before { display:none; }
-.agent-avatar-art > img { position:absolute; display:block; max-width:none; max-height:none; object-fit:cover; border:0; }
-.agent-avatar-art[data-character="gpt"] > img { width:185.185%;height:185.185%;left:-50%;top:-42.593%; }
-.agent-avatar-art[data-character="claude"] > img { width:200%;height:200%;left:-52%;top:-60%; }
-.agent-avatar-art[data-character="gemini"] > img { width:188.679%;height:188.679%;left:-41.509%;top:-49.057%; }
-.agent-avatar-art.agent-avatar-custom > img { width:100%;height:100%;left:0;top:0; }
 
 /* Durable queued messages and local invocation telemetry. */
 .chat-queue { padding:8px 6px; border-bottom:1px solid var(--border); }

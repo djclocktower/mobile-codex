@@ -188,20 +188,6 @@ public class AgentEngineTest {
         }finally{config.delete();}
         assertFalse(Engine.retiredProBridgeConfigured(new File(context.getFilesDir(),"missing.toml")));
     }
-    @Test public void agentCharacterPackIsKeptPerAgentAndCanBeCleared()throws Exception{
-        JSONObject invited=call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus","mode","chat","character","gptchan"))));
-        assertEquals("gptchan",invited.getJSONArray("agents").getJSONObject(0).getString("character"));
-        JSONObject gemini=call("chat.agents.set",obj("agents",array(obj("id","gemini","model","g","mode","chat"))));
-        assertEquals("",gemini.getJSONArray("agents").getJSONObject(1).getString("character"));
-        JSONObject changed=call("chat.agents.set",obj("agents",array(obj("id","claude","character","astrachan"))));
-        assertEquals("astrachan",changed.getJSONArray("agents").getJSONObject(0).getString("character"));
-        assertEquals("opus",changed.getJSONArray("agents").getJSONObject(0).getString("model"));
-        JSONObject cleared=call("chat.agents.set",obj("agents",array(obj("id","claude","character",""))));
-        assertEquals("",cleared.getJSONArray("agents").getJSONObject(0).getString("character"));
-        JSONObject oversized=call("chat.agents.set",obj("agents",array(obj("id","claude","character","x".repeat(121)))));
-        assertEquals("",oversized.getJSONArray("agents").getJSONObject(0).getString("character"));
-    }
-
     final List<JSONObject> agentCalls = Collections.synchronizedList(new ArrayList<>());
     void fakeAgents() {
         engine.setTestAgentTransport((action,args,reply)->{
@@ -447,7 +433,7 @@ public class AgentEngineTest {
         assertEquals(1,call("state",obj()).getJSONArray("messages").length());
         assertTrue(launch("claude").getString("prompt").contains("첫 질문"));
         assertTrue(launch("gemini").getString("prompt").contains("첫 질문"));
-        assertTrue(launch("claude").getString("prompt").contains("[[icon:태그명]]"));
+        assertFalse(launch("claude").getString("prompt").contains("[[icon:"));
         agentEvent("gemini","delta",obj("text","Gemini 먼저"));
         notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","c1","text","Codex 의견")));
         agentEvent("claude","delta",obj("text","Claude 나중"));
@@ -471,13 +457,6 @@ public class AgentEngineTest {
         assertEquals("claude-native",launch("claude").getString("nativeSession"));
         String codex=turns().get(1).getJSONArray("input").getJSONObject(0).getString("text");
         assertTrue(codex.contains("Claude 나중"));assertTrue(codex.contains("Gemini 먼저"));assertFalse(codex.contains("Codex 의견"));
-        call("chat.stop",obj());
-    }
-    @Test public void invitedAgentsDoNotReceiveIconGuidanceWhenIconsAreDisabled()throws Exception{
-        call("chat.icons.set",obj("enabled",false));
-        beginGroup("첫 질문");
-        assertFalse(launch("claude").getString("prompt").contains("[[icon:태그명]]"));
-        assertFalse(launch("gemini").getString("prompt").contains("[[icon:태그명]]"));
         call("chat.stop",obj());
     }
     @Test public void lastClaudeReplyCanRecallCodexAfterEveryoneHasAnswered()throws Exception{

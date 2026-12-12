@@ -26,12 +26,12 @@ async function open(browser, width, height, theme='light', language='en', extra=
  await page.route('**/*', route=>{
   const url=new URL(route.request().url());
   if(url.origin!=='https://appassets.androidplatform.net') return route.abort();
-  const file=require('./icon_asset.cjs').iconAsset(web,url.pathname);
+  const file=path.resolve(web,'.'+url.pathname);
   if(!file.startsWith(web+path.sep)||!fs.existsSync(file)) return route.fulfill({status:404,body:''});
   return route.fulfill({path:file});
  });
  await page.addInitScript(({snapshot,theme,language})=>{
-  localStorage.setItem('chat-icons','off');localStorage.setItem('theme',theme);
+  localStorage.setItem('theme',theme);
   window.fixtureSnapshot=snapshot;
   window.fixtureCalls=[];
   window.Native={locale:()=>JSON.stringify({choice:language,systemLanguage:language}),postMessage(raw){

@@ -30,9 +30,8 @@ final class FloatingChat implements Engine.Ui {
     private ImageView bubbleFace, headerFace;
     private View bubbleDot;
     private JSONObject state = obj();
-    private String scope = "", transcriptText = "", face = "";
+    private String scope = "", transcriptText = "";
     private boolean expanded, visible, binding, sending, attention;
-    private final java.util.Map<String, android.graphics.Bitmap> faces = new java.util.HashMap<>();
     FloatingChat(PhoneUseService service, Engine engine) {
         this.service = service; this.engine = engine; windows = service.getSystemService(WindowManager.class);
         drafts = service.getSharedPreferences("floating-drafts", 0);
@@ -74,42 +73,22 @@ final class FloatingChat implements Engine.Ui {
         b.setClickable(true); b.setFocusable(true); b.setOnClickListener(v -> action.run()); return b;
     }
     private ImageView faceView(int size) {
-        ImageView view = new ImageView(service); view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ImageView view = new ImageView(service); view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(Color.WHITE);
-        view.setBackground(circle); view.setClipToOutline(true); view.setLayoutParams(new LinearLayout.LayoutParams(size, size)); return view;
+        int inset = Math.max(1, size / 6); view.setPadding(inset, inset, inset, inset);
+        view.setBackground(circle); view.setClipToOutline(true); view.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        view.setImageResource(R.drawable.mobile_codex_logo); return view;
     }
-    /** The same cropped CodePet face as the group chat. The status dot still signals activity. */
-    @SuppressWarnings("deprecation")
-    private android.graphics.Bitmap faceBitmap(String name) {
-        return faces.computeIfAbsent("gpt-profile", key -> {
-            try (java.io.InputStream stream = BuiltinIcons.openArt(service.getAssets(), "gpt/01.webp")) {
-                android.graphics.BitmapRegionDecoder decoder = android.graphics.BitmapRegionDecoder.newInstance(stream, false);
-                try {
-                    int width=decoder.getWidth(), height=decoder.getHeight();
-                    Rect crop=new Rect(Math.round(width*.27f),Math.round(height*.23f),Math.round(width*.81f),Math.round(height*.77f));
-                    android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
-                    options.inSampleSize = Math.max(1, Math.min(crop.width(),crop.height())/144);
-                    return decoder.decodeRegion(crop,options);
-                } finally { decoder.recycle(); }
-            } catch (Exception error) { return null; }
-        });
-    }
-    private String faceName() {
-        if (attention) return "05-question";
-        if (state.optBoolean("busy")) return "04-working";
-        return "01-idle";
-    }
+    /** The app logo stays fixed; the status dot signals activity. */
     private void updateFace() {
         if (bubbleFace == null) return;
-        String next = faceName();
-        if (!next.equals(face)) { face = next; android.graphics.Bitmap bitmap = faceBitmap(next); bubbleFace.setImageBitmap(bitmap); headerFace.setImageBitmap(bitmap); }
         GradientDrawable dot = new GradientDrawable(); dot.setShape(GradientDrawable.OVAL); dot.setStroke(dp(2), surface());
         dot.setColor(attention ? Color.rgb(245,158,11) : state.optBoolean("busy") ? Color.rgb(47,124,246) : Color.rgb(16,163,127));
         bubbleDot.setBackground(dot);
     }
     private void build() {
         root = new FrameLayout(service); root.setClipChildren(false); root.setClipToPadding(false); root.setPadding(dp(6), dp(6), dp(6), dp(6));
-        // Collapsed: only the character face, draggable; tap to open.
+        // Collapsed: only the app logo, draggable; tap to open.
         bubble = new FrameLayout(service); bubble.setContentDescription(t("Codex 플로팅 대화 열기"));
         bubbleFace = faceView(dp(56)); bubbleFace.setElevation(dp(6));
         bubble.addView(bubbleFace, new FrameLayout.LayoutParams(dp(56), dp(56)));

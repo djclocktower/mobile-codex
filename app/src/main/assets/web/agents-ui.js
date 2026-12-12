@@ -10,7 +10,7 @@
   const EFFORTS = {none:'None', minimal:'Minimal', low:'Light', medium:'Medium', high:'High', xhigh:'Extra High', max:'Max', ultra:'Ultra'};
   const MODES = [{id:'chat', label:'대화만'}, {id:'read', label:'프로젝트 읽기'}, {id:'write', label:'프로젝트 수정'}];
   const PROVIDER_STATE = {ready:'연결됨', missing:'CLI 설치 필요', login_required:'로그인 필요', unverified:'상태 확인 불가', unavailable:'실행 확인 필요', unsupported:'업데이트 필요', unchecked:'확인 전', installing:'설치 중…', login:'로그인 진행 중…'};
-  window.MobileCodexAgents = { init({call, getState, toast, show, close, closeAddMenu, closeFilePanel, openAccounts, openLinuxSettings, usageGauge, usageTime, getCharacters, characterIcon, agentAvatar}) {
+  window.MobileCodexAgents = { init({call, getState, toast, show, close, closeAddMenu, closeFilePanel, openAccounts, openLinuxSettings, usageGauge, usageTime, agentAvatar}) {
     const t = window.MobileCodexLocale?.t || (text => text);
     const $ = id => document.getElementById(id);
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -114,7 +114,7 @@
       return 'idle';
     }
     const STATUS_LABEL = {responding:'응답 중', working:'작업 중', waiting:'작업 차례 대기', approval:'승인 대기', queued:'차례 대기', idle:'대기'};
-    function avatar(id, name, character) { return agentAvatar(id, name, character); }
+    function avatar(id, name) { return agentAvatar(id, name); }
     function codexSettings() {
       const state = getState(), box = el('div', null, 'agent-settings');
       const models = (state.models || []).filter(m => !m.hidden).map(m => ({id:m.model || m.id, label:m.displayName || m.model || m.id}));
@@ -156,19 +156,15 @@
       effort.onchange = () => setAgents([{id:agent.id, effort:effort.value}]);
       mode.onchange = () => { approval.disabled = mode.value !== 'write'; return setAgents([{id:agent.id, mode:mode.value}]); };
       const remove = btn(t('대화에서 내보내기'), () => setAgents([{id:agent.id, enabled:false}]), 'secondary-button agent-remove');
-      const packs = (getCharacters()?.packs || []).filter(p => p.valid !== false && p.id !== 'builtin');
-      const character = select([{id:'', label:t('기본 캐릭터')}, ...packs.map(p => ({id:p.id, label:p.name || p.id}))], packs.some(p=>p.id===agent.character) ? agent.character : '', agent.name + ' ' + t('캐릭터'));
-      character.onchange = () => setAgents([{id:agent.id, character:character.value}]);
       box.append(field(t('모델'),model));
       if(agent.alias)box.append(el('small','@'+agent.alias,'muted'));
       if(agent.id!=='local')box.append(field(t('추론'),effort),field(t('권한'),mode),field(t('승인 방식'),approval));
       else box.append(el('small',t('로컬 모델은 대화 전용입니다.'),'muted'));
-      box.append(field(t('캐릭터'),character));
       if (info.state && info.state !== 'ready') box.append(el('p', t(PROVIDER_STATE[info.state] || '확인 전') + (info.reason ? ' · ' + info.reason : ''), 'agent-warning'), btn(t('계정 연결'), openAccounts));
       box.append(remove);
       return box;
     }
-    function card(id, name, detail, settings, character = '') {
+    function card(id, name, detail, settings) {
       const section = el('section', null, 'agent-card'), current = status(id);
       section.dataset.agent = id; section.dataset.status = current;
       const row = el('button', null, 'agent-row'); row.type = 'button'; row.setAttribute('aria-expanded', String(expanded.has(id)));
@@ -176,14 +172,14 @@
       const clock=el('small',null,'agent-work-time');clock.dataset.agentClock=id;clock.hidden=true;copy.append(clock);
       const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
       use.setAttribute('href', '#i-down'); chevron.append(use); chevron.setAttribute('class', 'agent-chevron'); chevron.setAttribute('aria-hidden', 'true');
-      row.append(avatar(id, name, character), copy, chevron);
+      row.append(avatar(id, name), copy, chevron);
       row.onclick = () => { if (expanded.has(id)) expanded.delete(id); else expanded.add(id); panelSignature = ''; renderPanel(); };
       section.append(row); if (expanded.has(id)) section.append(settings());
       return section;
     }
     function renderAvatars() {
       const target = $('agents-avatars'); if (!target) return;
-      target.replaceChildren(avatar('codex',getState().codexName||'Codex'), ...agents().map(a => avatar(a.id, a.name, a.character)));
+      target.replaceChildren(avatar('codex',getState().codexName||'Codex'), ...agents().map(a => avatar(a.id, a.name)));
       $('agents-toggle').classList.toggle('grouped', agents().length > 0);
     }
     function renderPanel() {
@@ -191,13 +187,13 @@
       const panel = $('agents-panel'); if (!panel || panel.hidden) return;
       const state = getState(); renderInvocationHistory();
       if(clockState!==state){clockState=state;clockReceivedAt=performance.now();}
-      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, !!state.codexClock,state.localModels,state.codexName, getCharacters()?.packs, getCharacters()?.selectedPackId, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
+      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, !!state.codexClock,state.localModels,state.codexName, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
       // Never rebuild a select the user is operating.
       if (signature === panelSignature || (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) { updateClocks(); return; }
       panelSignature = signature;
       const modelName = id => (state.models || []).find(m => (m.model || m.id) === id)?.displayName || id;
       const list = [card('codex', state.codexName||'Codex', modelName($('model').value), codexSettings)];
-      for (const agent of agents()) list.push(card(agent.id, agent.name, (agent.id==='local'?cap(agent.id).models?.find(m=>m.id===agent.model)?.label||t('등록된 로컬 모델을 찾을 수 없습니다.'):agent.model) || t(PROVIDER_STATE[cap(agent.id).state] || '확인 전'), () => agentSettings(agent), agent.character));
+      for (const agent of agents()) list.push(card(agent.id, agent.name, (agent.id==='local'?cap(agent.id).models?.find(m=>m.id===agent.model)?.label||t('등록된 로컬 모델을 찾을 수 없습니다.'):agent.model) || t(PROVIDER_STATE[cap(agent.id).state] || '확인 전'), () => agentSettings(agent)));
       $('agents-list').replaceChildren(...list); updateClocks();
       $('agents-invite').disabled = inviteAgents().every(a => agents().some(x => x.id === a.id));
     }

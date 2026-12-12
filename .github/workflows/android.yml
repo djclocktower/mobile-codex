@@ -73,7 +73,6 @@ jobs:
             artifacts/project-identity-preview/
             artifacts/chat-switch-preview/
             artifacts/text-size-preview/
-            artifacts/character-pack/
           retention-days: 7
   build:
     name: Build verified APK once

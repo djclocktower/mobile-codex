@@ -13,7 +13,7 @@
     document.addEventListener('focusout', event => event.stopImmediatePropagation(), true);
   }
   // Each iframe owns fixture preferences and drafts; matrix/gallery cases never share state.
-  const storage = new Map([['chat-icons','off'],['theme',theme]]);
+  const storage = new Map([['theme',theme]]);
   Object.defineProperty(window, 'localStorage', {value:{getItem:key => storage.get(String(key)) ?? null, setItem:(key,value) => storage.set(String(key),String(value)), removeItem:key => storage.delete(String(key)), clear:() => storage.clear(), key:index => [...storage.keys()][index] ?? null, get length(){return storage.size;}}});
   const now = 1790670840000;
   const state = {
@@ -205,13 +205,7 @@
       });
       form.addEventListener('change',render); render(); return;
     }
-    if (window.UiCore) {
-      const assetPrefix = location.pathname === '/before' ? '/before-assets/' : '/assets/';
-      const iconUrl = window.UiCore.chatIconUrl;
-      window.UiCore.chatIconUrl = (...args) => { const url=iconUrl(...args);return url ? assetPrefix+url.replace(/^\//,'') : null; };
-      if(window.UiCore.characterAvatarUrl){const avatarUrl=window.UiCore.characterAvatarUrl;window.UiCore.characterAvatarUrl=(...args)=>{const url=avatarUrl(...args);return url?assetPrefix+url.replace(/^\//,''):null;};}
-    }
-    document.documentElement.dataset.theme=theme; localStorage.setItem('theme',theme); localStorage.setItem('chat-icons','off');
+    document.documentElement.dataset.theme=theme; localStorage.setItem('theme',theme);
     setTimeout(() => { window.__uiReviewReady=true; window.UiReview.surfaces=[...document.querySelectorAll('dialog')].map(dialog=>dialog.id); resolveReady(); showSurface(surface).then(() => { applyTextZoomProxy(); window.__uiReviewSurfaceReady=true; }).catch(error => { window.__uiReviewError=String(error?.message || error); }); }, 30);
   });
 })();

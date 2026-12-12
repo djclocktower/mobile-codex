@@ -119,7 +119,6 @@ public final class Engine {
     }
     private String toolRequestThread = "";
     private String permissionMode, approvalMode;
-    private boolean chatIconsEnabled = true;
     private final Map<String, PendingRequest> requests = new LinkedHashMap<>();
     private final TerminalSession terminal = new TerminalSession((name, data) -> {
         event(name, data);
@@ -1587,8 +1586,7 @@ public final class Engine {
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
-                    case "chat.icons.set" -> { setChatIconsEnabled(args.getBoolean("enabled")); reply.complete(obj("ok", true), null); }
-                    case "chat.send" -> { requireChatScope(args); if (args.has("chatIconsEnabled")) setChatIconsEnabled(args.getBoolean("chatIconsEnabled"));
+                    case "chat.send" -> { requireChatScope(args);
                         send(args.optString("text", ""), args.optString("model", ""), args.optString("effort", ""),
                         args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"),
                         args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro"), null, args.optJSONObject("team")); reply.complete(obj("ok", true), null); }
@@ -2121,13 +2119,6 @@ public final class Engine {
         }
         throw new IOException(t("선택한 모델에서는 Fast 모드를 지원하지 않습니다."));
     }
-    private void setChatIconsEnabled(boolean enabled) {
-        if (chatIconsEnabled != enabled) {
-            chatIconsEnabled = enabled;
-            // Apply changed developer instructions when this conversation next resumes.
-            serverThreadId = "";
-        }
-    }
     private String workspaceInstructions(String model) {
         JSONObject workspace = documents.workspace();
         return ToolCatalog.INSTRUCTIONS + " Selected Android folder: " + workspace.optString("name", "none")
@@ -2135,7 +2126,7 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status(), processRelease != null) + ChatIconInstructions.forEnabled(chatIconsEnabled) + WidgetInstructions.forEnabled(providerSettings.widgets());
+            + linuxInstructions(linux.status(), processRelease != null) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
     static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
@@ -2415,7 +2406,7 @@ public final class Engine {
         // A bounded durable receipt remains even after delivery or removal.
         // A bridge timeout must not create a second queued turn on retry.
         String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
-            "team",args.optJSONObject("team"),"fastMode",args.optBoolean("fastMode"),"chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled))
+            "team",args.optJSONObject("team"),"fastMode",args.optBoolean("fastMode"))
             .toString().getBytes(StandardCharsets.UTF_8)).toString();
         JSONArray receipts=active.optJSONArray("queueReceipts");
         if(receipts!=null)for(int i=0;i<receipts.length();i++){
@@ -2436,7 +2427,7 @@ public final class Engine {
         }
         if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("대기열이 가득 찼습니다."));
         next.put(obj("id",id,"team",args.optJSONObject("team"),"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
-            "chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled),"createdAt",System.currentTimeMillis(),"status","queued",
+            "createdAt",System.currentTimeMillis(),"status","queued",
             "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
             "approvalMode",approvalMode,"participants",agentsView().toString()));
         JSONArray nextReceipts=new JSONArray();
@@ -3963,7 +3954,7 @@ public final class Engine {
             JSONObject agent = source.optJSONObject(i); if (agent == null) continue;
             out.put(obj("id", agent.optString("id"), "provider", agent.optString("provider"), "name", agent.optString("name"),"alias",agent.optString("alias"),
                 "model", agent.optString("model"), "effort", agent.optString("effort"), "mode", agent.optString("mode", "chat"),
-                "approvalMode", agent.optString("approvalMode", "ask"), "character", agent.optString("character"), "enabled", agent.optBoolean("enabled", true)));
+                "approvalMode", agent.optString("approvalMode", "ask"), "enabled", agent.optBoolean("enabled", true)));
         }
         return out;
     }
@@ -4083,7 +4074,6 @@ public final class Engine {
                 if(id.equals("local"))providerSettings.profile(model);
                 JSONObject created = AgentGroup.newAgent(id,model,change.optString("effort",defaults.optString("effort")),mode.isEmpty()?"chat":mode);
                 created.put("approvalMode",approval).put("name",defaults.optString("name",spec[2])).put("alias",defaults.optString("alias"));
-                if (change.has("character") && change.optString("character").trim().length() <= 120) created.put("character", change.optString("character").trim());
                 next.put(created);
                 continue;
             }
@@ -4091,8 +4081,6 @@ public final class Engine {
             if (change.has("effort")) agent.put("effort", change.optString("effort"));
             if (!mode.isEmpty()) agent.put("mode", mode);
             if (change.has("approvalMode")) agent.put("approvalMode", approval);
-            // A character pack id chosen in the participants panel; empty keeps the letter avatar.
-            if (change.has("character")) agent.put("character", change.optString("character").trim().length() > 120 ? "" : change.optString("character").trim());
             // A removed agent keeps its own session and cursor, so a re-invite continues from there.
             if (change.has("enabled")) agent.put("enabled", change.optBoolean("enabled"));
         }
@@ -4416,7 +4404,7 @@ public final class Engine {
                 JSONObject stateless=new JSONObject(member.toString());stateless.remove("nativeSession");stateless.remove("cursorId");
                 context.startForegroundService(new Intent(context, EngineService.class));
                 agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
-                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context,chatIconsEnabled)+run.plan.instruction(id)
+                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context)+run.plan.instruction(id)
                     +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."+WidgetInstructions.forEnabled(providerSettings.widgets())),
                     (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
                 return;
@@ -4435,7 +4423,7 @@ public final class Engine {
             agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
                 "model", member.optString("model"), "effort", profiledEffort(run.plan,member.optString("provider"),member.optString("model"),member.optString("effort")), "mode", mode, "projectKey", projectKey,
                 "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", memory(run.plan,id)+AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
+                "prompt", memory(run.plan,id)+AgentGroup.agentPrompt(owner, member, run.context)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
                     if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
                 });
         } catch (Exception e) {
