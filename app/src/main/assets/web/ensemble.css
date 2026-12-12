@@ -154,3 +154,54 @@ body .topbar {background:var(--bg);box-shadow:none;border:0}
 
 /* 48px touch target around the slim slider handles. */
 .ens-rail button:before{content:'';position:absolute;inset:-9px -13px}
+
+/* The conversation owns the viewport. Secondary controls live in the menu. */
+.topbar #files-toggle,#composer #composer-options,#composer #fast-mode,
+.topbar .topbar-divider,.topbar #header-title {display:none!important}
+.topbar #header-project {display:block;max-width:100%;font:normal 20px/1.3 var(--paper)}
+.topbar #ens-menu {flex:none;color:var(--text)}
+body .topbar,.topbar.scrolled {box-shadow:none;background:var(--bg);border:0}
+#composer {padding:6px 8px 7px}
+#composer #prompt {padding:8px 7px;line-height:1.4}
+#composer.composer-expanded .composer-bottom {margin:0;gap:2px}
+#composer.composer-expanded .composer-actions {justify-content:flex-end;gap:3px}
+#composer #agents-toggle {display:flex;align-items:center;flex:0 1 auto;min-width:0;overflow:hidden;margin-right:auto;padding:0 5px;gap:8px;height:42px;background:transparent;box-shadow:none;border:0;color:var(--text-2);font-size:14px}
+#composer #agents-toggle:before {display:none}
+#composer #agents-avatars {flex:none}
+#composer #agents-avatars .agent-avatar {width:22px;height:22px;box-shadow:0 0 0 2px var(--composer)}
+#composer #ens-members {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#composer #agents-toggle:after {content:'';flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+#composer :is(#send,#stop) {flex:0 0 42px;display:inline-grid;place-items:center;width:42px;height:42px;min-width:42px;min-height:42px;padding:0;border:0;border-radius:50%;background:var(--solid);color:white;box-shadow:none;opacity:1}
+#composer :is(#send,#stop)[hidden] {display:none!important}
+#composer :is(#send,#stop)::before,#composer :is(#send,#stop)::after {display:none}
+#composer #send:disabled {background:var(--divider);color:var(--text-3)}
+#composer :is(#send,#stop) svg {width:20px;height:20px}
+#composer #queue-steer-now {padding:4px 9px;min-height:32px;font-size:13px}
+@media(max-width:380px){#composer #agents-toggle.grouped #ens-members{display:none}}
+#chat-menu {background:var(--sheet-bg);color:var(--text);padding:14px 18px 20px;width:min(100%,460px);max-height:88dvh;overflow:auto;box-sizing:border-box}
+#chat-menu[open] {display:block}
+#chat-menu h2 {font:normal 24px var(--paper)}
+#ens-switch {display:flex;background:var(--sidebar);padding:4px;margin:12px 0;border-radius:16px}
+#ens-switch button {flex:1;border:0;border-radius:13px;min-height:44px;font-size:15px;color:var(--text-2);background:none}
+#ens-switch [aria-pressed=true] {background:var(--surface);color:var(--rust);box-shadow:0 1px 4px #0001;font-weight:600}
+#chat-menu #ens-nav {display:grid;grid-template-columns:minmax(0,1fr);padding:0 0 7px;gap:1px}
+#chat-menu #ens-nav button {justify-content:flex-start;font-size:16px;font-weight:450;color:var(--text);max-width:none;gap:14px;min-height:46px;padding:9px 8px}
+#chat-menu #ens-nav button:active,#ens-tools button:active {background:var(--tint)}
+#chat-menu #ens-nav button span {font-size:14px;color:var(--text-3);margin-left:auto}
+#chat-menu #ens-nav #ens-progress {font-size:14px;color:var(--rust);padding-left:40px}
+#chat-menu #ens-nav svg {display:block;width:19px;height:19px;color:var(--text-2)}
+#chat-menu #ens-mode:after {display:none}
+#ens-advanced summary {font-size:15px;color:var(--text-2);padding:15px 8px;cursor:pointer}
+#ens-advanced #ens-tools {display:grid;grid-template-columns:1fr 1fr;background:none;gap:6px}
+#ens-advanced #ens-tools button {min-height:44px;background:var(--surface);font-size:14px}
+#ens-advanced #ens-tools button:disabled {opacity:.5}
+
+#composer #agents-avatars .agent-avatar + .agent-avatar {margin-left:3px}
+#composer #agents-avatars .agent-avatar {box-shadow:none}
+#composer #stop {background:var(--text);color:var(--bg)}
+.message-actions .message-fork:disabled,.message-actions:has(>.message-fork:only-child:disabled) {display:none}
+#ens-advanced #suggestions {gap:6px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+#ens-advanced #suggestions button {min-height:38px;white-space:normal}
+#chat-menu #ens-workflow svg {stroke:none;fill:currentColor}
+@media(max-width:355px){#composer:has(#stop:not([hidden])):has(#send:not([hidden])) #agents-avatars{display:none}
+#composer:has(#stop:not([hidden])):has(#send:not([hidden])) #ens-members{display:block;font-size:12px}}

@@ -332,9 +332,10 @@
     liveUi?.update();
     $('voice-input').setAttribute('aria-busy', String(voiceStarting || voiceActive));
     $('send').disabled = ((!$('prompt').value.trim() && !(draftContext.attachments || []).length) || !!sending || voiceStarting || voiceActive || (state.workspace?.selected && state.workspace.available === false));
+    $('send').hidden = $('send').disabled && !$('stop').hidden;
     const queued=groupBusy(), steering=state.busy && !!state.turnId && !queued;
     const immediate=$('queue-steer-now');
-    immediate.hidden=!queued||!state.turnId||!state.agentRun?.active?.includes('codex');
+    immediate.hidden=!$('prompt').value.trim()||!queued||!state.turnId||!state.agentRun?.active?.includes('codex');
     immediate.disabled=!!sending||!$('prompt').value.trim()||voiceStarting||voiceActive;
     immediate.textContent=t('Steer Codex now');
     $('send').setAttribute('aria-label',queued?t('Add message to queue'):steering?t('Send instructions to the current task'):t('Send message'));
@@ -397,7 +398,7 @@
   }
   function positionModelPicker() {
     const picker = $('model-picker'); if (!picker.open) return;
-    const anchor = $('composer-options').getBoundingClientRect(), viewport = window.visualViewport;
+    const anchor = $('agents-toggle').getBoundingClientRect(), viewport = window.visualViewport;
     const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
     const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
     const availableAbove = anchor.top - top - 20, availableBelow = top + height - anchor.bottom - 20;
@@ -1090,7 +1091,7 @@
     const avatar = agentAvatar(m.agent || 'codex', name);
     label.append(avatar, node('strong', name));
     const callers = Array.isArray(m.callers) ? [...new Set(m.callers)].map(id => ({user:t('User'),codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'})[id]).filter(Boolean) : [];
-    if (callers.length) label.append(node('span',t('Called by {name}',{name:callers.join(', ')}),'agent-call-source'));
+    if (callers.length && !(m.callers.length===1 && m.callers[0]==='user')) label.append(node('span',t('Called by {name}',{name:callers.join(', ')}),'agent-call-source'));
     if (typeof m.workMs === 'number' && Number.isFinite(m.workMs) && m.workMs >= 0) {
       const sec=Math.floor(m.workMs/1000),time=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
       label.append(node('span',t(m.workClock==='elapsed'?'Elapsed {time}':'Work time {time}',{time}),'agent-work-time'));
@@ -1341,6 +1342,7 @@
     await call('projects.select', {key:key || ''}); sidebar(false);
   }
   async function newChat(workspaceKey) {
+    ensemble?.resetDraft();
     await call('chat.new', {workspaceKey:workspaceKey || ''}); sidebar(false);
   }
   async function removeProject(project) {
@@ -2646,6 +2648,7 @@
     const value = $('prompt').value, text = value.trim();
     if ((!text && !draftContext.attachments.length) || sending || voiceStarting || voiceActive) return;
     if (!state.models.some(m => (m.model || m.id) === $('model').value)) { toast(t('Refresh the model list.')); return; }
+    if (ensemble?.joining()) { toast(t('Checking who can join. Send again when the team is ready.')); return; }
     const team = ensemble?.options();
     if (team && !immediate && !(state.busy && !groupBusy()) && !ensemble.canSend()) return;
     const queueKey=JSON.stringify([team,state.threadId||'',state.workspace?.key||'',text,$('model').value,$('effort').value,!!draftOptions.fastMode]);

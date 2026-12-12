@@ -2,18 +2,22 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.6** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.7** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
+
+## Chat menu
+
+Open **⋯** to switch between General chat and Code mode, start a new chat, connect agents, select models, change workflow or check usage. **More tools** contains the terminal, files, changes, access, Codex settings, fast mode, tools, settings and prompt suggestions. Tap the participants beside the attachment button for individual permissions. General chat skips code-specific instructions and keeps existing permissions. Claude can use WebSearch for public queries where supported. This does not grant local file, phone or command access.
 
 ## First run
 
 1. Install the signed Ensemble APK over the previous beta. Keep the previous installation and its data in place.
-2. Tap **Agents** above the keyboard or **Connect your accounts** on the welcome screen. Begin with **Sign in with ChatGPT**. Tap **Copy code and open ChatGPT**, paste the code on the verification page and return to Ensemble. Skip this step if ChatGPT already shows **In chat**.
+2. Tap **⋯ → Agents** or **Connect your accounts** on the welcome screen. Begin with **Sign in with ChatGPT**. Tap **Copy code and open ChatGPT**, paste the code on the verification page and return to Ensemble. Skip this step if ChatGPT already shows **In chat**.
 3. For Claude or Gemini, choose **Download and enable tools** once. The shared Linux environment runs on your phone. Enabling it also makes Linux available to Codex and the terminal.
 4. Install **Claude Code** for Claude or **Google Antigravity** for Gemini. The screen checks the installation and switches to sign-in. For Gemini, use the arrows and Enter under **Setup details** if the provider asks you to choose a login method.
 5. Use the provider’s browser page to sign in. If the page supplies a one-time code, paste it in Ensemble and tap **Submit code**. Complete any remaining prompts, then tap **Finish and check sign-in** if the window stays open. Enter passwords only on the provider’s own page.
-6. Tap **Add Claude to chat** or **Add Gemini to chat**. A connected account only participates after you add it. This shares the conversation with that provider. Added agents start in chat-only mode. Use **Manage access** to grant access to a project. Each new conversation can have a different team.
+6. New chats automatically include Codex and each verified Claude or Gemini account. Messages go to the team by default. Mention one agent for a targeted reply. Tap the avatars to remove an agent or change project permissions. In an existing conversation, adding an agent shares chat history with that provider.
 7. Use **Models & effort** to adjust the models offered by your accounts. Subscription eligibility and usage limits depend on each provider. Leave optional paid overages off for subscription-only use.
 
 If the browser or setup window closes, return to **Agents**. Use **Continue sign-in** for a running login or **Check connections** to verify the saved session. Advanced controls remain available under Settings.
@@ -28,7 +32,7 @@ Status checks and sign-in no longer run a package upgrade. Only an explicit inst
 
 ## Workflows
 
-Tap the workflow name above the composer. **Chat** is the initial mode. Tap **Use Auto** for weighted assignments. Invite Claude and Gemini alongside Codex for the full split. Drag either handle in **Auto workload**. Each chat remembers its own controls. Auto starts at 60% Claude, 20% Codex and 20% Gemini. These shares count routed requests over time. One complex request can use much more subscription allowance than another.
+Tap **⋯ → Workflow**. **Chat** is the initial mode. Tap **Use Auto** for weighted assignments. Invite Claude and Gemini alongside Codex for the full split. Drag either handle in **Auto workload**. Each chat remembers its own controls. Auto starts at 60% Claude, 20% Codex and 20% Gemini. These shares count routed requests over time. One complex request can use much more subscription allowance than another.
 
 Auto sends each plain request to one available, invited provider. A zero share excludes that provider from automatic selection. The remaining shares redistribute if a provider is unavailable or at a fresh usage stop. Code Mode requires project access for automatic assignments. An explicit mention selects recipients directly. Structured Auto input with files, skills or workspace mentions uses Codex. Chat and managed workflows keep their own turn order.
 
@@ -45,12 +49,12 @@ Auto sends each plain request to one available, invited provider. A zero share e
 | Consensus | Everyone proposes and compares, then the lead reports | 7 |
 | Debate | Up to four exchanges, ending early on unanimous AGREED signals | 7 to 16 |
 
-Managed workflows always include all invited participants. Choose the lead from your base models. The phone schedules phases and ignores generated mentions in managed modes. Review signals reflect model judgments. The app does not independently verify claims. **Team** lets you hold a participant’s next turn or redirect it. Already running calls continue. A held reviewer keeps their original snapshot while other reviewers answer. Use Stop to cancel the run.
+Managed workflows always include all invited participants. Choose the lead from your base models. The phone schedules phases and ignores generated mentions in managed modes. Review signals reflect model judgments. The app does not independently verify claims. **Activity & usage** lets you hold a participant’s next turn or redirect it. Already running calls continue. A held reviewer keeps their original snapshot while other reviewers answer. Use Stop to cancel the run.
 
 ## Usage
 
 - Each run has a 1–20 call budget, initially six. A managed run needs enough room for every planned phase. Each start counts once, including fallbacks. Tools and model work inside a turn can consume additional usage.
-- **Team** shows reported windows, recent calls and the final report. Warnings start at 80% used. A trend alert extrapolates the last observed increase in the same window. This is an estimate. Tap **Refresh limits** for a new observation.
+- **Activity & usage** shows reported windows, recent calls and the final report. Warnings start at 80% used. A trend alert extrapolates the last observed increase in the same window. This is an estimate. Tap **Refresh limits** for a new observation.
 - The default stop is 85% used. Before another turn starts, Ensemble checks available provider observations from the last five minutes. If readings are missing or stale, only call budgets apply. A single turn can exceed the threshold. This cannot enforce a provider billing cap.
 - Optional one-hop quota fallback uses the existing permission checks and requires an eligible, available peer with fresh remaining quota. It is off by default. Profiles select supported effort levels and add guidance. **Manual** keeps your model settings.
 - **Code** provides file, terminal, changes and access shortcuts. It grants no extra privileges. Review shell commands as they may reach beyond the project.

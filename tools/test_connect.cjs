@@ -121,6 +121,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       await page.waitForFunction(()=>document.querySelectorAll('.ens-badge').length===3&&document.querySelector('#ens-count').textContent.includes('3'));
       await snap('done'+width);
       await click('Back to chat');
+      await page.click('#ens-menu');
       await page.click('#ens-invite');
       await page.waitForFunction(()=>document.querySelectorAll('.ens-badge').length===3);
       const calls=await page.evaluate(()=>window.actions);

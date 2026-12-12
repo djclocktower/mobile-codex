@@ -200,13 +200,16 @@ def arguments(provider, binary, config):
             raise ValueError('Invalid CLI option: ' + key)
     if provider == 'claude':
         args = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--include-partial-messages', '--tools', '', '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
+                '--include-partial-messages', '--tools', 'WebSearch', '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
                 '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--permission-mode',
                 'auto' if approval == 'auto-review' else 'dontAsk']
         # Pre-allowing the MCP wildcard skips Claude's classifier. Only manual/all
         # modes delegate approval entirely to Android; auto must pass the native gate.
-        if config.get('mode') != 'chat' and approval != 'auto-review':
-            args += ['--allowedTools', 'mcp__mobile__*']
+        args += ['--append-system-prompt', 'WebSearch is available for public information in chat and project modes. Keep private context out of queries. Cite results and report search errors honestly.']
+        if approval != 'auto-review':
+            args += ['--allowedTools', 'WebSearch']
+            if config.get('mode') != 'chat':
+                args.append('mcp__mobile__*')
         if config.get('sessionId'):
             args += ['--resume', config['sessionId']]
     else:

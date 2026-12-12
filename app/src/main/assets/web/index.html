@@ -63,18 +63,10 @@
     <div class="sidebar-bottom"><button id="show-tools" class="nav-button" aria-haspopup="dialog" aria-controls="tool-menu-dialog"><svg><use href="#i-settings"/></svg>Tool</button><button id="settings" class="nav-button"><svg><use href="#i-settings"/></svg>Settings</button><button id="account-button" class="account-button" aria-haspopup="dialog" aria-controls="settings-dialog"><span id="quota-ring" class="quota-ring" role="img" aria-label="Usage limit unavailable"><span id="quota-ring-value">–</span></span><span class="quota-copy"><strong id="quota-percent">Codex</strong><small id="quota-caption">Account settings</small></span><svg class="account-chevron"><use href="#i-chevron-right"/></svg></button></div>
   </aside>
   <main class="main">
-    <header class="topbar"><div class="topbar-left"><button class="icon-button sidebar-toggle" aria-label="Open sidebar"><svg><use href="#i-menu"/></svg></button><span id="header-project">New chat</span><span class="topbar-divider">/</span><span id="header-title">Ensemble</span></div><div class="topbar-actions"><button id="agents-toggle" class="outline-button agents-toggle" aria-controls="agents-panel" aria-expanded="false" aria-label="Participants"><span id="agents-avatars" class="agent-avatars" aria-hidden="true"></span><span>Participants</span></button><button id="files-toggle" class="outline-button"><svg><use href="#i-panel"/></svg><span>Files</span></button></div></header>
+    <header class="topbar"><div class="topbar-left"><button class="icon-button sidebar-toggle" aria-label="Open sidebar"><svg><use href="#i-menu"/></svg></button><span id="header-project">New chat</span><span class="topbar-divider">/</span><span id="header-title">Ensemble</span></div><div class="topbar-actions"><button id="ens-menu" class="icon-button" aria-label="Chat menu" aria-haspopup="dialog" aria-controls="chat-menu"><svg><use href="#i-more"/></svg></button><button id="files-toggle" class="outline-button"><svg><use href="#i-panel"/></svg><span>Files</span></button></div></header>
     <div class="workspace-body">
       <section class="conversation">
-        <nav id="ens-nav" aria-label="Workspace">
-          <button id="ens-projects" aria-haspopup="dialog"><svg><use href="#i-folder"/></svg>Projects</button>
-          <button id="ens-board" aria-haspopup="dialog"><svg><use href="#i-users"/></svg><span id="ens-count">Team</span></button>
-          <button id="ens-desk" aria-haspopup="dialog">Desk</button>
-          <button id="ens-code" aria-pressed="false"><span aria-hidden="true">&lt;/&gt;</span>Code</button>
-        </nav>
-        <div id="ens-tools" hidden><button data-tool="files-toggle">Files</button><button data-tool="show-terminal">Terminal</button><button data-tool="show-changes">Changes</button><button data-tool="model-picker-permissions">Access</button></div>
         <button id="ens-warning" aria-haspopup="dialog" hidden></button><span id="ens-announce" class="sr-only" role="status" aria-live="polite"></span>
-        <button id="ens-progress" aria-haspopup="dialog" hidden></button>
         <div id="chat-scroll" class="chat-scroll">
           <div id="welcome" class="welcome">
             <div class="welcome-mark"><svg class="ensemble-logo" aria-label="Ensemble"><use href="#ens-mark"/></svg></div>
@@ -85,14 +77,12 @@
               <button id="choose-folder" class="setup-row" hidden><span class="step" id="folder-step">2</span><span><strong>Choose work folder</strong><small>Connect a project folder</small></span><span class="row-arrow">→</span></button>
             </div>
             <button id="ens-welcome-agents" hidden>+ Add Claude or Gemini</button>
-            <div class="suggestions" id="suggestions" hidden><button data-prompt="Look through the files in this folder and summarize them."><svg><use href="#i-folder"/></svg>Explore folder</button><button data-prompt="Explore this project and explain how to run it and what could be improved."><svg><use href="#i-edit"/></svg>Understand project</button><button data-prompt="Review this project’s changes and look for bugs."><svg><use href="#i-search"/></svg>Review changes</button></div>
           </div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <button id="report-error-open" class="secondary-button report-error" hidden>Send error report</button>
           <div id="activity" class="activity" hidden><span class="pulse-dot"></span><span id="activity-text">Working</span><span id="codex-clock" class="agent-work-time" hidden></span></div>
         </div>
         <div class="composer-wrap">
-          <div id="ens-bar"><button id="ens-mode" aria-haspopup="dialog">Chat</button><button id="ens-model" aria-haspopup="dialog">Models &amp; effort</button><button id="ens-invite" aria-haspopup="dialog" aria-label="Agents: connect accounts and add agents"><svg><use href="#i-plus"/></svg>Agents</button></div>
           <button id="jump-latest" class="jump-latest" aria-label="Jump to latest message" hidden><svg><use href="#i-down"/></svg><span>Latest message</span></button>
           <form id="composer" class="composer">
             <section id="dictation" class="dictation" aria-label="Dictation" hidden>
@@ -115,7 +105,7 @@
                 </div>
               </div>
               <button id="composer-folder" type="button" class="context-button" aria-label="Choose work folder"><svg><use href="#i-folder"/></svg><span id="context-folder">Choose folder</span></button>
-              <div class="composer-actions">
+              <div class="composer-actions"><button type="button" id="agents-toggle" class="outline-button agents-toggle" aria-controls="agents-panel" aria-expanded="false" aria-label="Participants"><span id="agents-avatars" class="agent-avatars" aria-hidden="true"></span><span id="ens-members">Participants</span></button>
                 <button id="composer-options" type="button" class="context-button options-button" aria-haspopup="dialog" aria-controls="model-picker" aria-expanded="false"><span id="model-summary">Load model list</span><span id="effort-summary"></span><svg><use href="#i-down"/></svg></button>
                 <button id="fast-mode" type="button" class="icon-button fast-mode-button" aria-label="Fast mode" aria-pressed="false" title="Fast mode" disabled><svg><use href="#i-bolt"/></svg></button>
                 <button id="voice-input" type="button" class="icon-button voice-button" aria-label="Dictation" title="Dictation"><svg><use href="#i-mic"/></svg></button>
@@ -211,6 +201,33 @@
       <label class="live-setting"><span>Language</span><select id="live-language" aria-label="Language"><option value="auto">Automatic</option><option value="en">English</option></select></label>
       <button id="live-settings-apply" class="primary-button">Apply</button>
     </section>
+  </dialog>
+  <dialog id="chat-menu" class="sheet-dialog" aria-labelledby="chat-menu-title">
+    <div class="dialog-head"><h2 id="chat-menu-title">Conversation</h2><button class="icon-button" data-close="chat-menu" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <div id="ens-switch">
+      <button id="ens-general" aria-pressed="true">General chat</button>
+      <button id="ens-code" aria-pressed="false">Code mode</button>
+    </div>
+    <nav id="ens-nav" aria-label="Conversation options">
+      <button id="ens-new"><svg><use href="#i-edit"/></svg>New general chat</button>
+      <button id="ens-invite"><svg><use href="#i-users"/></svg>Agents<span id="ens-count"></span></button>
+      <button id="ens-model"><svg><use href="#i-settings"/></svg>Models &amp; effort</button>
+      <button id="ens-workflow"><svg><use href="#ens-mark"/></svg>Workflow<span id="ens-mode">Chat</span></button>
+      <button id="ens-board"><svg><use href="#i-clock"/></svg>Activity &amp; usage</button>
+      <button id="ens-progress" aria-haspopup="dialog" hidden></button>
+      <button id="ens-projects"><svg><use href="#i-folder"/></svg>Projects</button>
+      <button id="ens-desk"><svg><use href="#i-panel"/></svg>Desk<span>Tasks &amp; memory</span></button>
+    </nav>
+    <details id="ens-advanced">
+      <summary>More tools</summary>
+      <div id="ens-tools">
+        <button data-tool="files-toggle">Files</button><button data-tool="show-terminal">Terminal</button>
+        <button data-tool="show-changes">Changes</button><button data-tool="model-picker-permissions">Access</button>
+        <button data-tool="composer-options">Codex settings</button><button data-tool="fast-mode">Fast mode</button>
+        <button data-tool="show-tools">All tools</button><button data-tool="settings">Settings</button>
+      </div>
+      <div class="suggestions" id="suggestions" hidden><button data-prompt="Look through the files in this folder and summarize them."><svg><use href="#i-folder"/></svg>Explore folder</button><button data-prompt="Explore this project and explain how to run it and what could be improved."><svg><use href="#i-edit"/></svg>Understand project</button><button data-prompt="Review this project’s changes and look for bugs."><svg><use href="#i-search"/></svg>Review changes</button></div>
+    </details>
   </dialog>
   <dialog id="ensemble-dialog" class="sheet-dialog" aria-labelledby="ens-heading">
     <button class="sheet-grip" data-close="ensemble-dialog" aria-label="Close"></button>

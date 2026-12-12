@@ -542,6 +542,7 @@
     function localize() { document.getElementById('provider-accounts')?.remove(); accountCards.clear(); mountAccounts(); panelSignature = ''; inviteSignature = ''; renderPanel(); }
     return {setGuide:(open,update)=>{guide=open;updateGuide=update;},
       progress:id=>setupState(providerOf(id)),setupAgent:(id,action)=>setup(providerOf(id),action,true),
+      joinTeam:ids=>setAgents(ids.map(id=>({id,...defaultsFor(id),enabled:true,mode:'chat',approvalMode:'ask'}))),
       addToChat:id=>setAgents([{id,...defaultsFor(id),enabled:true,mode:'chat',approvalMode:'ask'}]),
       event, render, refreshProviders, localize, mentionChoices, codexSettings, agentSettings, cap, agents, grouped:() => agents().length > 0, closePanel:() => setPanelOpen(false)};
   }};

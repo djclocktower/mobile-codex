@@ -47,7 +47,8 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     assert.equal(await page.getAttribute('#ens-announce','role'),'status');
 
     // Slider keys: Left/Right follow the handle, Up/Down change the handle's share, Home/End reach the limits.
-    await page.locator('#ens-mode').click();
+    await page.click('#ens-menu');
+    await page.locator('#ens-workflow').click();
     const gemini=page.getByRole('slider',{name:'Gemini share'});
     const share=async()=>Number(await gemini.getAttribute('aria-valuenow'));
     const left=async()=>parseFloat(await gemini.evaluate(k=>k.style.left));
@@ -69,6 +70,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       s.teamPlan={mode:'manager',status:'running',stage:'Assignments',step:2,steps:3,calls:2,limit:4,paused:[],redirected:[]};
       window.mobileCodexEvent('state',s);
     });
+    await page.click('#ens-menu');
     await page.locator('#ens-board').click();
     await page.locator('#ens-sheet').getByText('Redirect',{exact:true}).first().click();
     const note=page.locator('#ens-sheet textarea');
@@ -86,6 +88,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     await page.evaluate(()=>{const s=window.UiReview.state;s.teamPlan=null;window.mobileCodexEvent('state',s);});
 
     // Saved excerpts fit the 2,000-character note limit; deleting needs a confirmation.
+    await page.click('#ens-menu');
     await page.locator('#ens-desk').click();
     await page.locator('.ens-tabs').getByText('Memory').click();
     await page.getByPlaceholder('Search chats in this project').fill('x');
@@ -95,6 +98,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     await close();
 
     // A CSV ending with a newline has no extra empty row.
+    await page.click('#ens-menu');
     await page.locator('#ens-desk').click();
     await page.locator('.ens-tabs').getByText('Files').click();
     await page.locator('#ens-sheet .ens-row').filter({hasText:'data.csv'}).click();

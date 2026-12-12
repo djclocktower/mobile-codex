@@ -42,7 +42,7 @@
     const options=()=>({...prefs,leader:roster().some(a=>a.id===prefs.leader)?prefs.leader:"codex"});
     function set(next) {
       prefs={...prefs,...next};
-      try { localStorage.setItem(scope,JSON.stringify(prefs)); } catch { toast('Could not save chat preferences.'); }
+      try { localStorage.setItem(scope,JSON.stringify({...prefs,explicitMode:true})); } catch { toast('Could not save chat preferences.'); }
       render();
     }
     function usage() {
@@ -541,7 +541,7 @@
           }),true,busy);
         }
       }else{
-        sheet.append(hint('Connect each account once. Tap Add to chat to let that agent see the conversation. New agents start with chat access only.'));
+        sheet.append(hint('Connected agents join new chats automatically. Adding one here shares this conversation with it.'));
         for(const [i,[id,name,detail]] of providers.entries()){
           const row=make('section',null,'ens-card'),cap=agentUi.cap(id),progress=setup[i];
           row.dataset.account=id;
@@ -727,31 +727,70 @@
         }
       }catch{}
     }
+    // Only populate empty drafts. Disabled entries represent an explicit removal.
+    let joining=false, checkedDraft='', attempted='', draftNumber=0, skipped='';
+    const draftKey=()=>scope+'#'+draftNumber;
+    const waiting=()=>joining&&!getState().threadId&&skipped!==draftKey();
+    function resetDraft(){draftNumber++;scope='';}
+    function fillDraft(){
+      const s=getState();
+      if(joining||s.threadId||s.messages?.length||!signedIn()||s.busy||s.proBusy||!environmentReady()||inGuide())return;
+      const key=draftKey();
+      if(skipped===key)return;
+      const missing=providers.map(([id])=>id).filter(id=>!s.agents?.some(a=>a.id===id));
+      if(!missing.length)return;
+      const verify=checkedDraft!==key&&missing.some(id=>!agentUi.cap(id).state||agentUi.cap(id).state==='unchecked');
+      const ready=missing.filter(id=>agentUi.cap(id).state==='ready'&&agentUi.cap(id).auth==='signed_in');
+      if(!verify&&(!ready.length||attempted===key+ready.join()))return;
+      joining=verify?'checking':'adding';
+      const finish=()=>{joining=false;render();};
+      if(verify){
+        checkedDraft=key;
+        agentUi.refreshProviders().finally(finish);
+      }else{
+        attempted=key+ready.join();
+        agentUi.joinTeam(ready).then(snapshot=>{
+          if(snapshot?.agents&&key===draftKey()&&!getState().threadId)renderState(snapshot);
+        }).catch(e=>toast(e.message)).finally(finish);
+      }
+    }
     function render(){
       const s=getState(), keys=[s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||''];
       const next='ensemble:v2:'+JSON.stringify([...keys,s.threadId||'']);
       if (next!==scope){
+        const firstTurn=scope==='ensemble:v2:'+JSON.stringify([...keys,''])&&s.threadId&&s.teamSettings?.code===true;
         if(scope&&dialog.open&&page!=='accounts')dismiss();
-        if(peers().length&&!s.agentProviders?.length&&!s.busy)agentUi.refreshProviders().catch(()=>{});
+        if(s.threadId&&peers().length&&!s.agentProviders?.length&&!s.busy)agentUi.refreshProviders().catch(()=>{});
         scope=next;generation++;fileQuery='';filter='';
         pruneStoredControls(keys[0]);
         let v,legacy;
         try {v=JSON.parse(localStorage.getItem(scope));legacy=JSON.parse(localStorage.getItem('ensemble:v1:'+JSON.stringify(keys)));}catch{}
-        v=v||s.teamSettings||legacy||{};
+        v=s.threadId?(v||s.teamSettings||legacy||{}):{};
+        // Beta 6 left the Code toggle sticky. Require an explicit selection in this UI.
+        if(!v.explicitMode)v={...v,code:firstTurn?prefs?.code===true:false};
         prefs={mode:modes[v.mode]?v.mode:'chat',budget:v.budget||v.limit||6,warn:v.warn||80,ceiling:v.ceiling||85,code:v.code===true,
           weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',leader:v.leader||'codex',rounds:v.rounds||2,fallback:v.fallback===true};
+        if(firstTurn&&prefs.code)try{localStorage.setItem(scope,JSON.stringify({...prefs,explicitMode:true}));}catch{}
       }
       if(dialog.open&&page==='tasks'&&refreshTasks&&revision!==s.taskRevision){revision=s.taskRevision;refreshTasks();}
       syncGuide();
+      fillDraft();
       const welcomeConnect=$('ens-welcome-agents');
-      welcomeConnect.hidden=!signedIn()||peers().length>0||!!s.messages?.length;
-      $('ens-count').textContent=signedIn()?'Team · '+roster().length:'Team';
+      const canSkip=waiting()&&joining==='checking';
+      welcomeConnect.hidden=!signedIn()||(!canSkip&&(waiting()||providers.every(([id])=>peers().some(a=>a.id===id))))||!!s.messages?.length;
+      welcomeConnect.textContent=canSkip?'Skip check for this chat':'Connect agents';
+      $('ens-members').textContent=waiting()?'Checking…':peers().length?roster().length+' agents':'Codex';
+      $('agents-toggle').title=roster().map(a=>a.name).join(', ');
+      $('header-project').textContent=prefs.code?'Code mode':s.workspace?.selected?s.workspace.name:'General chat';
+      $('ens-general').setAttribute('aria-pressed',String(!prefs.code));
+      $('prompt').setAttribute('aria-label',peers().length?'Message the team':'Message Codex');
+      $('ens-count').textContent=signedIn()?roster().length+' in chat':'Sign in';
       $('ens-code').setAttribute('aria-pressed',String(prefs.code));
-      $('ens-tools').hidden=!prefs.code;
+
       $('ens-mode').textContent=modes[prefs.mode][0];
       $('prompt').placeholder=prefs.code?t('Describe a change…'):peers().length?t('Message the team…'):t('Message Codex…');
-      $('welcome-title').textContent=prefs.code?t('What shall we build?'):t('What shall we work on?');
-      $('welcome-description').textContent=prefs.code?t('Inspect files, run checks and review changes.'):peers().length?roster().map(a=>a.name).join('  ·  '):t('Choose a project or invite your team.');
+      $('welcome-title').textContent=prefs.code?t('What shall we build?'):t('How can I help?');
+      $('welcome-description').textContent=prefs.code?t('Inspect files, run checks and review changes.'):peers().length?roster().map(a=>a.name).join('  ·  '):waiting()?'Checking accounts…':'Codex';
       if(s.authState==='signed_out'){
         $('welcome-title').textContent=t('Welcome to Ensemble');
         $('welcome-description').textContent=t('Start with ChatGPT, then add Claude or Gemini.');
@@ -775,12 +814,30 @@
       if(dialog.open&&page==='board')drawBoard();
       if(dialog.open&&page==='models')drawModels();
     }
-    for (const [id,key] of Object.entries({desk:'tasks',mode:'mode',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
-    $('ens-code').onclick=()=>set({code:!prefs.code});
+    for (const [id,key] of Object.entries({desk:'tasks',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
+    const menu=$('chat-menu');
+    $('ens-menu').onclick=()=>{
+      $('ens-advanced').open=prefs.code;
+      const fast=menu.querySelector('[data-tool="fast-mode"]');
+      fast.disabled=$('fast-mode').disabled;
+      fast.textContent='Fast mode · '+($('fast-mode').getAttribute('aria-pressed')==='true'?'On':'Off');
+      show(menu.id);menu.scrollTop=0;
+    };
+    menu.addEventListener('click',e=>{
+      if(e.target.closest('button:not([data-close])'))close(menu.id);
+    },true);
+    $('ens-general').onclick=()=>set({code:false});
+    $('ens-code').onclick=()=>set({code:true});
+    $('ens-new').onclick=()=>newChat('').catch(e=>toast(e.message));
+    $('ens-workflow').onclick=()=>open('mode');
+    dialog.addEventListener('close',()=>{if(page==='accounts')render();});
     $('ens-invite').onclick=connectAgents;
-    $('ens-welcome-agents').onclick=connectAgents;
+    $('ens-welcome-agents').onclick=()=>{
+      if(waiting()&&joining==='checking'){skipped=draftKey();render();}
+      else connectAgents();
+    };
     $('ens-tools').onclick=e=>{const id=e.target.dataset.tool;if(id==='model-picker-permissions')show('options-dialog');else if(id)go(id);};
-    return {options,canSend,render,preview,connectAgents,syncGuide};
+    return {options,canSend,render,joining:waiting,resetDraft,preview,connectAgents,syncGuide};
   }
   window.Ensemble={init};
 })();

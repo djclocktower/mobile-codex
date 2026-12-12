@@ -7,7 +7,7 @@
     "test:layout": "node tools/verify_browser_suites.cjs",
     "test:project-layout": "node tools/verify_project_identity_browser.cjs",
     "test:project-transfer": "node tools/verify_project_transfer.cjs",
-    "test:ensemble": "node tools/test_ensemble.cjs && node tools/test_connect.cjs && node tools/test_ensemble_fixes.cjs",
+    "test:ensemble": "node tools/test_ensemble.cjs && node tools/test_connect.cjs && node tools/test_ensemble_fixes.cjs && node tools/test_chat_menu.cjs",
     "desktop": "node packages/desktop-companion/cli.cjs"
   },
   "devDependencies": {

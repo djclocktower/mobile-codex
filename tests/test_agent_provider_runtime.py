@@ -61,11 +61,17 @@ class RoomProviderRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.supports_auto_review('claude', help_text.replace(', auto', '')))
         self.assertFalse(runtime.supports_auto_review('claude', '--model auto'))
 
+    def test_chat_allows_only_web_search(self):
+        args = runtime.arguments('claude', '/bin/claude', {'mode': 'chat'})
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
+        self.assertEqual(args[args.index('--allowedTools') + 1], 'WebSearch')
+        self.assertNotIn('mcp__mobile__*', args)
+
     def test_claude_auto_review_does_not_bypass_the_native_mcp_classifier(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'write', 'approvalMode': 'auto-review'})
         self.assertEqual(args[args.index('--permission-mode') + 1], 'auto')
         self.assertNotIn('--allowedTools', args)
-        self.assertEqual(args[args.index('--tools') + 1], '')
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
         self.assertIn('--strict-mcp-config', args)
         self.assertNotIn('--dangerously-skip-permissions', args)
 
@@ -158,7 +164,7 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
     def test_claude_persists_and_resumes_specific_session_with_only_gated_mcp(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'write', 'sessionId': 'session-1', 'model': 'actual', 'effort': 'high'})
         self.assertEqual(args[args.index('--resume') + 1], 'session-1')
-        self.assertEqual(args[args.index('--tools') + 1], '')
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
         self.assertEqual(args[args.index('--permission-mode') + 1], 'dontAsk')
         self.assertNotIn('--no-session-persistence', args)
         self.assertNotIn('--dangerously-skip-permissions', args)
