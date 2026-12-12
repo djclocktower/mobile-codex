@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
-const {spawn}=require('node:child_process');
+const {spawn,spawnSync}=require('node:child_process');
 const {CliProvider}=require('../app/src/main/assets/rooms/providers.cjs');
 
 test('quota observation time survives failed checks and is cleared on sign-out',()=>{
@@ -155,8 +155,10 @@ test('immediate resend waits for the cancelled CLI and uses a fresh process',{ti
 const configureDownloadUser=engineSource.match(/String configureDownloadUser =\s*([\s\S]+?";)/)[1]
  .match(/"(?:[^"\\]|\\.)*"/g).map(literal=>JSON.parse(literal)).join('')
  .replaceAll('pacman-conf','fixture_pacman_conf').replace('/etc/pacman.conf','./pacman.conf');
+const guardPackages=engineSource.match(/String guardPackages =\s*([\s\S]+?";)\n/)[1]
+ .match(/"(?:[^"\\]|\\.)*"/g).map(literal=>JSON.parse(literal)).join('');
 const installPackages=JSON.parse(engineSource.match(/String installPackages = (".*");/)[1]);
-const installBootstrap=configureDownloadUser+installPackages+' && ';
+const installBootstrap=guardPackages+configureDownloadUser+installPackages+' && ';
 const freshPacmanConfig='[options]\nDownloadUser = alpm\n\n[aur]\nInclude = /etc/pacman.d/mirrorlist\n';
 const configuredPacmanConfig=freshPacmanConfig.replace('alpm','root');
 
@@ -186,10 +188,11 @@ output('PROMPT_0');readline.createInterface({input:process.stdin}).on('line',lin
 // Exercise the shipped shell prefix through the real setup process/event reader.
 // The fixture models a rootfs sync DB that -Sy considers current even though its
 // package URLs are gone. It performs no downloads or changes to the host system.
-async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacmanConfig){
+async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacmanConfig,{prepare,during}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-bootstrap-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const configPath=path.join(root,'pacman.conf');
- fs.writeFileSync(configPath,pacmanConfig);
+ const configPath=path.join(root,'pacman.conf'),db=path.join(root,'pacman-db');
+ fs.writeFileSync(configPath,pacmanConfig);fs.mkdirSync(db);
+ if(prepare)await prepare({root,db});
  const events=[];let finished;const done=new Promise(resolve=>finished=resolve);
  const provider=new CliProvider('claude',{root,host:async()=>({}),emit:(name,data)=>{events.push({name,...data});if(data.kind==='exit')finished(data.code);}});
  provider.check=async()=>provider.cap;t.after(()=>provider.dispose());
@@ -207,10 +210,11 @@ async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacm
  }
  `;
  const marker=`printf '%s\\n' '{"kind":"output","text":"OFFICIAL_INSTALLER_STARTED"}'`;
- provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no'},stdio:['pipe','pipe','pipe'],windowsHide:true});
+ provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no',MC_PACMAN_DB:db},stdio:['pipe','pipe','pipe'],windowsHide:true});
  await provider.setupStart('install');
+ if(during)await during({root,db,events});
  const code=await done;
- return {code,events,pacmanConfig:fs.readFileSync(configPath,'utf8')};
+ return {code,events,db,pacmanConfig:fs.readFileSync(configPath,'utf8')};
 }
 
 test('CLI installation refreshes stale sync metadata and streams bootstrap diagnostics without corrupting JSONL',{skip:!shell,timeout:10000},async t=>{
@@ -231,6 +235,42 @@ test('package setup repairs a misplaced download user and preserves a configured
  const initialized=await bootstrapFixture(t,installBootstrap,false,configuredPacmanConfig+'# existing configuration\n');
  assert.equal(initialized.code,0);
  assert.equal(initialized.pacmanConfig,configuredPacmanConfig+'# existing configuration\n');
+});
+
+test('a lock left by an interrupted pacman is cleared so setup and sign-in can continue',{skip:!shell||process.platform!=='linux',timeout:10000},async t=>{
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{prepare:({db})=>fs.writeFileSync(path.join(db,'db.lck'),'')});
+ assert.equal(result.code,0);assert.equal(fs.existsSync(path.join(result.db,'db.lck')),false);
+ assert.ok(result.events.some(e=>e.text?.includes('Removing a package lock left by an interrupted install')));
+ assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+});
+
+test('a lock held by a running pacman is kept until that pacman exits',{skip:!shell||process.platform!=='linux',timeout:15000},async t=>{
+ let holder;
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{
+  prepare:({root,db})=>{
+   fs.writeFileSync(path.join(db,'db.lck'),'');
+   const fake=path.join(root,'bin','pacman');fs.mkdirSync(path.dirname(fake));fs.symlinkSync(process.execPath,fake);
+   holder=spawn(fake,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});t.after(()=>holder.kill('SIGKILL'));
+  },
+  during:async({db,events})=>{
+   while(!events.some(e=>e.text?.includes('Waiting for another package install to finish')))await new Promise(r=>setTimeout(r,20));
+   assert.equal(fs.existsSync(path.join(db,'db.lck')),true);
+   assert.ok(!events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+   holder.kill('SIGKILL');
+  }});
+ assert.equal(result.code,0);assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+});
+
+test('package steps from Claude and Gemini setups take turns',{skip:!shell||process.platform!=='linux'||spawnSync('sh',['-c','command -v flock']).status!==0,timeout:15000},async t=>{
+ let holder;
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{
+  prepare:({db})=>{holder=spawn('sh',['-c','exec 9>"$1"; flock 9; exec sleep 60','sh',path.join(db,'.mobile-codex-setup.lock')],{stdio:'ignore'});t.after(()=>holder.kill('SIGKILL'));return new Promise(r=>setTimeout(r,200));},
+  during:async({events})=>{
+   while(!events.some(e=>e.text?.includes('Waiting for another Claude or Gemini setup')))await new Promise(r=>setTimeout(r,20));
+   assert.ok(!events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+   holder.kill('SIGKILL');
+  }});
+ assert.equal(result.code,0);assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
 });
 
 test('failed package synchronization keeps diagnostics and never starts the official CLI installer',{skip:!shell,timeout:10000},async t=>{

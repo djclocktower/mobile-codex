@@ -63,11 +63,11 @@ function release(child) {
   if(groups&&child.pid)try{process.kill(-child.pid,'SIGKILL');}catch{}
   for(const stream of [child.stdin,child.stdout,child.stderr])stream?.destroy();
 }
-async function terminate(child,grace=3000) {
+async function terminate(child,grace=3000,termGrace=500) {
   if(!child)return true;
   if(!exited(child)) {
     try{child.stdin?.end();}catch{}
-    if(!await waitExit(child,grace)){signalGroup(child,'SIGTERM');if(!await waitExit(child,500)){signalGroup(child,'SIGKILL');await waitExit(child,3000);}}
+    if(!await waitExit(child,grace)){signalGroup(child,'SIGTERM');if(!await waitExit(child,termGrace)){signalGroup(child,'SIGKILL');await waitExit(child,3000);}}
   }
   const confirmed=exited(child);
   release(child);return confirmed;
@@ -162,7 +162,9 @@ class CliProvider {
     if(String(text).length>16000)throw new Error('입력이 너무 깁니다.');
     return new Promise((resolve,reject)=>child.stdin.write(JSON.stringify({text:String(text)})+'\n',error=>error?reject(new Error('입력을 전달하지 못했습니다. 설치 또는 로그인 상태를 확인해 주세요.')):resolve({ok:true})));
   }
-  async setupStop() {const child=this.setup;this.setup=null;await terminate(child);return {ok:true};}
+  // Setup may be inside pacman, which removes its db.lck on SIGTERM once it reaches a safe point.
+  // A quick SIGKILL there leaves the lock behind and breaks the next install or sign-in.
+  async setupStop() {const child=this.setup;this.setup=null;await terminate(child,3000,15000);return {ok:true};}
   async run(input) {
     const {room,member,signal}=input, key=room.id+'-'+member.id;
     const signatureFor=id=>JSON.stringify([room.mode,room.projectKey,member.model,member.effort,member.approvalMode||'ask',id]);

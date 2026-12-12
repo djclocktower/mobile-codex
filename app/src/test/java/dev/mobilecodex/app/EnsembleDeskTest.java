@@ -18,6 +18,13 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=29,application=Application.class)
 public class EnsembleDeskTest {
+    @Test public void reviewSignalsTolerateCommonFormatting(){
+        for(String text:List.of("PASS","**PASS**","`PASS`","Pass.","# PASS\nLooks right","> PASS","PASS!"))
+            assertEquals(text,"PASS",TeamPlan.signal(text));
+        for(String text:List.of("FAIL","PASS - but one issue remains","I would not PASS this","PASSED?"))
+            assertNotEquals(text,"PASS",TeamPlan.signal(text));
+        assertEquals("AGREED",TeamPlan.signal("**Agreed.**\nWe converge on option B."));
+    }
     @Test public void weightedDistributionIsSmoothAndRebalances()throws Exception{
         JSONObject credits=null;
         List<String> order=new ArrayList<>();

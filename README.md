@@ -2,7 +2,7 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.3** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.4** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 ## First run
 
@@ -15,6 +15,8 @@ A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-cod
 7. Use **Models & effort** to adjust the models offered by your accounts. Subscription eligibility and usage limits depend on each provider. Leave optional paid overages off for subscription-only use.
 
 If the browser or setup window closes, return to **Agents**. Use **Continue sign-in** for a running login or **Check connections** to verify the saved session. Advanced controls remain available under Settings.
+
+Claude and Gemini share one Linux environment, so their package installs take turns. If an earlier setup was cancelled or the app closed during an install, the next attempt removes the leftover package lock automatically. A lock held by an install that is still running is kept until that install finishes.
 
 ## Workflows
 
@@ -69,6 +71,7 @@ npm test
 npx playwright install chromium --only-shell
 node tools/test_ensemble.cjs
 node tools/test_connect.cjs
+node tools/test_ensemble_fixes.cjs
 ./gradlew testDebugUnitTest assembleDebug
 ```
 

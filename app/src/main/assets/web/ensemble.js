@@ -8,7 +8,12 @@
     if (cls) e.className=cls;
     return e;
   };
+  const L=window.MobileCodexLocale, t=L?.t||(text=>text);
+  // Follow the app's language setting, not only the device locale.
+  const locale=()=>L?.language?.()==='ko'?'ko-KR':(navigator.language||'').toLowerCase().startsWith('ko')?'en-US':undefined;
   const names={codex:'Codex',claude:'Claude',gemini:'Gemini',local:'Local'};
+  const statusLabels={draft:'Draft',queued:'Scheduled',running:'Running',paused:'Paused',failed:'Failed',stopped:'Stopped',interrupted:'Interrupted',limited:'Stopped at a limit',completed:'Completed'};
+  const repeatLabels={60:'Every hour',1440:'Every day',10080:'Every week'};
   const modes={
     chat:['Chat','Everyone answers, or mention one agent. Follow-ups count toward the call limit.'],
     auto:['Auto','Route one plain request at a time using the split above, access and reported limits.'],
@@ -21,9 +26,9 @@
     review:['Peer review','The lead drafts, teammates critique independently, then the lead revises.'],
     consensus:['Consensus','Everyone proposes a solution and compares findings. The lead summarizes agreement and dissent.']
   };
-  function init({call,openFile,prose,startLogin,renderState,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings}) {
+  function init({call,openFile,prose,startLogin,renderState,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings,linuxChanged}) {
     const sheet=$('ens-sheet'), dialog=$('ensemble-dialog');
-    let page='', scope='', prefs, signature='', modelKey='', refreshing=false, runningThread='';
+    let page='', scope='', prefs, signature='', modelKey='', refreshing=false, runningThread='', redirecting=false, announced='';
     const peers=()=>agentUi?.agents()||[];
     const roster=()=>[{id:'codex',name:'Codex'},...peers()];
     const button=(text,fn,cls='')=>{
@@ -46,7 +51,7 @@
         const cap=agentUi.cap(a.id);
         const rows=a.id==='codex'?usageRows(state.rateLimits).filter(r=>!r.resetEpoch||r.resetEpoch*1000>Date.now()).map(r=>({value:r.used,label:r.label,reset:r.resetTime})):
           cap.state==='ready'?(cap.usage||[]).filter(r=>Number.isFinite(r.remainingPercent)&&(!Date.parse(r.resetsAt)||Date.parse(r.resetsAt)>Date.now()))
-            .map(r=>({value:100-r.remainingPercent,label:r.label,reset:Date.parse(r.resetsAt)?new Date(r.resetsAt).toLocaleString():''})):[];
+            .map(r=>({value:100-r.remainingPercent,label:r.label,reset:Date.parse(r.resetsAt)?new Date(r.resetsAt).toLocaleString(locale()):''})):[];
         const high=rows.sort((a,b)=>b.value-a.value)[0];
         const observedAt=a.id==='codex'?state.quotaObserved:cap.usageUpdatedAt;
         const stale=!observedAt||Date.now()-observedAt>300000;
@@ -54,13 +59,20 @@
       });
     }
     const calls=mode=>roster().length*(mode==='consensus'?2:mode==='debate'?prefs.rounds+1:1)+1+(mode==='hierarchy'&&peers().length>1?1:0);
-    function canSend() {
-      if (['chat','auto'].includes(prefs.mode))return true;
+    // navigate=false only reports the problem, so a form being filled in is kept.
+    function canSend(navigate=true) {
+      if (prefs.mode==='chat')return true;
+      if (prefs.mode==='auto'){
+        const ids=roster().map(a=>a.id);
+        if(Object.entries(prefs.weights).some(([id,share])=>share>0&&ids.includes(id)))return true;
+        toast('Every invited agent has a 0% share. Adjust the Auto split or invite another agent.');
+        if(navigate)open('mode');return false;
+      }
       if (!peers().length) {
-        toast('Invite a teammate to run this workflow.'); go('composer-invite'); return false;
+        toast('Invite a teammate to run this workflow.'); if(navigate)go('composer-invite'); return false;
       }
       if(calls(prefs.mode)>prefs.budget){
-        toast('This workflow needs '+calls(prefs.mode)+' calls. Raise the budget or select a shorter workflow.');open('mode');return false;
+        toast('This workflow needs '+calls(prefs.mode)+' calls. Raise the budget or select a shorter workflow.');if(navigate)open('mode');return false;
       }
       return true;
     }
@@ -98,8 +110,13 @@
       const knobs=['Claude share','Gemini share'].map((title,i)=>{
         const k=make('button');k.type='button';k.setAttribute('role','slider');k.setAttribute('aria-label',title);
         k.onkeydown=e=>{
-          if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
-          e.preventDefault();move(i,(i?b:a)+(i?-1:1)*(['ArrowLeft','ArrowDown'].includes(e.key)?-1:1));save();
+          // Left/Right move the handle where it appears. Up/Down and Page keys change this
+          // handle's share. Home/End set the share to its minimum or maximum.
+          const share=i?-1:1, pos=i?b:a;
+          const next={ArrowLeft:pos-1,ArrowRight:pos+1,ArrowUp:pos+share,ArrowDown:pos-share,PageUp:pos+10*share,PageDown:pos-10*share,
+            Home:i?100:0,End:i?a:b}[e.key];
+          if(next===undefined)return;
+          e.preventDefault();move(i,next);save();
         };
         rail.append(k);return k;
       });
@@ -168,14 +185,15 @@
       const update=async patch=>{await rpc('agent',{id:a.id,...patch});toast('Applies on the next scheduled turn.');};
       controls.append(action(paused?'Resume':'Hold next turn',()=>update({paused:!paused})),action(plan.redirected?.includes(a.id)?'Replace direction':'Redirect',()=>{
         const note=field('Direction for '+a.name+'’s next turn','area');note.maxLength=2000;
-        controls.replaceChildren(note,action('Apply',async()=>{await update({text:note.value});open('board');}),action('Cancel',()=>open('board')));
+        redirecting=true;
+        controls.replaceChildren(note,action('Apply',async()=>{await update({text:note.value});redirecting=false;open('board');}),action('Cancel',()=>{redirecting=false;open('board');}));
         note.focus();
       }));
       return controls;
     }
     const bind=()=>({workspaceKey:getState().workspace?.key||'',expectedThreadId:getState().threadId||''});
     const rpc=(name,data={})=>call('ensemble.'+name,{...bind(),...data});
-    const date=t=>new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const date=time=>new Date(time).toLocaleString(locale(),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
     const controls=(...items)=>{const bar=make('div',null,'ens-controls');bar.append(...items);return bar;};
     const tabs={tasks:'Tasks',notes:'Memory',files:'Files'};
     let generation=0,revision,refreshTasks,fileQuery='',filter='';
@@ -218,9 +236,9 @@
             const card=make('div',null,'ens-card'),buttons=controls();
             const change=async cmd=>{await rpc('tasks',{id:t.id,action:cmd});await load();};
             const dep=rows.find(d=>d.id===t.after);
-            card.append(make('strong',t.milestone||modes[t.team.mode]?.[0]||'Task'),hint(t.status+' · '+t.team.budget+' calls max'),make('p',t.text,'ens-body'));
+            card.append(make('strong',t.milestone||modes[t.team.mode]?.[0]||'Task'),hint((statusLabels[t.status]||t.status)+' · '+t.team.budget+' calls max'),make('p',t.text,'ens-body'));
             if(dep)card.append(hint('After '+(dep.milestone||dep.text.slice(0,40))));
-            if(t.status==='queued')card.append(hint('Scheduled '+date(t.due)+(t.repeat?' · Every '+t.repeat/60+'h':'')));
+            if(t.status==='queued')card.append(hint('Scheduled '+date(t.due)+(t.repeat?' · '+(repeatLabels[t.repeat]||'Every '+t.repeat/60+'h'):'')));
             if(t.note)card.append(hint(t.note));
             if(t.status==='running'&&avg)card.append(hint('Estimated finish '+date(t.started+avg)+' based on past tasks'));
             if(t.status==='running')buttons.append(action('Team controls',()=>open('board')));
@@ -230,7 +248,7 @@
               if(t.status!=='completed')buttons.append(action('Mark done',()=>change('done')));
               buttons.append(action('Remove',()=>buttons.replaceChildren(action('Confirm removal',()=>change('remove')),action('Cancel',load))));
             }
-            if(t.checkpoint)buttons.append(action('Branch before run',async()=>{
+            if(t.checkpoint&&t.status!=='running'&&!getState().busy)buttons.append(action('Branch before run',async()=>{
               await call('chat.fork',{...bind(),id:getState().threadId,untilMessageId:t.checkpoint});dismiss();
             }));
             card.append(buttons);lane.append(card);
@@ -245,7 +263,7 @@
         const args={after:'',repeat:0,retries:0,resumeQuota:false};
         const save=async arm=>{
           if(!text.value.trim())return toast('Enter a task.');
-          if(!canSend())return;
+          if(!canSend(false))return;
           await rpc('tasks',{...args,action:'add',arm,text:text.value,milestone:milestone.value,due:due.value?new Date(due.value).getTime():0,
             model:$('model').value,effort:$('effort').value,team:options()});open('tasks');
         };
@@ -274,15 +292,23 @@
         const save=async remove=>{await rpc('notes',{action:'edit',id:note.id||'',scope,enabled,text:content.value,remove});open('notes');};
         body.replaceChildren(select('Share with',Object.entries(types),scope,v=>scope=v),content,toggle('Include in future prompts',enabled,v=>enabled=v),
           controls(action('Save',()=>save(false)),action('Cancel',()=>open('notes'))));
-        if(note.id)body.append(action('Delete note',()=>save(true)));
+        if(note.id){
+          const remove=make('div');
+          const ask=()=>remove.replaceChildren(action('Delete note',()=>remove.replaceChildren(action('Confirm delete',()=>save(true)),action('Keep note',ask))));
+          ask();body.append(remove);
+        }
         content.focus();
       }
+      let findSeq=0;
       const find=async()=>{
         if(!search.value.trim())return;
+        const seq=++findSeq;
         const {matches=[]}=await rpc('notes',{query:search.value});
+        if(seq!==findSeq)return;
         results.replaceChildren(hint(matches.length?'Tap an excerpt to save a reference.':'No matches.'));
         for(const hit of matches){
-          const row=button('',()=>edit({text:'From '+hit.title+'\n'+hit.text}),'ens-row');
+          // Notes hold at most 2,000 characters.
+          const row=button('',()=>edit({text:('From '+hit.title+'\n'+hit.text).slice(0,2000)}),'ens-row');
           row.append(make('strong',hit.title),make('small',hit.text));results.append(row);
         }
       };
@@ -300,9 +326,12 @@
     async function files(body){
       const query=field('Search names or small text files','search'),list=make('div',null,'ens-stack');
       query.value=fileQuery;
+      let searchSeq=0;
       const search=async()=>{
         fileQuery=query.value;list.replaceChildren(hint('Looking through the project…'));
+        const seq=++searchSeq;
         const {files=[],limited}=await rpc('files',{query:fileQuery});
+        if(seq!==searchSeq)return;
         const groups=[...new Set(files.map(f=>f.type))].sort();
         if(!groups.includes(filter))filter='';
         const draw=()=>{
@@ -346,6 +375,7 @@
       const rows=[];let row=[],v='',quoted=false;
       for(let i=0;i<=text.length&&rows.length<100;i++){
         const c=text[i];
+        if(i===text.length&&!row.length&&v===''&&rows.length)break; // file ends with a newline
         if(i===text.length||(!quoted&&(c==='\n'||c===sep))){
           if(row.length<30)row.push(v);v='';
           if(c!==sep){rows.push(row);row=[];}
@@ -371,7 +401,7 @@
             prev.disabled=!number;next.disabled=number+1>=data.pages;sheet.append(controls(prev,hint((number+1)+' / '+data.pages),next));
           }
         }else if(data.type==='Workbook'||data.type==='Table'){
-          sheet.append(hint('First sheet · up to 100 rows and 30 columns · stored values'),grid(data.type==='Workbook'?workbook(data):tableRows(data.text,path.endsWith('.tsv')?'\t':',')));
+          sheet.append(hint('First sheet · up to 100 rows and 30 columns · stored values'),grid(data.type==='Workbook'?workbook(data):tableRows(data.text,/\.tsv$/i.test(path)?'\t':',')));
         }else if(data.type==='Markdown'){
           const body=make('div',null,'ens-prose');prose(body,data.text,'preview',true);sheet.append(body);
         }else sheet.append(make('pre',data.text));
@@ -382,8 +412,13 @@
           }
           if(data.old!=null){
             const before=data.old.split('\n'),after=data.text.split('\n'),changes=[['Line','Earlier','Current']];
-            let count=0;
-            for(let i=0;i<Math.max(before.length,after.length);i++)if(before[i]!==after[i]&&++count<100)changes.push([i+1,before[i],after[i]]);
+            let count=0,start=0,endB=before.length,endA=after.length;
+            while(start<endB&&start<endA&&before[start]===after[start])start++;
+            while(endB>start&&endA>start&&before[endB-1]===after[endA-1]){endB--;endA--;}
+            for(let i=0;i<Math.max(endB,endA)-start;i++){
+              const old=start+i<endB?before[start+i]:undefined,now=start+i<endA?after[start+i]:undefined;
+              if(old!==now&&++count<100)changes.push([start+i+1,old,now]);
+            }
             sheet.insertBefore(grid(changes),sheet.children[4]);if(count>=100)sheet.insertBefore(hint('First 99 differing lines'),sheet.children[4]);
           }
           sheet.append(hint('Up to five prior text previews are retained locally. History covers versions opened here.'));
@@ -414,7 +449,7 @@
     }
     async function runtime(action){
       const result=await call('linux.'+action,action==='enable'?{enabled:true}:{});
-      if(result&&typeof result.installed==='boolean')getState().linux=result;
+      if(result&&typeof result.installed==='boolean'){if(linuxChanged)linuxChanged(result);else getState().linux=result;}
     }
     function syncGuide(){
       const info=getState().linux;
@@ -437,16 +472,24 @@
       if(status)strip.append(make('span',status,'ens-badge'));
       parent.append(strip);
     }
+    let download=null;
+    function paintDownload(info){
+      if(!download||!info)return;
+      const {meter,text,phase}=download,total=info.totalBytes||info.downloadBytes;
+      if(total&&info.state==='downloading'){meter.max=total;meter.value=info.downloadedBytes||0;}
+      text.textContent=phase+' phone tools…'+(meter.max>1?' '+Math.round(100*meter.position)+'%':'');
+    }
     function drawGuide(){
       if(!inGuide())return;
       const s=getState(),info=s.linux,logged=signedIn();
       const ids=peers().map(a=>a.id);
       const busy=s.busy||s.proBusy;
       const setup=providers.map(([id])=>agentUi.progress(id));
-      const key=JSON.stringify([logged,s.authState,s.authError,busy,info,ids,checking,preparing,guideError,
+      const {downloadedBytes,...steady}=info||{};
+      const key=JSON.stringify([logged,s.ready,s.authState,s.authError,busy,info?steady:info,ids,checking,preparing,guideError,
         providers.map(([id],i)=>[agentUi.cap(id).state,agentUi.cap(id).auth,setup[i].running,setup[i].verifying,setup[i].action])]);
-      if(key===guideKey)return;
-      guideKey=key;
+      if(key===guideKey){paintDownload(info);return;}
+      guideKey=key;download=null;
       const scroll=dialog.scrollTop;
       sheet.replaceChildren();
       const add=(parent,label,fn,primary=true,disabled=false)=>{
@@ -484,9 +527,8 @@
         }else if(info.busy){
           const phase={downloading:'Downloading',verifying:'Verifying',extracting:'Unpacking',checking:'Checking'}[info.state]||'Preparing';
           const meter=make('progress');meter.setAttribute('aria-label',phase);
-          const total=info.totalBytes||info.downloadBytes;
-          if(total&&info.state==='downloading'){meter.max=total;meter.value=info.downloadedBytes||0;}
-          card.append(hint(phase+' phone tools…'+(meter.max>1?' '+Math.round(100*meter.position)+'%':'')),meter);
+          const text=hint('');download={meter,text,phase};paintDownload(info);
+          card.append(text,meter);
           add(card,'Cancel download',()=>step('Stopping…',async()=>{autoEnable=false;await runtime('cancel');}),false);
         }else{
           card.append(hint('Both agents use a shared Linux environment on your phone. Enabling it also makes Linux available to Codex and the terminal.'));
@@ -544,7 +586,7 @@
     agentUi.setGuide(connectAgents,syncGuide);
 
     function open(key) {
-      generation++;refreshTasks=null;page=key;
+      generation++;refreshTasks=null;page=key;redirecting=false;
       $('ens-heading').textContent=tabs[key]||{accounts:'Connect agents',board:'Team activity',projects:'Projects',mode:'Workflow',models:'Models & effort'}[key];
       sheet.replaceChildren();
       if(tabs[key])desk(key);
@@ -595,6 +637,9 @@
     }
     function drawBoard(){
       const s=getState(), plan=s.teamPlan, rows=usage(), active=s.agentRun?.states||{};
+      // Rebuilding would discard a redirect that is being typed. Redraw once the run ends.
+      if(redirecting&&plan?.status==='running')return;
+      redirecting=false;
       const key=JSON.stringify([rows,active,plan,s.busy,s.invocations?.slice(0,8),refreshing]);
       if(signature===key) return;
       signature=key;
@@ -649,6 +694,21 @@
       }
       sheet.scrollTop=top;
     }
+    let pruned=false;
+    function pruneStoredControls(account){
+      const s=getState();
+      if(pruned||!account||!Array.isArray(s.sessions)||!s.sessions.length)return;
+      pruned=true;
+      const live=new Set(s.sessions.map(x=>x.id));
+      try{
+        for(let i=localStorage.length-1;i>=0;i--){
+          const name=localStorage.key(i);
+          if(!name?.startsWith('ensemble:v2:'))continue;
+          let parts;try{parts=JSON.parse(name.slice(12));}catch{continue;}
+          if(Array.isArray(parts)&&parts[0]===account&&parts[2]&&!live.has(parts[2]))localStorage.removeItem(name);
+        }
+      }catch{}
+    }
     function render(){
       const s=getState(), keys=[s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||''];
       const next='ensemble:v2:'+JSON.stringify([...keys,s.threadId||'']);
@@ -656,6 +716,7 @@
         if(scope&&dialog.open&&page!=='accounts')dismiss();
         if(peers().length&&!s.agentProviders?.length&&!s.busy)agentUi.refreshProviders().catch(()=>{});
         scope=next;generation++;fileQuery='';filter='';
+        pruneStoredControls(keys[0]);
         let v,legacy;
         try {v=JSON.parse(localStorage.getItem(scope));legacy=JSON.parse(localStorage.getItem('ensemble:v1:'+JSON.stringify(keys)));}catch{}
         v=v||s.teamSettings||legacy||{};
@@ -670,17 +731,19 @@
       $('ens-code').setAttribute('aria-pressed',String(prefs.code));
       $('ens-tools').hidden=!prefs.code;
       $('ens-mode').textContent=modes[prefs.mode][0];
-      $('prompt').placeholder=prefs.code?'Describe a change…':peers().length?'Message the team…':'Message Codex…';
-      $('welcome-title').textContent=prefs.code?'What shall we build?':'What shall we work on?';
-      $('welcome-description').textContent=prefs.code?'Inspect files, run checks and review changes.':peers().length?roster().map(a=>a.name).join('  ·  '):'Choose a project or invite your team.';
+      $('prompt').placeholder=prefs.code?t('변경할 내용을 설명해 주세요…'):peers().length?t('팀에게 메시지 보내기…'):t('Codex에게 메시지 보내기…');
+      $('welcome-title').textContent=prefs.code?t('무엇을 만들까요?'):t('어떤 작업을 해 볼까요?');
+      $('welcome-description').textContent=prefs.code?t('파일을 살펴보고, 검사를 실행하고, 변경 사항을 검토하세요.'):peers().length?roster().map(a=>a.name).join('  ·  '):t('프로젝트를 고르거나 팀을 초대하세요.');
       if(s.authState==='signed_out'){
-        $('welcome-title').textContent='Welcome to Ensemble';
-        $('welcome-description').textContent='Start with ChatGPT, then add Claude or Gemini.';
+        $('welcome-title').textContent=t('Ensemble에 오신 것을 환영합니다');
+        $('welcome-description').textContent=t('ChatGPT로 시작한 뒤 Claude나 Gemini를 추가하세요.');
       }
       const high=usage().filter(a=>forecast(a)||a.used!=null&&a.used>=Math.min(prefs.warn,prefs.ceiling));
       const warning=$('ens-warning');
       warning.hidden=!high.length;
-      warning.textContent=high.map(a=>a.name+' '+a.used+'% used'+(a.stale?' · refresh':a.used>=prefs.ceiling?' · stop':forecast(a)?' · near stop':'')).join(' · ')+'   ›';
+      const summary=high.map(a=>a.name+' '+a.used+'% used'+(a.stale?' · refresh':a.used>=prefs.ceiling?' · stop':forecast(a)?' · near stop':'')).join(' · ');
+      warning.textContent=summary+'   ›';
+      if(summary!==announced){announced=summary;$('ens-announce').textContent=summary;}
       const plan=s.teamPlan, bar=$('ens-progress');
       bar.hidden=!plan || (plan.status==='completed'&&['chat','auto'].includes(plan.mode));
       if (plan) bar.textContent=(plan.status==='running'?plan.stage:plan.status==='completed'?'Report ready':plan.status)+' · '+plan.calls+'/'+plan.limit+' calls  ›';

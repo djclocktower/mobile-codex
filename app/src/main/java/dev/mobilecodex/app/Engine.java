@@ -268,13 +268,17 @@ public final class Engine {
     private String runningCard="";
     private long boardVersion,checkedScheduledUsage;
     private boolean checkingScheduledUsage;
-    private int scheduledUsed(){
-        return active!=null&&java.time.LocalDate.now().toString().equals(active.optString("boardDate"))?active.optInt("boardUsed"):0;
+    private static int scheduledUsed(JSONObject chat){
+        return chat!=null&&java.time.LocalDate.now().toString().equals(chat.optString("boardDate"))?chat.optInt("boardUsed"):0;
     }
-    private boolean debitScheduledCall(GroupRun run,JSONObject owner){
+    private int scheduledUsed(){ return scheduledUsed(active); }
+    private boolean debitScheduledCall(GroupRun run,JSONObject owner,String next){
         if(runningCard.isEmpty())return true;
-        int used=scheduledUsed();
-        if(active!=owner||used>=owner.optInt("boardCap",12)){run.plan.stop("Daily task budget reached");return false;}
+        if(owner==null){run.plan.stop("The scheduled task's chat is no longer available");return false;}
+        // Invited agents keep working in the background; Codex can only run in the open chat.
+        if(active!=owner&&AgentGroup.CODEX.equals(next)){run.plan.stop("Another chat was opened during this scheduled task. Reopen its chat and run it again.");return false;}
+        int used=scheduledUsed(owner);
+        if(used>=owner.optInt("boardCap",12)){run.plan.stop("Daily task budget reached");return false;}
         try{
             owner.put("boardDate",java.time.LocalDate.now().toString()).put("boardUsed",used+1);
             boardVersion++;
@@ -431,7 +435,7 @@ public final class Engine {
             boolean mustVerify=task.optBoolean("waitingReset");
             if(mustVerify&&weighted)blocked=true;
             for(String id:needed){
-                if(weighted&&settings.getJSONObject("weights").optInt(id)==0)continue;
+                if(weighted&&settings.optJSONObject("weights")!=null&&settings.optJSONObject("weights").optInt(id)==0)continue;
                 QuotaDelegation.Peer peer=quotaPeer(active,id);
                 if(mustVerify&&(peer==null||!Double.isFinite(peer.remaining()))){
                     if(weighted){blocked=true;continue;}
@@ -460,7 +464,7 @@ public final class Engine {
             runningCard="";
             try{TaskBoard.finish(task,"failed",e.getMessage(),now);}catch(Exception ignored){}
             persist();publish();
-            taskNotification("failed","Scheduled task paused","Check Tasks before retrying.",threadId,"");
+            taskNotification("failed",t("예약 작업이 일시 중지되었습니다"),t("다시 시도하기 전에 작업 목록을 확인해 주세요."),threadId,"");
         }
     }
     private void intervene(JSONObject args)throws Exception{
@@ -3818,13 +3822,29 @@ public final class Engine {
                             + "sed -i -e '/^[[:space:]]*DownloadUser[[:space:]]*=/d' "
                             + "-e '/^[[:space:]]*\\[options\\][[:space:]]*$/a DownloadUser = root' /etc/pacman.conf && "
                             + "[ \"$(pacman-conf DownloadUser)\" = root ] || { echo 'Could not configure the guest pacman download user.' >&2; exit 1; }; fi; ";
+                        // Claude and Antigravity share one rootfs, so their package steps take turns
+                        // (flock on fd 9, released as soon as pacman returns). A db.lck left by an
+                        // interrupted pacman (cancelled setup, killed app) is removed only when no
+                        // pacman process is alive; otherwise it would block every later sign-in.
+                        String guardPackages =
+                            "mc_db=${MC_PACMAN_DB:-/var/lib/pacman}; "
+                            + "mc_busy() { for c in /proc/[0-9]*/cmdline; do a=$(tr '\\000' '\\n' < \"$c\" 2>/dev/null | head -n 1); [ \"${a##*/}\" = pacman ] && return 0; done; return 1; }; "
+                            + "if command -v flock >/dev/null 2>&1 && mkdir -p \"$mc_db\" 2>/dev/null && [ -w \"$mc_db\" ]; then exec 9>\"$mc_db/.mobile-codex-setup.lock\"; "
+                            + "flock -n 9 || { echo 'Waiting for another Claude or Gemini setup to finish installing packages...' >&2; "
+                            + "flock -w 900 9 || { echo 'Another setup is still installing packages. Try again after it finishes.' >&2; exit 75; }; }; fi; "
+                            + "mc_i=0; while [ -e \"$mc_db/db.lck\" ]; do "
+                            + "if ! mc_busy; then echo 'Removing a package lock left by an interrupted install.' >&2; rm -f \"$mc_db/db.lck\" || exit 1; break; fi; "
+                            + "[ $mc_i -eq 0 ] && echo 'Waiting for another package install to finish...' >&2; "
+                            + "mc_i=$((mc_i+1)); [ $mc_i -ge 600 ] && { echo 'Another package install is still running. Try again after it finishes.' >&2; exit 75; }; sleep 1; done; "
+                            + "mc_pacman() { pacman \"$@\" >&2; mc_s=$?; exec 9>&-; "
+                            + "[ $mc_s -eq 0 ] || [ ! -e \"$mc_db/db.lck\" ] || echo 'The package database is locked by another install. Wait for it to finish, then tap Try again.' >&2; return $mc_s; }; ";
                         // Sign in can be pressed before Install CLI on a rootfs without Python.
-                        // stdout belongs to the JSONL protocol; surface pacman progress on stderr.
-                        String installPackages = "pacman -Syyu --noconfirm --needed python curl ca-certificates >&2";
+                        // stdout belongs to the JSONL protocol; mc_pacman sends pacman progress to stderr.
+                        String installPackages = "mc_pacman -Syyu --noconfirm --needed python curl ca-certificates";
                         String bootstrap = action.equals("install")
-                            ? configureDownloadUser + installPackages + " && "
+                            ? guardPackages + configureDownloadUser + installPackages + " && "
                             : "if ! /usr/bin/python3 -c 'import sys' >/dev/null 2>&1; then "
-                                + configureDownloadUser + installPackages + " || exit $?; fi; ";
+                                + guardPackages + configureDownloadUser + installPackages + " || exit $?; fi; ";
                         ProcessBuilder builder=linux.command(bootstrap+"exec /usr/bin/python3 /workspace/provider-runtime.py "+provider+" "+action,directory,codexHome.root(),runtimeAliases());
                         reply.complete(obj("argv",new JSONArray(builder.command())),null);
                     }
@@ -4146,8 +4166,9 @@ public final class Engine {
         if(!quotaScopeValid(run,owner))return null;
         Set<String> blocked=new HashSet<>(reserved);
         blocked.addAll(run.plan.paused);
-        if(run.plan.auto()&&run.plan.settings.optJSONObject("weights")!=null)for(String id:AgentGroup.participants(owner))
-            if(run.plan.settings.optJSONObject("weights").optInt(id)==0)blocked.add(id);blocked.addAll(run.attempted);blocked.addAll(run.queue);
+        JSONObject weights=run.plan.auto()?run.plan.settings.optJSONObject("weights"):null;
+        if(weights!=null)for(String id:AgentGroup.participants(owner))if(weights.optInt(id)==0)blocked.add(id);
+        blocked.addAll(run.attempted);blocked.addAll(run.queue);
         for(AgentTurn activeTurn:run.active.values())blocked.add(activeTurn.id);
         if(run.codexRunning)blocked.add(AgentGroup.CODEX);
         List<QuotaDelegation.Peer> peers=new ArrayList<>();
@@ -4307,7 +4328,7 @@ public final class Engine {
             }
             if(overLimit(run.plan,owner,next)){run.plan.stop(AgentGroup.name(next)+" reached the usage stop");break;}
             if(run.plan.exhausted()){run.plan.stop("Call budget reached");break;}
-            if(!debitScheduledCall(run,owner)||!run.plan.reserve())break;
+            if(!debitScheduledCall(run,owner,next)||!run.plan.reserve())break;
             run.attempted.add(next);
             if (next.equals(AgentGroup.CODEX)) {
                 startCodexForGroup(run, owner, callers);
@@ -4485,8 +4506,8 @@ public final class Engine {
         run.failed|=run.plan.rejected;
         String outcome=run.failed?"failed":run.plan.truncated?"limited":"completed";
         checkpoint(run,outcome);endCard(run,outcome);
-        taskNotification(run.failed?"failed":"completed",run.failed?"Team run incomplete":run.plan.truncated?run.plan.reason:"Team finished",
-            run.failed||run.plan.truncated?"Check the chat before continuing.":"Your team's replies are ready.",run.local,"");
+        taskNotification(run.failed?"failed":"completed",run.failed?t("팀 작업을 마치지 못했습니다"):run.plan.truncated?run.plan.reason:t("팀 작업 완료"),
+            run.failed||run.plan.truncated?t("계속하기 전에 대화를 확인해 주세요."):t("팀의 답변이 준비되었습니다."),run.local,"");
         group = null; drainAgentConsents();
         if(run.failed)armedChatQueues.remove(run.local);
         syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();

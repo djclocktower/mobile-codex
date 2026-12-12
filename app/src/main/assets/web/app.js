@@ -1787,10 +1787,10 @@
     if (C.isLoggedIn(state.account) && !add) return openAccountSettings();
     if (!add && !accountNeedsLogin()) return openAccountSettings();
     show('login-dialog'); $('device-code').textContent = t('연결 준비 중'); $('open-login').disabled = true;
-    $('login-help').textContent='Return to Ensemble after signing in.';
+    $('login-help').textContent=t('로그인한 뒤 Ensemble로 돌아오세요.');
     let result;
     try{result=await call(add ? 'auth.add' : 'auth.login');}
-    catch(e){$('device-code').textContent='Sign-in unavailable';$('login-help').textContent=e.message+' Close and try again.';return;}
+    catch(e){$('device-code').textContent=t('로그인을 시작할 수 없습니다');$('login-help').textContent=e.message+' '+t('닫은 뒤 다시 시도해 주세요.');return;}
     if(!$('login-dialog').open){
       if(result?.loginId)call('auth.cancel',{loginId:result.loginId}).catch(()=>{});
       return;
@@ -1798,7 +1798,7 @@
     login=result;
     if (!C.safeLoginUrl(login?.verificationUrl) || typeof login.userCode !== 'string' || !login.userCode.trim()) {
       call('reports.invalidLoginResponse').catch(() => {});
-      $('device-code').textContent='Try again';$('login-help').textContent='Could not verify the sign-in link. Close and try again.';return;
+      $('device-code').textContent=t('다시 시도');$('login-help').textContent=t('로그인 링크를 확인하지 못했습니다. 닫은 뒤 다시 시도해 주세요.');return;
     }
     $('device-code').textContent = login.userCode; $('open-login').disabled = false;
   }
@@ -2882,7 +2882,7 @@
     if(!login||!C.safeLoginUrl(login.verificationUrl)||!login.userCode)return;
     const current=login;
     try{await call('ui.copyCode',{code:current.userCode});}
-    catch{ $('login-help').textContent='Copy the code above manually, then enter it in the browser.'; }
+    catch{ $('login-help').textContent=t('위 코드를 직접 복사한 뒤 브라우저에 입력해 주세요.'); }
     if(login===current)await call('ui.loginBrowser',{url:current.verificationUrl});
   });
   $('login-dialog').addEventListener('close', () => { if (login?.loginId) call('auth.cancel', {loginId: login.loginId}).catch(() => {}); login = null; });
@@ -3047,7 +3047,8 @@
   const resetCreditPanel = $('reset-credits');
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
   ensemble = window.Ensemble?.init({call,openFile,prose,startLogin,renderState:render,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
-    refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings});
+    refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings,
+    linuxChanged:value=>{state.linux=linuxStatus(value);linuxStatusError='';renderDevtools();renderLinux();}});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();
   call('state').then(async initial => { render(initial); loadCharacterPacks(); recoverVoiceInput(); loadUpdates(); try { acceptPickedAttachments(await call('attachments.recover'), ''); } catch {} }).catch(e => toast(e.message));

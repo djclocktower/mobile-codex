@@ -182,6 +182,9 @@ final class Artifacts {
             }
             if(type.equals("Other"))throw new IOException("Preview unavailable for this type.");
             String value=new String(read(in,256000),StandardCharsets.UTF_8);
+            // Never keep snapshot copies of hidden or key files that browse and export also skip.
+            if(!Arrays.stream(path.split("/")).allMatch(Artifacts::include))
+                return obj("versions",new JSONArray()).put("type",type).put("text",value);
             return versions(path,value,args.optString("compare")).put("type",type).put("text",value);
         }
     }

@@ -76,9 +76,14 @@ final class TeamPlan {
     List<String> batch(){return phases.get(at).members;}
     void answer(String id,String message,String messageId){
         if(reporting() && lead.equals(id) && !message.isBlank()) reportId=messageId;
-        String first=message.strip().split("\\R",2)[0].trim();
+        String first=signal(message);
         if(mode.equals("gate") && at==1 && first.equals("PASS"))passed.add(id);
         if(mode.equals("debate") && at>0 && first.equals("AGREED"))passed.add(id);
+    }
+    /** The first line as a bare upper-case word: models often write **PASS**, `PASS`, "Pass." or "# AGREED". */
+    static String signal(String message){
+        String first=message.strip().split("\\R",2)[0];
+        return first.replaceAll("^[\\s>#*_`\"'\\[(-]+|[\\s*_`\"'\\])!.:;,-]+$","").trim().toUpperCase(Locale.ROOT);
     }
     boolean repeated(String id,String reply) {
         String clean=reply.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);

@@ -87,9 +87,9 @@ body .topbar {background:var(--bg);box-shadow:none;border:0}
 .ens-tabs button{flex:1;background:none;box-shadow:none;border:1px solid transparent;color:var(--text-2);border-radius:12px;font-size:14px;min-height:38px}
 #ens-sheet .ens-tabs [aria-pressed=true]{background:var(--surface);color:var(--rust);border-color:var(--divider)}
 #ens-sheet .ens-labels span{font-size:clamp(11px,3.4vw,14px);font-weight:600;font-variant-numeric:tabular-nums}
-.ens-rail{position:relative;height:44px;margin:0 12px;touch-action:none;user-select:none}
+.ens-rail{position:relative;height:48px;margin:0 12px;touch-action:none;user-select:none}
 .ens-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:10px}
-#ens-sheet .ens-rail button{position:absolute;top:7px;transform:translateX(-50%);height:30px;width:23px;min-width:0;min-height:0;border-radius:12px;background:#fff;border:1px solid #ac9d91;box-shadow:0 1px 4px #33221138;padding:0;touch-action:none}
+#ens-sheet .ens-rail button{position:absolute;top:9px;transform:translateX(-50%);height:30px;width:23px;min-width:0;min-height:0;border-radius:12px;background:#fff;border:1px solid #ac9d91;box-shadow:0 1px 4px #33221138;padding:0;touch-action:none}
 .ens-rail button:after{content:'';position:absolute;inset:7px 8px;border-inline:1px solid #9f8978}
 #ens-sheet .ens-range{grid-template-columns:1fr auto;gap:0;font-size:15px}
 #ens-sheet .ens-range strong {font-weight:500;color:var(--rust)}
@@ -151,3 +151,6 @@ body .topbar {background:var(--bg);box-shadow:none;border:0}
 .ens-provider .provider-login-link .secondary-button{min-height:32px;background:none;box-shadow:none;border:0;color:var(--rust);font-size:14px}
 .ens-provider progress{width:100%;accent-color:var(--rust)}
 .ens-provider input{background:var(--surface);color:var(--text);border-radius:12px;padding:12px;border:1px solid var(--border)}
+
+/* 48px touch target around the slim slider handles. */
+.ens-rail button:before{content:'';position:absolute;inset:-9px -13px}

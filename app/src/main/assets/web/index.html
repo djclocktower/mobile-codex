@@ -67,14 +67,14 @@
     <div class="workspace-body">
       <section class="conversation">
         <nav id="ens-nav" aria-label="Workspace">
-          <button id="ens-projects"><svg><use href="#i-folder"/></svg>Projects</button>
-          <button id="ens-board"><svg><use href="#i-users"/></svg><span id="ens-count">Team</span></button>
-          <button id="ens-desk">Desk</button>
+          <button id="ens-projects" aria-haspopup="dialog"><svg><use href="#i-folder"/></svg>Projects</button>
+          <button id="ens-board" aria-haspopup="dialog"><svg><use href="#i-users"/></svg><span id="ens-count">Team</span></button>
+          <button id="ens-desk" aria-haspopup="dialog">Desk</button>
           <button id="ens-code" aria-pressed="false"><span aria-hidden="true">&lt;/&gt;</span>Code</button>
         </nav>
         <div id="ens-tools" hidden><button data-tool="files-toggle">Files</button><button data-tool="show-terminal">Terminal</button><button data-tool="show-changes">Changes</button><button data-tool="model-picker-permissions">Access</button></div>
-        <button id="ens-warning" role="status" hidden></button>
-        <button id="ens-progress" hidden></button>
+        <button id="ens-warning" aria-haspopup="dialog" hidden></button><span id="ens-announce" class="sr-only" role="status" aria-live="polite"></span>
+        <button id="ens-progress" aria-haspopup="dialog" hidden></button>
         <div id="chat-scroll" class="chat-scroll">
           <div id="welcome" class="welcome">
             <div id="welcome-character" class="welcome-character"></div><div class="welcome-mark"><svg class="ensemble-logo" aria-label="Ensemble"><use href="#ens-mark"/></svg></div>
@@ -92,7 +92,7 @@
           <div id="activity" class="activity" hidden><span id="activity-character" class="activity-character"></span><span class="pulse-dot"></span><span id="activity-text">작업 중</span><span id="codex-clock" class="agent-work-time" hidden></span></div>
         </div>
         <div class="composer-wrap">
-          <div id="ens-bar"><button id="ens-mode">Chat</button><button id="ens-model">Models &amp; effort</button><button id="ens-invite" aria-label="Connect accounts and add agents"><svg><use href="#i-plus"/></svg>Agents</button></div>
+          <div id="ens-bar"><button id="ens-mode" aria-haspopup="dialog">Chat</button><button id="ens-model" aria-haspopup="dialog">Models &amp; effort</button><button id="ens-invite" aria-haspopup="dialog" aria-label="Agents: connect accounts and add agents"><svg><use href="#i-plus"/></svg>Agents</button></div>
           <button id="jump-latest" class="jump-latest" aria-label="최신 메시지로 이동" hidden><svg><use href="#i-down"/></svg><span>최신 메시지</span></button>
           <form id="composer" class="composer">
             <section id="dictation" class="dictation" aria-label="음성 입력" hidden>
@@ -213,8 +213,8 @@
     </section>
   </dialog>
   <dialog id="ensemble-dialog" class="sheet-dialog" aria-labelledby="ens-heading">
-    <button class="sheet-grip" data-close="ensemble-dialog" aria-label="Close"></button>
-    <div class="dialog-head"><h2 id="ens-heading">Team</h2><button class="icon-button" data-close="ensemble-dialog" aria-label="Close">✕</button></div>
+    <button class="sheet-grip" data-close="ensemble-dialog" aria-label="닫기"></button>
+    <div class="dialog-head"><h2 id="ens-heading">Team</h2><button class="icon-button" data-close="ensemble-dialog" aria-label="닫기">✕</button></div>
     <div id="ens-sheet"></div>
   </dialog>
 </body>
