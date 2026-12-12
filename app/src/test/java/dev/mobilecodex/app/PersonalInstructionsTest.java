@@ -40,7 +40,7 @@ public class PersonalInstructionsTest {
         assertFalse(fallback.getBoolean("overridden"));
         assertTrue(fallback.getString("activePath").endsWith("AGENTS.md"));
         assertEquals("Always test.", fallback.getString("content"));
-        assertTrue(fallback.getString("notice").contains("다시 활성화"));
+        assertTrue(fallback.getString("notice").contains("AGENTS.md is active again"));
     }
     @Test public void failedAtomicWriteRetainsExistingData() throws Exception {
         File blocked = new File(CodexHome.open(context).root(), "blocked");
@@ -52,11 +52,11 @@ public class PersonalInstructionsTest {
         Engine engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new AssertionError(method); });
         handle(engine, "runtime.start", new JSONObject());
-        JSONObject saved = handle(engine, "instructions.save", obj("content", "Use Korean."));
+        JSONObject saved = handle(engine, "instructions.save", obj("content", "Use British English."));
         assertTrue(saved.getString("path").endsWith("AGENTS.md"));
         assertFalse(handle(engine, "state", new JSONObject()).getBoolean("ready"));
         Engine reopened = new Engine(context);
-        assertEquals("Use Korean.", handle(reopened, "instructions.read", new JSONObject()).getString("content"));
+        assertEquals("Use British English.", handle(reopened, "instructions.read", new JSONObject()).getString("content"));
         engine.io.shutdownNow(); reopened.io.shutdownNow();
     }
     @Test public void savingInstructionsForcesTheSameThreadToResumeInTheNextServer() throws Exception {
@@ -66,7 +66,7 @@ public class PersonalInstructionsTest {
         engine.setTestTransport((method, params) -> { calls.add(method); assertEquals("thread/resume", method); return obj(); });
         handle(engine, "chat.resume", obj("id", "thread"));
         handle(engine, "runtime.start", obj()); assertEquals(1, calls.size());
-        handle(engine, "instructions.save", obj("content", "Use concise Korean."));
+        handle(engine, "instructions.save", obj("content", "Use concise British English."));
         handle(engine, "runtime.start", obj()); assertEquals(2, calls.size());
         engine.io.shutdownNow(); sessions.delete();
     }

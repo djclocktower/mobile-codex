@@ -40,10 +40,10 @@ public class DelegationMailboxTest {
 
     @Test public void validRequestIsClaimedIntoWorkBeforeParsing() throws Exception {
         DelegationMailbox box = mailbox();
-        Path file = inbox(ID + ".json", request(ID, "안녕 Codex"));
+        Path file = inbox(ID + ".json", request(ID, "Hello → Codex"));
         assertEquals(List.of(file), box.pending());
         DelegationMailbox.Request request = box.claim(file);
-        assertEquals(ID, request.id()); assertEquals("안녕 Codex", request.prompt()); assertEquals(now, request.createdAtMs());
+        assertEquals(ID, request.id()); assertEquals("Hello → Codex", request.prompt()); assertEquals(now, request.createdAtMs());
         assertFalse(Files.exists(file)); assertTrue(Files.exists(work(ID)));
         assertNull("No receipt until the engine publishes one", box.result(ID));
     }
@@ -150,7 +150,7 @@ public class DelegationMailboxTest {
             {"future_timestamp", obj("version", 1, "id", ID, "createdAtMs", now + DelegationMailbox.MAX_FUTURE_MS + 1, "prompt", "x").toString()},
             {"invalid_prompt", obj("version", 1, "id", ID, "createdAtMs", now, "prompt", 7).toString()},
             {"prompt_empty", obj("version", 1, "id", ID, "createdAtMs", now, "prompt", " \n").toString()},
-            {"prompt_too_long", obj("version", 1, "id", ID, "createdAtMs", now, "prompt", "가".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3 + 1)).toString()},
+            {"prompt_too_long", obj("version", 1, "id", ID, "createdAtMs", now, "prompt", "€".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3 + 1)).toString()},
         };
         for (String[] test : cases) {
             Files.deleteIfExists(result(ID));
@@ -160,9 +160,9 @@ public class DelegationMailboxTest {
             assertEquals("rejected", receipt.getString("status")); assertEquals(test[0], receipt.getString("code"));
             assertFalse("Receipts never echo the prompt", receipt.toString().contains("\"prompt\""));
         }
-        assertEquals(DelegationMailbox.MAX_PROMPT_BYTES / 3 * 3, "가".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3).getBytes(StandardCharsets.UTF_8).length);
+        assertEquals(DelegationMailbox.MAX_PROMPT_BYTES / 3 * 3, "€".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3).getBytes(StandardCharsets.UTF_8).length);
         Files.deleteIfExists(result(ID));
-        assertEquals("가".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3), box.claim(inbox(ID + ".json", request(ID, "가".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3)))).prompt());
+        assertEquals("€".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3), box.claim(inbox(ID + ".json", request(ID, "€".repeat(DelegationMailbox.MAX_PROMPT_BYTES / 3)))).prompt());
     }
     @Test public void oversizedAndNonUtf8FilesAreRejected() throws Exception {
         DelegationMailbox box = mailbox();

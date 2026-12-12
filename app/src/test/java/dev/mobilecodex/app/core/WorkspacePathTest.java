@@ -4,8 +4,8 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 public class WorkspacePathTest {
     @Test public void acceptsUnicodeAndChecksVersion() {
-        assertEquals(2, WorkspacePath.segments("프로젝트/문서.txt").size());
-        byte[] bytes = "한글 수정".getBytes(StandardCharsets.UTF_8);
+        assertEquals(2, WorkspacePath.segments("projet €/résumé.txt").size());
+        byte[] bytes = "café → edit".getBytes(StandardCharsets.UTF_8);
         WorkspacePath.requireVersion(WorkspacePath.hash(bytes), bytes);
         assertThrows(IllegalStateException.class, () -> WorkspacePath.requireVersion(WorkspacePath.hash("old"), bytes));
     }

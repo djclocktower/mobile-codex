@@ -23,8 +23,8 @@ import static org.junit.Assert.*;
 public class AttachmentStoreTest {
     private AttachmentStore store() { var c = RuntimeEnvironment.getApplication(); return new AttachmentStore(c, new ImageStore(c)); }
     @Test public void originalDocumentSurvivesReopenAndInputContainsReadablePath() throws Exception {
-        byte[] bytes = "한글 코드\nconst answer = 42;\n".getBytes(StandardCharsets.UTF_8);
-        JSONObject file = store().store(new ByteArrayInputStream(bytes), "코드.ts", "text/typescript");
+        byte[] bytes = "// café → €\nconst answer = 42;\n".getBytes(StandardCharsets.UTF_8);
+        JSONObject file = store().store(new ByteArrayInputStream(bytes), "café→€.ts", "text/typescript");
         AttachmentStore reopened = store();
         try (InputStream in = reopened.open(file.getString("id"))) { assertArrayEquals(bytes, in.readAllBytes()); }
         JSONObject input = reopened.inputs(array(file.getString("id"))).getJSONObject(0);

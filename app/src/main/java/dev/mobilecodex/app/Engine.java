@@ -3488,7 +3488,7 @@ public final class Engine {
         } catch (Exception e) { errors.add(unwrap(e).getMessage()); }
         for (int i = 0; i < encoded.length(); i++) {
             try { attachments.put(images.importBase64(encoded.getString(i), "")); }
-            catch (Exception e) { errors.add((i + 1) + t(" image: ") + unwrap(e).getMessage()); }
+            catch (Exception e) { errors.add(t("Image ") + (i + 1) + ": " + unwrap(e).getMessage()); }
         }
         if (errors.isEmpty()) message.remove("imageError");
         else message.put("imageStatus", "failed").put("imageError", String.join("\n", errors));

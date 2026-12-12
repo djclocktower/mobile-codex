@@ -100,12 +100,12 @@ public class ProConsultMcpTest {
     }
 
     @Test public void authenticatedAsyncReplyCompletesOnceAndDoesNotCancelNative() throws Exception {
-        start(3000); Socket socket = connect(); send(socket, request("상담 질문"));
+        start(3000); Socket socket = connect(); send(socket, request("consultation question"));
         ProConsultMcp.Completion reply = completion();
-        assertEquals("상담 질문", prompts.poll(1, TimeUnit.SECONDS));
-        reply.success("완료된 답변"); reply.error("late duplicate must be ignored");
+        assertEquals("consultation question", prompts.poll(1, TimeUnit.SECONDS));
+        reply.success("completed answer"); reply.error("late duplicate must be ignored");
         JSONObject result = receive(socket);
-        assertTrue(result.getBoolean("success")); assertEquals("완료된 답변", result.getString("text"));
+        assertTrue(result.getBoolean("success")); assertEquals("completed answer", result.getString("text"));
         assertEquals("a".repeat(32), result.getString("callId"));
         assertEquals(1, invoked.get());
         assertNull(cancellations.poll(50, TimeUnit.MILLISECONDS));

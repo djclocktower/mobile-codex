@@ -72,7 +72,7 @@ public class ImageOutputTest {
         JSONObject session = obj("id", "thread", "messages", new JSONArray()); Engine engine = engine(session);
         event(engine, obj("id", "failed", "type", "imageGeneration", "status", "failed", "failure", obj("type", "usageLimitExceeded")));
         assertEquals("failed", session.getJSONArray("messages").getJSONObject(0).getString("imageStatus"));
-        assertTrue(session.getJSONArray("messages").getJSONObject(0).getString("imageError").contains("한도"));
+        assertTrue(session.getJSONArray("messages").getJSONObject(0).getString("imageError").contains("Check your image usage limit"));
         assertThrows(IOException.class, () -> engine.images.importBase64(Base64.encodeToString("not an image".getBytes(), Base64.NO_WRAP), "fake.png"));
         assertThrows(IOException.class, () -> engine.images.open("../codex/auth.json")); engine.io.shutdownNow();
     }
@@ -82,7 +82,7 @@ public class ImageOutputTest {
             obj("type", "image", "data", "broken"),
             obj("type", "image", "data", Base64.encodeToString(png(0xff00ffff), Base64.NO_WRAP))))));
         JSONObject message = session.getJSONArray("messages").getJSONObject(0);
-        assertEquals(1, message.getJSONArray("images").length()); assertTrue(message.getString("imageError").contains("1번째"));
+        assertEquals(1, message.getJSONArray("images").length()); assertTrue(message.getString("imageError").contains("Image 1: "));
         engine.io.shutdownNow();
     }
 }

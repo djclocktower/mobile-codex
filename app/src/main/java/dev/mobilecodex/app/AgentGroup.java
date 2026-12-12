@@ -23,7 +23,7 @@ final class AgentGroup {
         CODEX, List.of("codex"),
         "claude", List.of("claude"),
         "gemini", List.of("gemini", "agy", "antigravity"), "local",List.of("local"));
-    private static final List<String> EVERYONE = List.of("all", "everyone", "Everyone");
+    private static final List<String> EVERYONE = List.of("all", "everyone");
     private static final Pattern MENTION = Pattern.compile("@([\\p{L}\\p{N}_-]+)");
     private static final Pattern CALLER = Pattern.compile("[\\p{L}\\p{N}_@-]");
     private static final Pattern NOT_A_CALL = Pattern.compile("^(?:/|:[^\\s]|\\.[\\p{L}\\p{N}_-])");

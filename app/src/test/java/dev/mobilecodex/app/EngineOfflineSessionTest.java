@@ -107,7 +107,7 @@ public class EngineOfflineSessionTest {
         assertFalse(calls.get(0).getJSONObject("params").getBoolean("refreshToken"));
         Method readRateLimits = Engine.class.getDeclaredMethod("readRateLimits"); readRateLimits.setAccessible(true);
         try { readRateLimits.invoke(engine); fail("revoked credentials must not be treated as a usable account"); }
-        catch (java.lang.reflect.InvocationTargetException expected) { assertTrue(expected.getCause().getMessage().contains("다시 로그인")); }
+        catch (java.lang.reflect.InvocationTargetException expected) { assertTrue(expected.getCause().getMessage().contains("Sign in to this account again")); }
         engine.io.shutdownNow(); deleteTree(new File(context.getFilesDir(), "account-profiles")); Files.deleteIfExists(auth.toPath());
     }
     @Test public void revokedAccountSwitchRestoresThePreviousActiveProfile() throws Exception {
@@ -144,7 +144,7 @@ public class EngineOfflineSessionTest {
         engine.setTestAccountValidation(true); setField(engine, "account", obj("type", "chatgpt", "email", "one@example.test"));
         Method switchAccount = Engine.class.getDeclaredMethod("switchAccount", String.class); switchAccount.setAccessible(true);
         try { switchAccount.invoke(engine, target); fail("a failed target startup must not report a successful switch"); }
-        catch (java.lang.reflect.InvocationTargetException expected) { assertTrue(expected.getCause().getMessage().contains("다시 로그인")); }
+        catch (java.lang.reflect.InvocationTargetException expected) { assertTrue(expected.getCause().getMessage().contains("Sign in to this account again")); }
         assertEquals(previous, profiles.activeKey());
         engine.io.shutdownNow(); deleteTree(new File(context.getFilesDir(), "account-profiles")); Files.deleteIfExists(auth.toPath());
     }
@@ -455,7 +455,7 @@ public class EngineOfflineSessionTest {
         try {
             handle(engine, "chat.pro.prepare", obj("text", "review this", "model", ProContextBuilder.MODEL_ID));
             fail("Removed feature must reject");
-        } catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("제거된 기능")); }
+        } catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("This feature has been removed")); }
         JSONObject after = handle(engine, "state", obj());
         assertEquals(before.getJSONArray("sessions").toString(), after.getJSONArray("sessions").toString());
         assertEquals(before.getJSONArray("messages").toString(), after.getJSONArray("messages").toString());
@@ -466,7 +466,7 @@ public class EngineOfflineSessionTest {
         Engine engine = new Engine(context); loggedIn(engine);
         engine.setTestTransport((method, params) -> { throw new AssertionError("synthetic model reached " + method); });
         try { handle(engine, "chat.send", obj("text", "wrong route", "model", ProContextBuilder.MODEL_ID)); fail("must reject"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("전용 전송 경로")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("dedicated send flow")); }
         engine.io.shutdownNow();
     }
     @Test public void exactRequestedModelIsVisibleInThreadInstructionsAndUpdatesOnChange() throws Exception {
@@ -541,12 +541,12 @@ public class EngineOfflineSessionTest {
     }
     @Test public void sessionsCanBeRenamedAndDeleted() throws Exception {
         JSONArray initial = array(
-            obj("id", "s1", "title", "대화 1", "workspace", "", "workspaceKey", "", "messages", new JSONArray()),
-            obj("id", "s2", "title", "대화 2", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
+            obj("id", "s1", "title", "Conversation 1", "workspace", "", "workspaceKey", "", "messages", new JSONArray()),
+            obj("id", "s2", "title", "Conversation 2", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
         Engine engine = new Engine(context);
-        JSONObject renamed = handle(engine, "chat.rename", obj("id", "s1", "title", "수정된 대화"));
-        assertEquals("수정된 대화", session(renamed.getJSONArray("sessions"), "s1").getString("title"));
+        JSONObject renamed = handle(engine, "chat.rename", obj("id", "s1", "title", "Renamed conversation"));
+        assertEquals("Renamed conversation", session(renamed.getJSONArray("sessions"), "s1").getString("title"));
         handle(engine, "chat.resume", obj("id", "s1"));
         assertEquals("s1", handle(engine, "state", new JSONObject()).getString("threadId"));
         JSONObject deleted = handle(engine, "chat.delete", obj("id", "s1"));
@@ -565,7 +565,7 @@ public class EngineOfflineSessionTest {
         Engine renamed = new Engine(context); handle(renamed, "chat.resume", obj("id", "s1")); renamed.setStateFileForTest(new File(parentFile, "sessions.json"));
         try { handle(renamed, "chat.rename", obj("id", "s1", "title", "Changed")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
-            assertTrue(expected.getCause().getMessage().contains("저장"));
+            assertTrue(expected.getCause().getMessage().contains("save"));
             assertEquals("storage_failure", dev.mobilecodex.app.core.DiagnosticFailure.snapshot(expected.getCause(), new Object()).getString("errorCode"));
         }
         assertEquals("Original", session(handle(renamed, "state", new JSONObject()).getJSONArray("sessions"), "s1").getString("title"));
@@ -576,7 +576,7 @@ public class EngineOfflineSessionTest {
         Engine deleted = new Engine(context); handle(deleted, "chat.resume", obj("id", "s1")); deleted.setStateFileForTest(new File(parentFile, "sessions.json"));
         try { handle(deleted, "chat.delete", obj("id", "s1")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
-            assertTrue(expected.getCause().getMessage().contains("저장"));
+            assertTrue(expected.getCause().getMessage().contains("save"));
             assertEquals("storage_failure", dev.mobilecodex.app.core.DiagnosticFailure.snapshot(expected.getCause(), new Object()).getString("errorCode"));
         }
         JSONObject state = handle(deleted, "state", new JSONObject());
@@ -598,7 +598,7 @@ public class EngineOfflineSessionTest {
 
         Engine failedRetry = new Engine(context);
         try { handle(failedRetry, "chat.resume", obj("id", "s1")); fail("pending deletion must not be resumable"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("찾을 수 없습니다")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("Conversation not found")); }
         failedRetry.setTestTransport((method, params) -> { if (method.equals("thread/delete")) throw new java.io.IOException("network failed"); throw new AssertionError(method); });
         JSONObject stillPending = handle(failedRetry, "runtime.start", new JSONObject());
         assertEquals(1, stillPending.getInt("pendingDeletionCount"));
@@ -688,21 +688,21 @@ public class EngineOfflineSessionTest {
             obj("id", "s2", "title", "Two", "workspace", "", "workspaceKey", "", "messages", new JSONArray())).toString());
         Engine engine = new Engine(context); handle(engine, "chat.resume", obj("id", "s1"));
         try { handle(engine, "chat.history", obj("threadId", "s1", "beforeId", "gone")); fail("stale cursor must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("오래")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("no longer valid")); }
         try { handle(engine, "chat.history", obj("threadId", "s1", "beforeId", 123)); fail("malformed cursor must fail as a normal request error"); }
         catch (ExecutionException expected) { assertTrue(expected.getCause() instanceof java.io.IOException); }
         try { handle(engine, "chat.history", obj("threadId", "s1", "beforeId", "duplicate")); fail("ambiguous cursor must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("오래")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("no longer valid")); }
         try { handle(engine, "chat.history", obj("threadId", "unknown", "beforeId", "m1")); fail("unknown thread must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("대화")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The conversation changed")); }
         handle(engine, "chat.resume", obj("id", "s2"));
         try { handle(engine, "chat.history", obj("threadId", "s1", "beforeId", "m1")); fail("cross-thread cursor must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("대화")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The conversation changed")); }
         engine.io.shutdownNow();
 
         Engine deleted = new Engine(context); handle(deleted, "chat.resume", obj("id", "s1")); handle(deleted, "chat.delete", obj("id", "s1"));
         try { handle(deleted, "chat.history", obj("threadId", "s1", "beforeId", "m1")); fail("deleted thread cursor must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("대화")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The conversation changed")); }
         deleted.io.shutdownNow();
     }
     @Test public void newUserMessagesReceiveTimestampsWithoutChangingLegacyMessages() throws Exception {

@@ -73,7 +73,7 @@ public class AppUpdatesTest {
     }
     @Test public void changedApkAndWrongSignerNeverReachInstaller()throws Exception{
         Files.write(apk.toPath(),new byte[]{4,3,2,1});assertThrows(ExecutionException.class,this::prepare);assertFalse(updates.snapshot().getBoolean("ready"));
-        Files.write(apk.toPath(),new byte[]{1,2,3,4});set("ready",true);Shadows.shadowOf(context.getPackageManager()).setPackageArchiveInfo(apk.getAbsolutePath(),archive("040506"));assertThrows(ExecutionException.class,this::prepare);assertTrue(updates.snapshot().getString("message").contains("서명키"));
+        Files.write(apk.toPath(),new byte[]{1,2,3,4});set("ready",true);Shadows.shadowOf(context.getPackageManager()).setPackageArchiveInfo(apk.getAbsolutePath(),archive("040506"));assertThrows(ExecutionException.class,this::prepare);assertTrue(updates.snapshot().getString("message").contains("signing key differs"));
     }
     @Test public void providerSharesOnlyDedicatedUpdateDirectory()throws Exception{
         assertEquals("content",FileProvider.getUriForFile(context,context.getPackageName()+".updates",apk).getScheme());

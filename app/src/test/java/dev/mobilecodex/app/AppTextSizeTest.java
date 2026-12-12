@@ -64,7 +64,7 @@ public class AppTextSizeTest {
 
     @Test public void failedCommitIsReportedAndDoesNotPublishNewValue() throws Exception {
         AppTextSize.set(context, 115);
-        context.getSharedPreferences("appearance", 0).edit().putString("language", "ko").commit();
+        context.getSharedPreferences("appearance", 0).edit().putString("unrelatedSetting", "kept").commit();
         SharedPreferences real = context.getSharedPreferences("appearance", 0);
         SharedPreferences failing = (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class[]{SharedPreferences.class}, (proxy, method, args) -> {
@@ -83,6 +83,6 @@ public class AppTextSizeTest {
         };
         assertThrows(IOException.class, () -> AppTextSize.set(wrapper, 150));
         assertEquals(115, AppTextSize.percent(context));
-        assertEquals("ko", context.getSharedPreferences("appearance", 0).getString("language", ""));
+        assertEquals("kept", context.getSharedPreferences("appearance", 0).getString("unrelatedSetting", ""));
     }
 }
