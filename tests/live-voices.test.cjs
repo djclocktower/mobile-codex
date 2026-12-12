@@ -91,11 +91,11 @@ test('Android speech is opt-in and shows the effective task model', async t => {
       const base = {key: start.args.key, connected: true, threadId: 'thread', deviceSpeech: true};
       $('live-text').value = 'Check storage';
       await live.event('live.audio', {...base, speechPhase: 'working', muted: true});
-      assert.equal($('live-status').textContent, 'Codex 작업 중');
+      assert.equal($('live-status').textContent, 'Codex is working');
       assert.equal($('live-listen').hidden, true);
       assert.equal($('live-text-send').disabled, true);
       await live.event('live.audio', {...base, speechPhase: 'speaking', muted: false, output: 0});
-      assert.equal($('live-status').textContent, '답변을 읽는 중…');
+      assert.equal($('live-status').textContent, 'Reading the result…');
       nextFrame();
       assert.equal($('live-orb').dataset.speaker, 'assistant');
       assert.equal($('live-text-send').disabled, true);

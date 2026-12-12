@@ -25,7 +25,7 @@ async function main(){
     child.on('exit',code=>{state.running=false;state.stopping=false;state.exitCode=code??-1;state.revision++;emit();});
     return {...state};
    }
-   if(m.args.id!==state.id||!state.running)throw new Error('입력을 받을 터미널이 종료되거나 변경되었습니다.');
+   if(m.args.id!==state.id||!state.running)throw new Error('The terminal receiving input has ended or changed.');
    if(m.action==='terminal.input'){child.stdin.write(m.args.text.replace(/[\r\n]+$/,'')+'\n');return {ok:true};}
    if(m.action==='terminal.stop'){state.stopping=true;state.revision++;child.kill();return {...state};}
    throw new Error('Unexpected terminal action');
@@ -36,7 +36,7 @@ async function main(){
    const open=async()=>{if(width<760)await page.locator('.topbar .sidebar-toggle').click();await page.locator('#show-tools').click();await page.locator('#show-terminal').click();};
    await open();await page.locator('#terminal-command').fill('fixture login');await page.locator('#terminal-submit').click();
    await page.waitForFunction(()=>document.querySelector('#terminal-output').textContent.includes('Enter authentication code'));
-   assert.equal(await page.locator('#terminal-submit').textContent(),'입력 전송');
+   assert.equal(await page.locator('#terminal-submit').textContent(),'Send input');
    assert.equal(await page.locator('#terminal-command').getAttribute('type'),'password');
    const id=state.id;await page.locator('#terminal-command').fill('fixture-private-code');await page.locator('#terminal-submit').click();
    await page.waitForFunction(()=>document.querySelector('#terminal-output').textContent.includes('Code accepted'));
@@ -48,11 +48,11 @@ async function main(){
    await page.locator('#terminal-dialog [data-close]').click();await open();
    assert.equal(state.id,id);assert.ok((await page.locator('#terminal-output').textContent()).includes('Code accepted'));
    await page.locator('#terminal-command').fill('');await page.locator('#terminal-submit').click();
-   await page.waitForFunction(()=>document.querySelector('#terminal-output').textContent.includes('LOGIN_FIXTURE_COMPLETE')&&document.querySelector('#terminal-submit').textContent==='실행');
+   await page.waitForFunction(()=>document.querySelector('#terminal-output').textContent.includes('LOGIN_FIXTURE_COMPLETE')&&document.querySelector('#terminal-submit').textContent==='Run');
    assert.equal(state.exitCode,0);assert.equal(calls.filter(c=>c.action==='terminal.input').length,2);
    await page.locator('#terminal-command').fill('fixture login again');await page.locator('#terminal-submit').click();
    await page.waitForFunction(()=>document.querySelector('#terminal-output').textContent.includes('Enter authentication code'));
-   await page.locator('#terminal-stop').click();await page.waitForFunction(()=>document.querySelector('#terminal-submit').textContent==='실행');
+   await page.locator('#terminal-stop').click();await page.waitForFunction(()=>document.querySelector('#terminal-submit').textContent==='Run');
    assert.equal(state.running,false);assert.equal(await page.locator('#terminal-stop').isDisabled(),true);
    assert.equal(await page.locator('#mode-chat, #mode-codex, #composer-consult-pro, [data-settings-tab=sync]').count(),0);
    assert.deepEqual(errors,[]);results.push({width,inputs:2,stop:true,reopen:true,overflow:false});

@@ -40,7 +40,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
 
     // Translated composer text follows the app language.
     await load('ko');
-    assert.equal(await page.getAttribute('#prompt','placeholder'),'팀에게 메시지 보내기…');
+    assert.equal(await page.getAttribute('#prompt','placeholder'),'Message the team…');
     await load('en');
     assert.equal(await page.getAttribute('#prompt','placeholder'),'Message the team…');
 

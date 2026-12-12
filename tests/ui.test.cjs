@@ -20,7 +20,7 @@ function setup(overrides = {}, options = {}) {
   w.HTMLDialogElement.prototype.showModal = function(){this.setAttribute('open','');};
   w.HTMLDialogElement.prototype.close = function(){this.removeAttribute('open');this.dispatchEvent(new w.Event('close'));};
   w.confirm = options.confirm || (() => true);
-  const snapshot = {ready:true,busy:false,permissions:'workspace-write',models:[{id:'fixture-model',displayName:'Fixture model',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}],messages:[],sessions:[],account:{type:'chatgpt',email:'me@example.test'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'연결됨'};
+  const snapshot = {ready:true,busy:false,permissions:'workspace-write',models:[{id:'fixture-model',displayName:'Fixture model',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}],messages:[],sessions:[],account:{type:'chatgpt',email:'me@example.test'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'Connected'};
   w.Native = {postMessage(raw){ const m=JSON.parse(raw); calls.push(m); queueMicrotask(async () => {
     if(m.action==='rpc.respond') responses.push(m.args);
     try {
@@ -29,9 +29,8 @@ function setup(overrides = {}, options = {}) {
       w.mobileCodexEvent('response',{id:m.id,result});
     } catch(error) { w.mobileCodexEvent('response',{id:m.id,error:error.message}); }
   });}};
-  w.Native.locale = () => JSON.stringify({choice:options.language || 'ko',systemLanguage:options.systemLanguage || 'ko'});
   w.Native.textSize = () => JSON.stringify({percent:options.textSize ?? 100});
-  w.eval(fs.readFileSync(root+'translations.js','utf8')); w.eval(fs.readFileSync(root+'locale.js','utf8'));
+  w.eval(fs.readFileSync(root+'locale.js','utf8'));
   w.eval(fs.readFileSync(root+'ui-core.js','utf8')); w.eval(fs.readFileSync(root+'app.js','utf8'));
   return {w,calls,responses,snapshot,frames};
 }
@@ -191,7 +190,7 @@ test('history preserves the live tail while a page is pending and errors retry o
  const area=w.document.getElementById('chat-scroll'),list=w.document.getElementById('messages');
  const recent={...snapshot,messages:historyMessages(61,100),messageHistory:historyMeta(61)};w.mobileCodexEvent('state',recent);
  area.dispatchEvent(new w.WheelEvent('wheel',{deltaY:-20}));await tick();assert.equal(list.children.length,40);
- assert.match(w.document.getElementById('history-status').textContent,/다시 시도/);await tick();assert.equal(attempt,1);
+ assert.match(w.document.getElementById('history-status').textContent,/try again/);await tick();assert.equal(attempt,1);
  area.dispatchEvent(new w.WheelEvent('wheel',{deltaY:-20}));await tick();
  w.mobileCodexEvent('state',{...recent,messages:historyMessages(62,101),messageHistory:historyMeta(62,101)});
  resolveHistory({threadId:'t',messages:historyMessages(21,60),messageHistory:historyMeta(21,100)});await tick();
@@ -203,7 +202,7 @@ test('cold startup keeps the normal screen while the account is restored silentl
  const {w}=setup({state:()=>new Promise(resolve=>{resolveState=resolve;})});
  const d=w.document;
  assert.equal(d.getElementById('onboarding').hidden,true);
- assert.doesNotMatch(d.getElementById('quota-caption').textContent,/로그인/);
+ assert.doesNotMatch(d.getElementById('quota-caption').textContent,/Sign in/);
  await tick();
  resolveState({ready:false,account:{},authState:'unknown',accounts:[{active:true,email:'saved@example.test',planType:'Pro'}],messages:[],sessions:[],workspace:{},models:[]});
  await tick();
@@ -216,14 +215,14 @@ test('cold startup keeps the normal screen while the account is restored silentl
 test('account checks and temporary failures do not flash a login invitation',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document;
  for(const authState of ['unknown','checking','error']){
-   w.mobileCodexEvent('state',{...snapshot,ready:false,account:{},authState,authError:authState==='error'?'계정 정보를 불러오지 못했습니다. 다시 시도해 주세요.':''});
+   w.mobileCodexEvent('state',{...snapshot,ready:false,account:{},authState,authError:authState==='error'?'Could not load account details. Please try again.':''});
    assert.equal(d.getElementById('onboarding').hidden,true);
-   assert.doesNotMatch(d.getElementById('quota-caption').textContent,/로그인/);
+   assert.doesNotMatch(d.getElementById('quota-caption').textContent,/Sign in/);
    assert.equal(d.getElementById('toast').textContent,'');
  }
  w.mobileCodexEvent('state',{...snapshot,account:{},authState:'signed_out'});
  assert.equal(d.getElementById('onboarding').hidden,false);
- assert.match(d.getElementById('quota-caption').textContent,/로그인/);
+ assert.match(d.getElementById('quota-caption').textContent,/Sign in/);
  w.mobileCodexEvent('state',{...snapshot,authState:'signed_in'});
  assert.equal(d.getElementById('onboarding').hidden,true);
 });
@@ -242,7 +241,7 @@ test('login URLs reject non-OpenAI hosts and embedded credentials',()=>{
  assert.equal(C.safeLoginUrl('https://auth.openai.com/codex/device'),true);
  for(const url of ['javascript:alert(1)','http://auth.openai.com','https://auth.openai.com.evil.test','https://user:pass@auth.openai.com'])assert.equal(C.safeLoginUrl(url),false);
 });
-test('streaming reuses message identity',()=>{const m=[];C.appendDelta(m,'one','가');C.appendDelta(m,'one','나');assert.equal(m.length,1);assert.equal(m[0].text,'가나');});
+test('streaming reuses message identity',()=>{const m=[];C.appendDelta(m,'one','caf');C.appendDelta(m,'one','é →');assert.equal(m.length,1);assert.equal(m[0].text,'café →');});
 test('every wired control exists and initial state renders safely',async()=>{
  const {w,snapshot}=setup();await tick();
  w.mobileCodexEvent('state',{...snapshot,messages:[{id:'u',role:'user',text:'<img src=x onerror=alert(1)>'},{id:'a',role:'assistant',text:'```html\n<script>alert(1)</script>\n```'}]});
@@ -257,7 +256,7 @@ test('Linux environment stays idle until the user explicitly installs it',async(
  assert.equal(calls.filter(c=>c.action==='linux.install').length,0);
  assert.match(w.document.getElementById('linux-environment-details').textContent,/Debian/);
  assert.match(w.document.getElementById('linux-environment-details').textContent,/B/);
- w.MobileCodexLocale.set('en');w.mobileCodexEvent('state',{...snapshot,linux});await tick();
+ w.mobileCodexEvent('state',{...snapshot,linux});await tick();
  assert.match(w.document.getElementById('linux-environment-description').textContent,/Codex and terminal/);
 });
 test('a saved Linux Live choice can be switched off after the rootfs becomes unavailable', async () => {
@@ -307,8 +306,8 @@ test('Linux progress and cancellation reflect native status events',async()=>{
  w.mobileCodexEvent('linux.changed',{...linux,state:'verifying'});await tick();
  assert.equal(progress.hasAttribute('value'),false);
   w.mobileCodexEvent('linux.changed',{...linux,busy:false,state:'cancelled'});await tick();
- assert.match(w.document.getElementById('linux-environment-status').textContent,/취소/);
- assert.equal(w.document.getElementById('linux-install').textContent,'다시 시도');
+ assert.match(w.document.getElementById('linux-environment-status').textContent,/cancelled/);
+ assert.equal(w.document.getElementById('linux-install').textContent,'Try again');
 });
 test('Linux settings suppress duplicate bridge mutations and reset the terminal note after disabling',async()=>{
  let resolveInstall;
@@ -321,13 +320,13 @@ test('Linux settings suppress duplicate bridge mutations and reset the terminal 
  assert.equal(install.disabled,false);
  assert.match(w.document.getElementById('terminal-tools-note').textContent,/Debian/);
  w.mobileCodexEvent('linux.changed',{...linux,installed:true,state:'ready',enabled:false});await tick();
- assert.match(w.document.getElementById('terminal-tools-note').textContent,/번들 개발 도구는 사용할 수 없습니다/);
+ assert.match(w.document.getElementById('terminal-tools-note').textContent,/Bundled development tools are unavailable/);
 });
 test('Linux installation errors retry only on click and failed enable never flips the toggle',async()=>{
  const {w,calls,snapshot}=setup({'linux.enable':()=>{throw new Error('<img src=x onerror=alert(1)>');}});await tick();
  const failed={supported:true,installed:false,enabled:false,busy:false,state:'error',label:'Debian',error:'network down'};
  w.mobileCodexEvent('state',{...snapshot,linux:failed});await tick();
- const install=w.document.getElementById('linux-install');assert.equal(install.textContent,'다시 시도');install.click();await tick();
+ const install=w.document.getElementById('linux-install');assert.equal(install.textContent,'Try again');install.click();await tick();
  assert.equal(calls.filter(c=>c.action==='linux.install').length,1);
  const ready={supported:true,installed:true,enabled:false,busy:false,state:'ready',label:'Debian'};
  w.mobileCodexEvent('linux.changed',ready);await tick();
@@ -347,10 +346,10 @@ test('Linux incomplete installation can be explicitly removed without automatic 
  assert.equal(remove.hidden,true);assert.equal(calls.filter(c=>c.action==='linux.install').length,0);
 });
 test('submit is cancelled synchronously and calls native with chosen model and effort',async()=>{
- const {w,calls}=setup();await tick();w.document.getElementById('prompt').value='실제 파일 수정';
+ const {w,calls}=setup();await tick();w.document.getElementById('prompt').value='Edit the real file';
  const e=new w.Event('submit',{cancelable:true});w.document.getElementById('composer').dispatchEvent(e);
  assert.equal(e.defaultPrevented,true);await tick();
- assert.equal(calls.find(m=>m.action==='chat.send').args.text,'실제 파일 수정');
+ assert.equal(calls.find(m=>m.action==='chat.send').args.text,'Edit the real file');
 });
 test('retired Pro transport is not started and legacy resources do not expose credentials',()=>{
  const main=fs.readFileSync('app/src/main/java/dev/mobilecodex/app/MainActivity.java','utf8');
@@ -374,10 +373,10 @@ test('retired Pro transport is not started and legacy resources do not expose cr
 test('ChatGPT Pro message metadata is visible and uncertain sends warn against retry',async()=>{
  const {w,snapshot}=setup();await tick();
  w.mobileCodexEvent('state',{...snapshot,messages:[
-  {id:'u',role:'user',text:'검토',backend:'chatgpt-web',source:'ChatGPT Pro',displayModel:'GPT-6-Pro',status:'uncertain'},
-  {id:'a',role:'assistant',text:'답변',backend:'chatgpt-web',source:'ChatGPT Pro',status:'completed'}
+  {id:'u',role:'user',text:'Review',backend:'chatgpt-web',source:'ChatGPT Pro',displayModel:'GPT-6-Pro',status:'uncertain'},
+  {id:'a',role:'assistant',text:'Answer',backend:'chatgpt-web',source:'ChatGPT Pro',status:'completed'}
  ]});
- const text=w.document.getElementById('messages').textContent;assert.match(text,/GPT-6-Pro/);assert.match(text,/ChatGPT Pro/);assert.match(text,/다시 보내기 전에/);
+ const text=w.document.getElementById('messages').textContent;assert.match(text,/GPT-6-Pro/);assert.match(text,/ChatGPT Pro/);assert.match(text,/before resending/);
 });
 test('sidebar sections collapse independently and restore their state',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document;
@@ -408,18 +407,18 @@ test('work permissions contains approval review without changing file access',as
  select.value='allow-all';select.dispatchEvent(new w.Event('change'));await tick();
  assert.equal(calls.filter(m=>m.action==='approvals.set').at(-1).args.mode,'allow-all');
  assert.equal(w.document.getElementById('permissions').value,'workspace-write');
- assert.match(select.title,/모두 허용/);
+ assert.match(select.title,/Allow all/);
  w.mobileCodexEvent('state',{...snapshot,busy:true,approvalMode:'allow-all'});
  assert.equal(select.disabled,true);
 });
 test('approval UI returns original key and acceptance, never silently auto-approves',async()=>{
  const {w,responses}=setup();await tick();w.mobileCodexEvent('server.request',{key:'k',method:'item/commandExecution/requestApproval',params:{command:'pwd'}});
  assert.equal(responses.length,0);
- const approve=[...w.document.querySelectorAll('#request-actions button')].find(b=>b.textContent==='허용');approve.click();await tick();
+ const approve=[...w.document.querySelectorAll('#request-actions button')].find(b=>b.textContent==='Allow');approve.click();await tick();
  assert.deepEqual(responses[0],{key:'k',result:{decision:'accept'}});
 });
 test('question UI preserves stable question ids and answer array',async()=>{
- const {w,responses}=setup();await tick();w.mobileCodexEvent('server.request',{key:'q',method:'item/tool/requestUserInput',params:{questions:[{id:'lang',question:'언어는?',options:[{label:'Java'}]}]}});
+ const {w,responses}=setup();await tick();w.mobileCodexEvent('server.request',{key:'q',method:'item/tool/requestUserInput',params:{questions:[{id:'lang',question:'Which language?',options:[{label:'Java'}]}]}});
  w.document.querySelector('#request-fields input').value='Java';w.document.querySelector('#request-actions button').click();await tick();
  assert.deepEqual(responses[0].result,{answers:{lang:{answers:['Java']}}});
 });
@@ -437,7 +436,7 @@ test('tool refresh keeps a prior category list when one protocol request fails',
  }});await tick();w.document.getElementById('show-tools').click();await tick();w.document.getElementById('show-tools-panel').click();await tick();await tick();
  assert.match(w.document.getElementById('tools-list').textContent,/Keep me/);
  w.document.getElementById('refresh-tools').click();await tick();await tick();
- assert.match(w.document.getElementById('tools-list').textContent,/이전 목록을 표시합니다/);
+ assert.match(w.document.getElementById('tools-list').textContent,/Showing the previous list/);
  assert.match(w.document.getElementById('tools-list').textContent,/Keep me/);
 });
 test('plugins, skills and MCP servers have separate tabs with counts and search',async()=>{
@@ -465,7 +464,7 @@ test('account usage reads the app-server snapshot and prefers multi-bucket limit
  w.document.querySelector('[data-settings-tab="account"]').click();await tick();await tick();
  assert.equal(calls.filter(c=>c.action==='rpc'&&c.args.method==='account/rateLimits/read').length,1);
  const text=w.document.getElementById('usage-limits').textContent;
- assert.match(text,/Codex/);assert.match(text,/남은 58%/);assert.match(text,/5시간/);
+ assert.match(text,/Codex/);assert.match(text,/remaining 58%/i);assert.match(text,/5-hour/);
 });
 
 test('reset credits show available count and consume one after confirmation',async()=>{
@@ -475,10 +474,10 @@ test('reset credits show available count and consume one after confirmation',asy
    if(m.args.method==='account/rateLimitResetCredit/consume') { consumed.push(m.args.params); return {outcome:'reset'}; }
    return {data:[]};
  }}); await tick(); w.document.querySelector('[data-settings-tab="account"]').click(); await tick(); await tick();
- const d=w.document; assert.match(d.getElementById('reset-credits').textContent,/2개 사용 가능/);
+ const d=w.document; assert.match(d.getElementById('reset-credits').textContent,/2 available/);
  const use=d.getElementById('reset-credit-use'); assert.ok(use); use.click(); for(let i=0;i<5;i++) await tick();
  assert.equal(consumed.length,1); assert.equal(consumed[0].creditId,'early'); assert.ok(consumed[0].idempotencyKey);
- assert.equal(reads,2); assert.match(d.getElementById('reset-credits').textContent,/사용 한도를 초기화했습니다/);
+ assert.equal(reads,2); assert.match(d.getElementById('reset-credits').textContent,/Rate limit reset\./);
 });
 
 test('completed reset cannot spend another credit when the follow-up usage read fails',async()=>{
@@ -491,16 +490,16 @@ test('completed reset cannot spend another credit when the follow-up usage read 
  w.document.getElementById('reset-credit-use').click(); for(let i=0;i<5;i++) await tick();
  assert.equal(consumed,1); assert.equal(reads,2);
  assert.equal(w.document.getElementById('reset-credit-use'),null);
- assert.match(w.document.getElementById('reset-credits').textContent,/사용 한도를 초기화했습니다/);
+ assert.match(w.document.getElementById('reset-credits').textContent,/Rate limit reset\./);
 });
 
 test('reset credits omit the action when count is unavailable or zero',async()=>{
  let count=0;
  const {w}=setup({'rpc':m=>m.args.method==='account/rateLimits/read'?{rateLimits:{},rateLimitResetCredits:count++?{availableCount:0}:{credits:null}}:{data:[]}}); await tick();
  w.document.querySelector('[data-settings-tab="account"]').click(); await tick(); await tick();
- assert.match(w.document.getElementById('reset-credits').textContent,/정보를 사용할 수 없습니다/); assert.equal(w.document.getElementById('reset-credit-use'),null);
+ assert.match(w.document.getElementById('reset-credits').textContent,/information is unavailable/); assert.equal(w.document.getElementById('reset-credit-use'),null);
  w.document.getElementById('usage-refresh').click(); await tick(); await tick();
- assert.match(w.document.getElementById('reset-credits').textContent,/사용 가능한 초기화권이 없습니다/); assert.equal(w.document.getElementById('reset-credit-use'),null);
+ assert.match(w.document.getElementById('reset-credits').textContent,/No reset credits are available/); assert.equal(w.document.getElementById('reset-credit-use'),null);
 });
 
 test('reset credit retry reuses key, while account change drops stale response',async()=>{
@@ -512,11 +511,11 @@ test('reset credit retry reuses key, while account change drops stale response',
  }}); await tick(); w.document.querySelector('[data-settings-tab="account"]').click(); await tick(); await tick();
  const use=w.document.getElementById('reset-credit-use'); use.click(); await tick();
  const first=w.document.querySelector('#reset-credit-use'); assert.equal(first.disabled,true); rejectConsume(new Error('offline')); for(let i=0;i<3;i++) await tick();
- assert.match(w.document.getElementById('reset-credits').textContent,/다시 시도/);
+ assert.match(w.document.getElementById('reset-credits').textContent,/Try again/);
  w.document.getElementById('usage-refresh').click(); await tick(); await tick();
  w.document.getElementById('reset-credit-use').click(); await tick(); assert.equal(consumeCalls,2); assert.equal(attempts[1].idempotencyKey,attempts[0].idempotencyKey); assert.equal(attempts[1].creditId,'first');
  const calls=w.document.querySelector('#reset-credits'); w.mobileCodexEvent('state',{...snapshot,account:{type:'chatgpt',email:'other@example.test'}}); await tick();
- assert.match(calls.textContent,/정보를 사용할 수 없습니다/); assert.doesNotMatch(calls.textContent,/사용 중/);
+ assert.match(calls.textContent,/information is unavailable/); assert.doesNotMatch(calls.textContent,/Using reset credit/);
 });
 
 test('reset credit selection waits for complete expiry details and treats no expiry as last',async()=>{
@@ -528,11 +527,11 @@ test('reset credit selection waits for complete expiry details and treats no exp
    return {data:[]};
  }}); await tick(); w.document.querySelector('[data-settings-tab="account"]').click(); await tick(); await tick();
  assert.equal(w.document.getElementById('reset-credit-use').disabled,false);
- assert.match(w.document.getElementById('reset-credits').textContent,/가장 먼저 만료/);
+ assert.match(w.document.getElementById('reset-credits').textContent,/Expires first/);
  snapshot={availableCount:2,credits:[resetCredit('soon',2000000000)]};
  w.document.getElementById('usage-refresh').click(); await tick(); await tick();
  assert.equal(w.document.getElementById('reset-credit-use').disabled,true);
- assert.match(w.document.getElementById('reset-credits').textContent,/만료일 전체를 확인할 수 없어/);
+ assert.match(w.document.getElementById('reset-credits').textContent,/until all expiry dates are available/);
  w.document.getElementById('reset-credit-use').click(); await tick(); assert.equal(attempts.length,0);
  snapshot={availableCount:2,credits:null};
  w.document.getElementById('usage-refresh').click(); await tick(); await tick();
@@ -548,12 +547,12 @@ test('usage never turns missing limits into zero and drops a response from a pre
  const {w,snapshot}=setup({'rpc':m=>m.args.method==='account/rateLimits/read'?(delayed?new Promise(r=>finish=r):{rateLimits:{primary:{usedPercent:null}}}):{data:[]}});await tick();
  w.document.getElementById('usage-refresh').click();await tick();await tick();
  assert.equal(w.document.getElementById('usage-limits').textContent,'');
- assert.match(w.document.getElementById('usage-status').textContent,/제공/);
+ assert.match(w.document.getElementById('usage-status').textContent,/was provided/);
  delayed=true;w.document.getElementById('usage-refresh').click();await tick();
  w.mobileCodexEvent('state',{...snapshot,account:{}});
  finish({rateLimits:{primary:{usedPercent:42}}});await tick();await tick();
  assert.equal(w.document.getElementById('usage-limits').textContent,'');
- assert.match(w.document.getElementById('usage-status').textContent,/계정이 바뀌/);
+ assert.match(w.document.getElementById('usage-status').textContent,/account changed/);
 });
 
 test('sidebar quota shows remaining percent and opens graphed account details',async()=>{
@@ -563,22 +562,22 @@ test('sidebar quota shows remaining percent and opens graphed account details',a
  const d=w.document, ring=d.getElementById('quota-ring');
  assert.equal(d.getElementById('quota-percent').textContent,'63%');assert.equal(ring.style.getPropertyValue('--remaining'),'63');assert.match(ring.getAttribute('aria-label'),/63%/);
  d.getElementById('account-button').click();await tick();await tick();
- assert.equal(d.querySelector('[data-settings-panel="account"]').hidden,false);assert.match(d.getElementById('usage-limits').textContent,/남은 63%/);assert.equal(d.querySelectorAll('.usage-gauge .quota-ring').length,1);
+ assert.equal(d.querySelector('[data-settings-panel="account"]').hidden,false);assert.match(d.getElementById('usage-limits').textContent,/Remaining 63%/);assert.equal(d.querySelectorAll('.usage-gauge .quota-ring').length,1);
 });
 
 test('quota captions use the API reset time while settings keep human window labels',async()=>{
  const now=new Date(), resetDate=new Date(now.getFullYear(),9,2,15,20,0), resetsAt=Math.floor(resetDate.getTime()/1000);
- const expected=resetDate.toLocaleString('ko-KR',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+ const expected=resetDate.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
  const limits={rateLimitsByLimitId:{codex:{limitName:'Codex',primary:{usedPercent:37,windowDurationMins:10080,resetsAt},secondary:{usedPercent:20,windowDurationMins:300,resetsAt}},other:{limitName:'Other',primary:{usedPercent:10,windowDurationMins:60,resetsAt}}}};
  const {w,calls,snapshot}=setup({'rpc':m=>m.args.method==='account/rateLimits/read'?limits:{data:[]}});await tick();
  w.mobileCodexEvent('state',{...snapshot,rateLimits:limits});const d=w.document;
  assert.equal(d.getElementById('quota-percent').textContent,'63%');
- assert.equal(d.getElementById('quota-caption').textContent,expected+' 초기화');
- assert.doesNotMatch(d.getElementById('quota-caption').textContent,/168시간|5시간/);
+ assert.equal(d.getElementById('quota-caption').textContent,'Resets '+expected);
+ assert.doesNotMatch(d.getElementById('quota-caption').textContent,/168-hour|5-hour/);
  assert.equal(calls.filter(call=>call.action==='rpc').length,0,'rendering quota never makes another request');
  d.getElementById('account-button').click();await tick();await tick();
  const text=d.getElementById('usage-limits').textContent;
- assert.match(text,new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));assert.match(text,/주간 한도/);assert.match(text,/5시간 한도/);assert.match(text,/사용 한도/);assert.doesNotMatch(text,/168시간|1시간/);
+ assert.match(text,new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));assert.match(text,/Resets [\s\S]*Weekly limit/);assert.match(text,/5-hour limit/);assert.match(text,/Usage limits/);assert.doesNotMatch(text,/168-hour|1-hour/);
  assert.equal(calls.filter(call=>call.action==='rpc'&&call.args.method==='account/rateLimits/read').length,1);
 });
 
@@ -589,23 +588,13 @@ test('quota never infers a reset time from a duration when resetsAt is invalid',
    current={rateLimits:{primary:{usedPercent:37,windowDurationMins:10080,resetsAt}}};
    w.mobileCodexEvent('state',{...snapshot,rateLimits:current});
    assert.equal(d.getElementById('quota-percent').textContent,'63%');
-   assert.equal(d.getElementById('quota-caption').textContent,'초기화 시각 확인 불가');
+   assert.equal(d.getElementById('quota-caption').textContent,'Reset time unavailable');
  }
  assert.equal(calls.filter(call=>call.action==='rpc').length,0);
  d.getElementById('account-button').click();await tick();await tick();
- assert.match(d.getElementById('usage-limits').textContent,/초기화 시각 확인 불가/);
- assert.doesNotMatch(d.getElementById('usage-limits').textContent,/168시간/);
+ assert.match(d.getElementById('usage-limits').textContent,/Reset time unavailable/);
+ assert.doesNotMatch(d.getElementById('usage-limits').textContent,/168-hour/);
  assert.equal(calls.filter(call=>call.action==='rpc'&&call.args.method==='account\/rateLimits\/read').length,1);
-});
-
-test('quota reset captions localize English without changing the percentage',async()=>{
- const resetDate=new Date(new Date().getFullYear(),9,2,15,20,0), resetsAt=Math.floor(resetDate.getTime()/1000);
- const limits={rateLimits:{primary:{usedPercent:37,windowDurationMins:10080,resetsAt}}};
- const {w,snapshot}=setup({'rpc':m=>m.args.method==='account/rateLimits/read'?limits:{data:[]}}, {language:'en'});await tick();
- w.mobileCodexEvent('state',{...snapshot,rateLimits:limits});const d=w.document;
- assert.equal(d.getElementById('quota-percent').textContent,'63%');assert.match(d.getElementById('quota-caption').textContent,/^Resets /);
- d.getElementById('account-button').click();await tick();await tick();
- assert.match(d.getElementById('usage-limits').textContent,/Resets [\s\S]*Weekly limit/);
 });
 
 test('account profiles can add, switch and remove without exposing credentials',async()=>{
@@ -616,23 +605,23 @@ test('account profiles can add, switch and remove without exposing credentials',
  w.mobileCodexEvent('state',{...snapshot,accounts:[{key:'current',email:'one@example.test',active:true},{key:'other',email:'two@example.test',active:false}],rateLimits:{}});
  const d=w.document;d.getElementById('account-button').click();await tick();
  assert.doesNotMatch(d.getElementById('accounts-list').textContent,/access_token|refresh_token/);
- [...d.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='전환').click();await tick();
+ [...d.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='Switch').click();await tick();
  assert.deepEqual(calls.filter(call=>call.action==='auth.switch').at(-1).args,{key:'other'});
- [...d.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='삭제').click();await tick();
+ [...d.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='Remove').click();await tick();
  assert.deepEqual(calls.filter(call=>call.action==='auth.remove').at(-1).args,{key:'other'});
  d.getElementById('account-add').click();await tick();assert.ok(calls.some(call=>call.action==='auth.add'));assert.equal(d.getElementById('device-code').textContent,'ABCD');
 });
 
 test('account switch failures remain visible inside the settings dialog',async()=>{
- const initial={ready:true,busy:false,permissions:'workspace-write',models:[],messages:[],sessions:[],account:{type:'chatgpt',email:'one@example.test'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'연결됨',accounts:[{key:'current',email:'one@example.test',active:true},{key:'other',email:'two@example.test',active:false,needsLogin:false}],rateLimits:{}};
+ const initial={ready:true,busy:false,permissions:'workspace-write',models:[],messages:[],sessions:[],account:{type:'chatgpt',email:'one@example.test'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'Connected',accounts:[{key:'current',email:'one@example.test',active:true},{key:'other',email:'two@example.test',active:false,needsLogin:false}],rateLimits:{}};
  const latest={...initial,accounts:[{key:'current',email:'one@example.test',active:true},{key:'other',email:'two@example.test',active:false,needsLogin:true}]};
  const {w,calls}=setup({'auth.switch':()=>{throw new Error('target unavailable');},state:()=>latest});await tick();
  w.mobileCodexEvent('state',initial);w.document.getElementById('account-button').click();await tick();
- [...w.document.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='전환').click();await tick();await tick();
+ [...w.document.querySelectorAll('.account-profile-actions button')].find(button=>button.textContent==='Switch').click();await tick();await tick();
  assert.equal(calls.filter(call=>call.action==='auth.switch').length,1);
  assert.equal(w.document.getElementById('accounts-status').getAttribute('role'),'status');
- assert.match(w.document.getElementById('accounts-status').textContent,/계정 전환에 실패했습니다.*target unavailable/);
- assert.match(w.document.getElementById('accounts-list').textContent,/다시 로그인이 필요합니다/);
+ assert.match(w.document.getElementById('accounts-status').textContent,/Could not switch accounts.*target unavailable/);
+ assert.match(w.document.getElementById('accounts-list').textContent,/Sign-in is required again/);
  assert.equal(w.document.getElementById('toast').hidden,true);
 });
 
@@ -648,46 +637,46 @@ test('a different project cannot inherit the previous project tool cache after a
 
 test('MCP forms collect typed answers without asking users to write JSON',async()=>{
  const {w,responses}=setup();await tick();
- w.mobileCodexEvent('server.request',{key:'mcp',method:'mcpServer/elicitation/request',params:{serverName:'demo',mode:'form',message:'환경 선택',requestedSchema:{type:'object',required:['environment'],properties:{environment:{type:'string',enum:['dev','prod']},retries:{type:'integer',minimum:0},enabled:{type:'boolean',default:true}}}}});
+ w.mobileCodexEvent('server.request',{key:'mcp',method:'mcpServer/elicitation/request',params:{serverName:'demo',mode:'form',message:'Choose an environment',requestedSchema:{type:'object',required:['environment'],properties:{environment:{type:'string',enum:['dev','prod']},retries:{type:'integer',minimum:0},enabled:{type:'boolean',default:true}}}}});
  assert.equal(w.document.querySelectorAll('#request-fields textarea').length,0);
  w.document.querySelector('#request-fields select').value='0';w.document.querySelector('#request-fields input[type=number]').value='3';
- [...w.document.querySelectorAll('#request-actions button')].find(b=>b.textContent==='전송').click();await tick();
+ [...w.document.querySelectorAll('#request-actions button')].find(b=>b.textContent==='Submit').click();await tick();
  assert.deepEqual(responses[0].result,{action:'accept',content:{environment:'dev',retries:3,enabled:true}});
 });
 
 test('composer survives keyboard resize, grows with content and preserves input focus',async()=>{
  const {w}=setup();await tick();const d=w.document,prompt=d.getElementById('prompt');
  Object.defineProperty(prompt,'scrollHeight',{configurable:true,get:()=>300});
- prompt.value='긴 요청\n두 번째 줄';prompt.focus();prompt.dispatchEvent(new w.Event('input'));
+ prompt.value='A long request\nSecond line';prompt.focus();prompt.dispatchEvent(new w.Event('input'));
  assert.equal(prompt.style.height,'160px');
  Object.defineProperty(w,'innerHeight',{value:320,configurable:true});w.dispatchEvent(new w.Event('resize'));await tick();
  assert.equal(d.documentElement.style.getPropertyValue('--app-height'),'320px');
- assert.equal(prompt.style.height,'76.8px');assert.equal(d.activeElement,prompt);assert.equal(prompt.value,'긴 요청\n두 번째 줄');
+ assert.equal(prompt.style.height,'76.8px');assert.equal(d.activeElement,prompt);assert.equal(prompt.value,'A long request\nSecond line');
  Object.defineProperty(w,'innerHeight',{value:800});w.dispatchEvent(new w.Event('resize'));
  assert.equal(d.documentElement.style.getPropertyValue('--app-height'),'800px');
 });
 test('drafts restore separately for each thread and remain after sending fails',async()=>{
  const key='draft:'+JSON.stringify(['/test/project','t']);
- const {w,snapshot}=setup({'chat.send':()=>{throw new Error('offline');}},{drafts:{[key]:'작성하던 요청'}});await tick();
- const prompt=w.document.getElementById('prompt');assert.equal(prompt.value,'작성하던 요청');
+ const {w,snapshot}=setup({'chat.send':()=>{throw new Error('offline');}},{drafts:{[key]:'Unfinished request'}});await tick();
+ const prompt=w.document.getElementById('prompt');assert.equal(prompt.value,'Unfinished request');
  w.mobileCodexEvent('state',{...snapshot,threadId:'second'});assert.equal(prompt.value,'');
- prompt.value='다른 대화';prompt.dispatchEvent(new w.Event('input'));
- w.mobileCodexEvent('state',snapshot);assert.equal(prompt.value,'작성하던 요청');
+ prompt.value='Other conversation';prompt.dispatchEvent(new w.Event('input'));
+ w.mobileCodexEvent('state',snapshot);assert.equal(prompt.value,'Unfinished request');
  w.document.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
- assert.equal(prompt.value,'작성하던 요청');assert.equal(w.localStorage.getItem(key),'작성하던 요청');
+ assert.equal(prompt.value,'Unfinished request');assert.equal(w.localStorage.getItem(key),'Unfinished request');
 });
 test('a send acknowledgement never erases newer text and duplicate submits are ignored',async()=>{
  let finish;const {w,calls}=setup({'chat.send':()=>new Promise(resolve=>finish=resolve)});await tick();
- const d=w.document,p=d.getElementById('prompt');p.value='보낼 내용';p.dispatchEvent(new w.Event('input'));
+ const d=w.document,p=d.getElementById('prompt');p.value='Text to send';p.dispatchEvent(new w.Event('input'));
  d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
- p.value='다음 요청 작성 중';p.dispatchEvent(new w.Event('input'));finish({});await tick();
- assert.equal(calls.filter(c=>c.action==='chat.send').length,1);assert.equal(p.value,'다음 요청 작성 중');
+ p.value='Writing the next request';p.dispatchEvent(new w.Event('input'));finish({});await tick();
+ assert.equal(calls.filter(c=>c.action==='chat.send').length,1);assert.equal(p.value,'Writing the next request');
 });
 test('a first send clears only its transferred draft, without losing the new thread',async()=>{
  let finish;const {w,snapshot}=setup({'chat.send':()=>new Promise(resolve=>finish=resolve)});await tick();
  w.mobileCodexEvent('state',{...snapshot,threadId:''});const d=w.document,p=d.getElementById('prompt');
- p.value='첫 요청';p.dispatchEvent(new w.Event('input'));d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+ p.value='First request';p.dispatchEvent(new w.Event('input'));d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  w.mobileCodexEvent('state',{...snapshot,threadId:'created',busy:true});finish({});await tick();
  assert.equal(p.value,'');assert.equal(w.localStorage.getItem('draft:'+JSON.stringify(['/test/project','new'])),null);
  assert.equal(w.localStorage.getItem('draft:'+JSON.stringify(['/test/project','created'])),null);
@@ -695,9 +684,9 @@ test('a first send clears only its transferred draft, without losing the new thr
 test('reading older messages stops streaming auto-scroll until latest is requested',async()=>{
  const {w,snapshot}=setup();await tick();const area=w.document.getElementById('chat-scroll');
  Object.defineProperties(area,{scrollHeight:{value:1800},clientHeight:{value:500}});
- w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:'이전 답변'}]});
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:'Earlier answer'}]});
  area.scrollTop=100;area.dispatchEvent(new w.Event('scroll'));
- w.mobileCodexEvent('message.delta',{id:'a',delta:' 새 내용'});assert.equal(area.scrollTop,100);
+ w.mobileCodexEvent('message.delta',{id:'a',delta:' new content'});assert.equal(area.scrollTop,100);
  assert.equal(w.document.getElementById('jump-latest').hidden,false);
  w.document.getElementById('jump-latest').click();await tick();assert.equal(area.scrollTop,1800);
 });
@@ -769,7 +758,7 @@ test('model refresh failure keeps the previous choices and explains their age',a
  const d=w.document;w.mobileCodexEvent('state',{...snapshot,models:oldModels});
  d.getElementById('composer-options').click();await tick();
  assert.match(d.getElementById('model-list').textContent,/GPT-5.6-Sol/);
- assert.match(d.getElementById('model-refresh-status').textContent,/이전 목록/);
+ assert.match(d.getElementById('model-refresh-status').textContent,/previous list/);
  assert.equal(d.getElementById('model-refresh-status').hidden,false);
 });
 test('back closes the actual top dialog, then the mobile drawer, then yields to Android',async()=>{
@@ -783,7 +772,7 @@ test('back closes the actual top dialog, then the mobile drawer, then yields to 
 test('file management uses labelled actions and protects unsaved editor changes',async()=>{
  const {w,calls}=setup({'files.list':()=>({entries:[{name:'test.md',path:'test.md',size:3}]}),'files.read':()=>({path:'test.md',content:'old',sha256:'hash'})});await tick();const d=w.document;
  d.getElementById('files-toggle').click();await tick();d.querySelector('.file-entry .icon-button').click();await tick();
- assert.deepEqual([...d.querySelectorAll('#file-actions button')].map(b=>b.textContent),['이름 변경','이동','삭제']);
+ assert.deepEqual([...d.querySelectorAll('#file-actions button')].map(b=>b.textContent),['Rename','Move','Remove']);
  d.querySelector('#file-actions button').click();await tick();d.getElementById('input-value').value='new.md';d.getElementById('input-confirm').click();await tick();await tick();
  assert.deepEqual(calls.find(c=>c.action==='files.mutate').args,{operation:'mobile_rename',arguments:{path:'test.md',name:'new.md'},workspaceKey:''});
  d.querySelector('.file-row').click();await tick();d.getElementById('editor').value='unsaved';w.confirm=()=>false;w.mobileCodexBack();assert.equal(d.getElementById('editor-dialog').open,true);
@@ -799,15 +788,15 @@ test('generated images appear, open full-screen, export and survive a snapshot r
 test('local Markdown images resolve via native, while arbitrary image URLs do not load',async()=>{
  const image={id:'b'.repeat(64),url:'/images/'+'b'.repeat(64),name:'local.png'};
  const {w,snapshot,calls}=setup({'images.read':()=>image});await tick();
- w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:'- **결과** `test.md`\n\n![로봇](sandbox:/output/robot.png)\n\n![bad](https://evil.test/pixel)'}]});await tick();
- assert.equal(w.document.querySelectorAll('#messages img').length,1);assert.equal(w.document.querySelector('#messages strong').textContent,'결과');
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:'- **Result** `test.md`\n\n![Robot](sandbox:/output/robot.png)\n\n![bad](https://evil.test/pixel)'}]});await tick();
+ assert.equal(w.document.querySelectorAll('#messages img').length,1);assert.equal(w.document.querySelector('#messages strong').textContent,'Result');
  assert.equal(w.document.querySelector('#messages code').textContent,'test.md');assert.equal(calls.filter(c=>c.action==='images.read').length,1);
  assert.equal(C.safeImageUrl('javascript:alert(1)'),false);assert.equal(C.safeImageUrl('/images/../../auth.json'),false);
 });
 test('image generation failures are visible instead of an empty successful message',async()=>{
  const {w,snapshot}=setup();await tick();
- w.mobileCodexEvent('state',{...snapshot,messages:[{id:'image',role:'assistant',text:'',imageStatus:'failed',imageError:'이미지 사용 한도를 확인해 주세요.',images:[]}]});
- assert.match(w.document.querySelector('.image-error').textContent,/한도/);assert.equal(w.document.querySelectorAll('#messages img').length,0);
+ w.mobileCodexEvent('state',{...snapshot,messages:[{id:'image',role:'assistant',text:'',imageStatus:'failed',imageError:'Check your image usage limit.',images:[]}]});
+ assert.match(w.document.querySelector('.image-error').textContent,/usage limit/);assert.equal(w.document.querySelectorAll('#messages img').length,0);
 });
 
 test('separate image tool results from one turn form a gallery with correct navigation and saving',async()=>{
@@ -827,13 +816,13 @@ test('a gallery keeps partial successes, later images and failures without group
  const {w,snapshot}=setup();await tick();const d=w.document;
  const first={id:'a',role:'assistant',kind:'image',imageGroup:'one',images:[image],imageStatus:'completed'};
  const pending={id:'b',role:'assistant',kind:'image',imageGroup:'one',imageStatus:'generating'};
- w.mobileCodexEvent('state',{...snapshot,messages:[first,pending]});assert.match(d.querySelector('.image-placeholder').textContent,/생성 중/);
+ w.mobileCodexEvent('state',{...snapshot,messages:[first,pending]});assert.match(d.querySelector('.image-placeholder').textContent,/Generating image/);
  d.querySelector('.image-open').click();await tick();
  const second={...pending,images:[{id:'b'.repeat(64),url:'/images/'+'b'.repeat(64),name:'b.png'}],imageStatus:'completed'};
  w.mobileCodexEvent('state',{...snapshot,messages:[first,second,{id:'c',role:'assistant',kind:'image',imageGroup:'two',images:[image],imageStatus:'completed'}]});
  assert.equal(d.getElementById('image-counter').textContent,'1 / 2');assert.equal(d.querySelectorAll('#messages .image-gallery').length,2);
- w.mobileCodexEvent('state',{...snapshot,messages:[first,{...pending,imageStatus:'failed',imageError:'두 번째 이미지 실패'}]});
- assert.equal(d.querySelectorAll('#messages img').length,1);assert.match(d.querySelector('.image-error').textContent,/두 번째/);
+ w.mobileCodexEvent('state',{...snapshot,messages:[first,{...pending,imageStatus:'failed',imageError:'Second image failed'}]});
+ assert.equal(d.querySelectorAll('#messages img').length,1);assert.match(d.querySelector('.image-error').textContent,/Second image/);
 });
 test('a horizontal swipe changes images but zoomed panning does not',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document;
@@ -845,16 +834,16 @@ test('a horizontal swipe changes images but zoomed panning does not',async()=>{
 
 test('project tree groups workspace history while general history stays separate',async()=>{
  const {w,calls,snapshot}=setup();await tick();
- w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p1',name:'Alpha'},projects:[{key:'p1',name:'Alpha',selected:true,available:true}],sessions:[{id:'a',title:'프로젝트 대화',workspaceKey:'p1'},{id:'g',title:'일반 대화'}]});
- const tree=w.document.querySelector('.project-tree');assert.match(tree.textContent,/프로젝트 대화/);assert.doesNotMatch(w.document.getElementById('sessions').textContent,/프로젝트 대화/);assert.match(w.document.getElementById('sessions').textContent,/일반 대화/);
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'p1',name:'Alpha'},projects:[{key:'p1',name:'Alpha',selected:true,available:true}],sessions:[{id:'a',title:'Project chat',workspaceKey:'p1'},{id:'g',title:'General chat'}]});
+ const tree=w.document.querySelector('.project-tree');assert.match(tree.textContent,/Project chat/);assert.doesNotMatch(w.document.getElementById('sessions').textContent,/Project chat/);assert.match(w.document.getElementById('sessions').textContent,/General chat/);
  tree.querySelector('.tree-toggle').click();await tick();assert.equal(tree.classList.contains('collapsed'),true);
  w.document.getElementById('new-chat').click();await tick();assert.deepEqual(calls.find(c=>c.action==='chat.new').args,{workspaceKey:''});
 });
 
 test('general and workspace drafts keep attachments separately and picker receipts survive duplicate delivery',async()=>{
  const generalKey='draft:'+C.draftKey('', 't'), projectKey='draft:'+C.draftKey('p1','t');
- const {w,snapshot,calls}=setup({}, {drafts:{[generalKey]:'일반 초안',[generalKey+':context']:JSON.stringify({attachments:[{id:'g1',name:'general.txt'}],mentions:[],skills:[]}),[projectKey]:'프로젝트 초안'}});await tick();
- w.mobileCodexEvent('state',{...snapshot,workspace:{selected:false,key:'',name:'일반'},threadId:'t'});assert.equal(w.document.getElementById('prompt').value,'일반 초안');assert.match(w.document.getElementById('draft-context').textContent,/general.txt/);
+ const {w,snapshot,calls}=setup({}, {drafts:{[generalKey]:'General draft',[generalKey+':context']:JSON.stringify({attachments:[{id:'g1',name:'general.txt'}],mentions:[],skills:[]}),[projectKey]:'Project draft'}});await tick();
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:false,key:'',name:'General'},threadId:'t'});assert.equal(w.document.getElementById('prompt').value,'General draft');assert.match(w.document.getElementById('draft-context').textContent,/general.txt/);
  w.mobileCodexEvent('attachments.picked',{receiptId:'r1',draftKey:projectKey.slice(6),attachments:[{id:'p1',name:'project.txt'}],errors:[]});await tick();
  w.mobileCodexEvent('attachments.picked',{receiptId:'r1',draftKey:projectKey.slice(6),attachments:[{id:'p1',name:'project.txt'}],errors:[]});await tick();
  assert.match(w.localStorage.getItem(projectKey+':context'),/project.txt/);assert.equal(calls.filter(c=>c.action==='attachments.ack').length,1);
@@ -878,13 +867,13 @@ test('a removed project keeps its same-thread draft when the conversation become
  const oldContext=JSON.parse(w.localStorage.getItem(source+':context')), movedContext=JSON.parse(w.localStorage.getItem(target+':context'));
  assert.deepEqual(movedContext.attachments,[{id:'keep',name:'keep.txt'}]);assert.deepEqual(movedContext.skills,[{name:'review',path:'/skills/review'}]);assert.deepEqual(movedContext.mentions,[]);
  assert.deepEqual(oldContext.mentions,[{name:'old.md',path:'old.md'}]);assert.equal(JSON.parse(w.localStorage.getItem(target+':options')).fastMode,true);
- assert.match(d.getElementById('toast').textContent,/원래 초안/);
+ assert.match(d.getElementById('toast').textContent,/original draft/);
 });
 
 test('picker cancellation and partial errors preserve the draft while accepted attachments are sent',async()=>{
- const {w,calls}=setup({'attachments.pick':()=>({cancelled:false,attachments:[{id:'a1',name:'ok.txt'}],errors:['bad.bin을 읽지 못했습니다.']})});await tick();const d=w.document;
+ const {w,calls}=setup({'attachments.pick':()=>({cancelled:false,attachments:[{id:'a1',name:'ok.txt'}],errors:['Could not read bad.bin.']})});await tick();const d=w.document;
  d.getElementById('add-attachment').click();d.getElementById('composer-attach').click();await tick();assert.match(d.getElementById('draft-context').textContent,/ok.txt/);
- d.getElementById('prompt').value='첨부 전송';d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+ d.getElementById('prompt').value='Send the attachment';d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  assert.deepEqual(calls.find(c=>c.action==='chat.send').args.attachments,['a1']);
 });
 
@@ -892,7 +881,7 @@ test('autocomplete resolves actual file and app mentions plus structured skills 
  const {w,calls}=setup({'files.list':()=>({entries:[{name:'README.md',path:'README.md'}]}),'files.mention':()=>({name:'README.md',path:'README.md'}),'rpc':m=>m.args.method==='app/list'?{data:[{id:'calendar',name:'Calendar',isAccessible:true,isEnabled:true},{id:'off',name:'Off',isAccessible:false,isEnabled:true}]}:m.args.method==='skills/list'?{data:[{skills:[{name:'review',path:'/skills/review'},{name:'hidden',path:'/skills/hidden',enabled:false}]}]}:{}});await tick();const d=w.document,p=d.getElementById('prompt');
  p.value='@';p.selectionStart=p.selectionEnd=p.value.length;p.dispatchEvent(new w.Event('input'));await new Promise(r=>setTimeout(r,150));assert.match(d.getElementById('autocomplete').textContent,/README/);assert.match(d.getElementById('autocomplete').textContent,/Calendar/);assert.doesNotMatch(d.getElementById('autocomplete').textContent,/Off/);d.querySelector('.autocomplete-item').click();await tick();assert.equal(p.value,'@README.md ');
  p.value='$re';p.selectionStart=p.selectionEnd=p.value.length;p.dispatchEvent(new w.Event('input'));await new Promise(r=>setTimeout(r,150));assert.doesNotMatch(d.getElementById('autocomplete').textContent,/hidden/);d.querySelector('.autocomplete-item').click();await tick();assert.equal(p.value,'$review ');
- p.value='검토';d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();const sent=calls.find(c=>c.action==='chat.send').args;
+ p.value='Review';d.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();const sent=calls.find(c=>c.action==='chat.send').args;
  assert.deepEqual(sent.mentions,[{name:'README.md',path:'README.md'}]);assert.deepEqual(sent.skills,[{name:'review',path:'/skills/review'}]);
 });
 
@@ -960,13 +949,13 @@ test('permission radio values remain synchronized with the native permission com
 test('adding a project never rebinds the selected project while reconnect targets its stable key',async()=>{
  const {w,calls,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'a',name:'A'},projects:[{key:'a',name:'A',selected:true,available:true},{key:'b',name:'B',available:false}]});const d=w.document;
  d.getElementById('add-project').click();await tick();
- [...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='로컬 폴더 연결').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='files.pick').at(-1).args,{});
+ [...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='Link local folder').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='files.pick').at(-1).args,{});
  [...d.querySelectorAll('.project-tree')].at(-1).querySelector('.new-thread').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='files.pick').at(-1).args,{projectKey:'b'});
 });
 
 test('missing folder permission does not hide saved project conversations',async()=>{
  const {w,calls,snapshot}=setup();await tick();
- w.mobileCodexEvent('state',{...snapshot,ready:false,account:{},workspace:{selected:true,key:'lost',name:'Lost',available:false},projects:[{key:'lost',name:'Lost',available:false}],sessions:[{id:'saved',title:'권한 없어도 읽는 기록',workspaceKey:'lost'}]});
+ w.mobileCodexEvent('state',{...snapshot,ready:false,account:{},workspace:{selected:true,key:'lost',name:'Lost',available:false},projects:[{key:'lost',name:'Lost',available:false}],sessions:[{id:'saved',title:'History readable without permission',workspaceKey:'lost'}]});
  const row=w.document.querySelector('.project-tree .session');assert.ok(row);row.click();await tick();
  assert.deepEqual(calls.find(c=>c.action==='chat.resume').args,{id:'saved'});
  assert.equal(calls.some(c=>c.action==='runtime.start'||c.action==='auth.login'),false);
@@ -996,15 +985,15 @@ test('accepted first send transfers model options into its new conversation scop
 test('bare @ lists local files immediately while app discovery is pending and can browse folders',async()=>{
  const {w,calls}=setup({'files.list':m=>({entries:m.args.path==='src'?[{name:'Main.java',path:'src/Main.java'}]:[{name:'src',path:'src',directory:true},{name:'README.md',path:'README.md'}]}),'files.search':()=>{throw new Error('blank search must never run');},'rpc':()=>new Promise(()=>{})});await tick();
  const d=w.document,p=d.getElementById('prompt');p.value='@';p.dispatchEvent(new w.Event('input'));await tick();
- assert.equal(d.getElementById('autocomplete').hidden,false);assert.match(d.getElementById('autocomplete').textContent,/README.md/);assert.match(d.getElementById('autocomplete').textContent,/앱을 불러오는 중/);assert.equal(calls.some(c=>c.action==='files.search'),false);
+ assert.equal(d.getElementById('autocomplete').hidden,false);assert.match(d.getElementById('autocomplete').textContent,/README.md/);assert.match(d.getElementById('autocomplete').textContent,/Loading apps/);assert.equal(calls.some(c=>c.action==='files.search'),false);
  [...d.querySelectorAll('.autocomplete-item')].find(b=>b.textContent.includes('src/')).click();await tick();assert.match(d.getElementById('autocomplete').textContent,/Main.java/);assert.equal(calls.filter(c=>c.action==='files.list').at(-1).args.path,'src');
 });
 test('bare $ lists every enabled skill with descriptions and exposes empty or failed loading',async()=>{
- let response={data:[{skills:Array.from({length:16},(_,i)=>({name:'skill'+i,path:'/skills/'+i,description:'작업 '+i}))}]};
+ let response={data:[{skills:Array.from({length:16},(_,i)=>({name:'skill'+i,path:'/skills/'+i,description:'Task '+i}))}]};
  const {w}=setup({'rpc':()=>{if(response instanceof Error)throw response;return response;}});await tick();const d=w.document,p=d.getElementById('prompt');
- const type=()=>{p.value='$';p.dispatchEvent(new w.Event('input'));};type();await tick();assert.match(d.getElementById('autocomplete').textContent,/skill15/);assert.match(d.getElementById('autocomplete').textContent,/작업 15/);
- response={data:[]};type();await tick();assert.equal(d.getElementById('autocomplete').hidden,false);assert.match(d.getElementById('autocomplete').textContent,/사용 가능한 스킬이 없습니다/);assert.match(d.getElementById('autocomplete').textContent,/스킬 가져오기/);
- response=new Error('offline');type();await tick();assert.match(d.getElementById('autocomplete').textContent,/offline/);assert.match(d.getElementById('autocomplete').textContent,/다시 불러오기/);
+ const type=()=>{p.value='$';p.dispatchEvent(new w.Event('input'));};type();await tick();assert.match(d.getElementById('autocomplete').textContent,/skill15/);assert.match(d.getElementById('autocomplete').textContent,/Task 15/);
+ response={data:[]};type();await tick();assert.equal(d.getElementById('autocomplete').hidden,false);assert.match(d.getElementById('autocomplete').textContent,/No skills available/);assert.match(d.getElementById('autocomplete').textContent,/Import skill/);
+ response=new Error('offline');type();await tick();assert.match(d.getElementById('autocomplete').textContent,/offline/);assert.match(d.getElementById('autocomplete').textContent,/Reload/);
 });
 test('erasing trigger invalidates a late result and composition Enter does not choose a skill',async()=>{
  let finish;const {w}=setup({'rpc':()=>new Promise(resolve=>finish=resolve)});await tick();const d=w.document,p=d.getElementById('prompt');
@@ -1012,21 +1001,21 @@ test('erasing trigger invalidates a late result and composition Enter does not c
  p.value='$';p.dispatchEvent(new w.Event('input'));await tick();finish({data:[{skills:[{name:'review',path:'/review'}]}]});await tick();p.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',isComposing:true,cancelable:true}));assert.equal(p.value,'$');
 });
 test('personal instructions load offline, retain failed saves and can be cleared',async()=>{
- let failed=true;const {w,calls}=setup({'instructions.read':()=>({content:'한국어로 답변',activePath:'/private/.codex/AGENTS.md'}),'instructions.save':()=>{if(failed)throw new Error('disk full');return {ok:true};}});await tick();const d=w.document;
- d.querySelector('[data-settings-tab="personal"]').click();await tick();assert.equal(d.getElementById('instructions-editor').value,'한국어로 답변');assert.match(d.getElementById('instructions-path').textContent,/\.codex\/AGENTS.md/);assert.equal(calls.some(c=>c.action==='runtime.start'),false);
- d.getElementById('instructions-editor').value='새 지침';d.getElementById('instructions-save').click();await tick();assert.equal(d.getElementById('instructions-editor').value,'새 지침');assert.match(d.getElementById('instructions-status').textContent,/disk full/);
- failed=false;d.getElementById('instructions-editor').value='';d.getElementById('instructions-save').click();await tick();assert.equal(calls.filter(c=>c.action==='instructions.save').at(-1).args.content,'');assert.match(d.getElementById('instructions-status').textContent,/저장했습니다/);
+ let failed=true;const {w,calls}=setup({'instructions.read':()=>({content:'Answer in English',activePath:'/private/.codex/AGENTS.md'}),'instructions.save':()=>{if(failed)throw new Error('disk full');return {ok:true};}});await tick();const d=w.document;
+ d.querySelector('[data-settings-tab="personal"]').click();await tick();assert.equal(d.getElementById('instructions-editor').value,'Answer in English');assert.match(d.getElementById('instructions-path').textContent,/\.codex\/AGENTS.md/);assert.equal(calls.some(c=>c.action==='runtime.start'),false);
+ d.getElementById('instructions-editor').value='New instructions';d.getElementById('instructions-save').click();await tick();assert.equal(d.getElementById('instructions-editor').value,'New instructions');assert.match(d.getElementById('instructions-status').textContent,/disk full/);
+ failed=false;d.getElementById('instructions-editor').value='';d.getElementById('instructions-save').click();await tick();assert.equal(calls.filter(c=>c.action==='instructions.save').at(-1).args.content,'');assert.match(d.getElementById('instructions-status').textContent,/Saved\./);
 });
 test('personal instructions preserve unsaved edits on cancel and explain an active override',async()=>{
- const {w}=setup({'instructions.read':()=>({content:'override',activePath:'/private/.codex/AGENTS.override.md',notice:'AGENTS.override.md가 우선 적용됩니다.'})});await tick();const d=w.document;
- d.getElementById('settings').click();await tick();d.querySelector('[data-settings-tab="personal"]').click();await tick();assert.match(d.getElementById('instructions-status').textContent,/우선 적용/);
- d.getElementById('instructions-editor').value='작성 중';w.confirm=()=>false;d.querySelector('[data-close="settings-dialog"]').click();assert.equal(d.getElementById('settings-dialog').open,true);assert.equal(d.getElementById('instructions-editor').value,'작성 중');
+ const {w}=setup({'instructions.read':()=>({content:'override',activePath:'/private/.codex/AGENTS.override.md',notice:'AGENTS.override.md takes precedence.'})});await tick();const d=w.document;
+ d.getElementById('settings').click();await tick();d.querySelector('[data-settings-tab="personal"]').click();await tick();assert.match(d.getElementById('instructions-status').textContent,/takes precedence/);
+ d.getElementById('instructions-editor').value='Work in progress';w.confirm=()=>false;d.querySelector('[data-close="settings-dialog"]').click();assert.equal(d.getElementById('settings-dialog').open,true);assert.equal(d.getElementById('instructions-editor').value,'Work in progress');
 });
 
 test('clearing an override shows the newly effective base instructions without lying about disabling both',async()=>{
- const {w}=setup({'instructions.read':()=>({content:'override',path:'/home/.codex/AGENTS.override.md'}),'instructions.save':()=>({content:'base rules',activePath:'/home/.codex/AGENTS.md',notice:'AGENTS.md가 다시 활성화됩니다.'})});await tick();const d=w.document;
+ const {w}=setup({'instructions.read':()=>({content:'override',path:'/home/.codex/AGENTS.override.md'}),'instructions.save':()=>({content:'base rules',activePath:'/home/.codex/AGENTS.md',notice:'AGENTS.md is active again.'})});await tick();const d=w.document;
  d.querySelector('[data-settings-tab="personal"]').click();await tick();d.getElementById('instructions-editor').value='';d.getElementById('instructions-save').click();await tick();
- assert.equal(d.getElementById('instructions-editor').value,'base rules');assert.match(d.getElementById('instructions-path').textContent,/AGENTS.md$/);assert.match(d.getElementById('instructions-status').textContent,/다시 활성화/);
+ assert.equal(d.getElementById('instructions-editor').value,'base rules');assert.match(d.getElementById('instructions-path').textContent,/AGENTS.md$/);assert.match(d.getElementById('instructions-status').textContent,/active again/);
 });
 
 
@@ -1074,22 +1063,22 @@ test('code blocks render with language label and clipboard copy button',async()=
  const pre=card.querySelector('pre code');assert.match(pre.textContent,/print\("hello"\)/);
  const copyBtn=card.querySelector('.code-copy-btn');assert.ok(copyBtn);
  copyBtn.click();await tick();
- assert.match(copyBtn.textContent,/복사됨/);
+ assert.match(copyBtn.textContent,/Copied/);
  const msgCopy=d.querySelector('.msg-copy-btn');assert.ok(msgCopy);
  msgCopy.click();await tick();
- assert.match(msgCopy.textContent,/복사됨/);
+ assert.match(msgCopy.textContent,/Copied/);
 });
 
 test('markdown tables render as scrollable table elements',async()=>{
  const {w,snapshot}=setup();await tick();const d=w.document;
- const tableMarkdown='| 제목 | 내용 |\n| --- | --- |\n| 1열 | 값1 |\n| 2열 | 값2 |';
+ const tableMarkdown='| Title | Café |\n| --- | --- |\n| Row 1 | €1 |\n| Row 2 | 2 → 3 |';
  w.mobileCodexEvent('state',{...snapshot,messages:[{id:'t1',role:'assistant',text:tableMarkdown}]});
  const wrap=d.querySelector('.table-wrap');assert.ok(wrap);
  const table=wrap.querySelector('table.markdown-table');assert.ok(table);
  const headers=[...table.querySelectorAll('th')].map(th=>th.textContent);
- assert.deepEqual(headers,['제목','내용']);
+ assert.deepEqual(headers,['Title','Café']);
  const cells=[...table.querySelectorAll('td')].map(td=>td.textContent);
- assert.deepEqual(cells,['1열','값1','2열','값2']);
+ assert.deepEqual(cells,['Row 1','€1','Row 2','2 → 3']);
 });
 
 test('session actions allow renaming and deleting sessions via protocol calls',async()=>{
@@ -1098,21 +1087,21 @@ test('session actions allow renaming and deleting sessions via protocol calls',a
   'chat.delete':()=>({...snapshot,sessions:[]})
  });
  await tick();const d=w.document;
- w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'s1',title:'처음 제목'}]});
+ w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'s1',title:'Original title'}]});
  const row=d.querySelector('.session-row');assert.ok(row);
  const more=row.querySelector('.session-more');assert.ok(more);
  more.click();await tick();
  assert.ok(d.getElementById('session-actions-dialog').open);
- const renameBtn=[...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='이름 변경');
+ const renameBtn=[...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='Rename');
  assert.ok(renameBtn);
  renameBtn.click();await tick();
  assert.ok(d.getElementById('input-dialog').open);
- d.getElementById('input-value').value='새로운 대화 제목';
+ d.getElementById('input-value').value='New conversation title';
  d.getElementById('input-confirm').click();await tick();
- assert.deepEqual(calls.find(c=>c.action==='chat.rename').args,{id:'s1',title:'새로운 대화 제목'});
+ assert.deepEqual(calls.find(c=>c.action==='chat.rename').args,{id:'s1',title:'New conversation title'});
 
  more.click();await tick();
- const deleteBtn=[...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='삭제');
+ const deleteBtn=[...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='Remove');
  assert.ok(deleteBtn);
  deleteBtn.click();await tick();
  assert.deepEqual(calls.find(c=>c.action==='chat.delete').args,{id:'s1'});
@@ -1140,10 +1129,10 @@ test('clipboard denial falls back to native and only confirms successful copying
  const d=w.document;
  d.querySelector('.code-copy-btn').click();await tick();
  assert.deepEqual(calls.filter(c=>c.action==='ui.copyCode').at(-1).args,{code:'const x = 1;\n'});
- assert.match(d.querySelector('.code-copy-btn').textContent,/복사됨/);
+ assert.match(d.querySelector('.code-copy-btn').textContent,/Copied/);
  fail=true;d.querySelector('.msg-copy-btn').click();await tick();
- assert.doesNotMatch(d.querySelector('.msg-copy-btn').textContent,/복사됨/);
- assert.match(d.getElementById('toast').textContent,/복사하지 못했습니다/);
+ assert.doesNotMatch(d.querySelector('.msg-copy-btn').textContent,/Copied/);
+ assert.match(d.getElementById('toast').textContent,/Could not copy/);
 });
 
 test('message HTTP and HTTPS links use the dedicated browser route, unsafe schemes stay text',async()=>{
@@ -1159,12 +1148,12 @@ test('offline deletion is reported as pending instead of claiming the original i
  const {w,snapshot}=setup({'chat.delete':()=>({deletionPending:true})});await tick();const d=w.document;
  w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'s',title:'Offline'}]});
  d.querySelector('.session-more').click();await tick();
- [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='삭제').click();await tick();
- assert.match(d.getElementById('toast').textContent,/삭제 요청을 저장/);
- assert.match(d.getElementById('toast').textContent,/연결되면 원본 기록도 삭제/);
+ [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='Remove').click();await tick();
+ assert.match(d.getElementById('toast').textContent,/Deletion request saved/);
+ assert.match(d.getElementById('toast').textContent,/original record will be deleted when Codex connects/);
  w.mobileCodexEvent('state',{...snapshot,sessions:[],pendingDeletionCount:1});
  assert.equal(d.getElementById('pending-deletions').hidden,false);
- assert.match(d.getElementById('pending-deletions').textContent,/원본 삭제 대기 1건/);
+ assert.match(d.getElementById('pending-deletions').textContent,/1 original chats? pending deletion/);
  w.mobileCodexEvent('state',{...snapshot,sessions:[],pendingDeletionCount:0});
  assert.equal(d.getElementById('pending-deletions').hidden,true);
 });
@@ -1172,9 +1161,9 @@ test('offline deletion is reported as pending instead of claiming the original i
 test('development tools use an honest old-backend fallback and retain the project terminal cwd',async()=>{
  const {w}=setup();await tick();const d=w.document;
  d.querySelector('[data-settings-tab="tools"]').click();await tick();
- assert.match(d.getElementById('devtools-status').textContent,/정보를 제공하지 않는/);
+ assert.match(d.getElementById('devtools-status').textContent,/does not provide development-tool information/);
  assert.match(d.getElementById('terminal-cwd').textContent,/\/test\/project/);
- assert.match(d.getElementById('terminal-tools-note').textContent,/상태는 설정/);
+ assert.match(d.getElementById('terminal-tools-note').textContent,/under Settings > Tools/);
 });
 
 test('development tool check shows checked versions and HTML-looking command output as text',async()=>{
@@ -1183,30 +1172,30 @@ test('development tool check shows checked versions and HTML-looking command out
  d.querySelector('[data-settings-tab="tools"]').click();await tick();assert.match(d.getElementById('devtools-versions').textContent,/Node.js 22.0.0/);
  assert.match(d.getElementById('terminal-tools-note').textContent,/Python · Node.js · Git · npm · pip/);
  d.getElementById('devtools-check').click();await tick();
- assert.equal(calls.filter(c=>c.action==='devtools.check').length,1);assert.match(d.getElementById('devtools-status').textContent,/완료/);
+ assert.equal(calls.filter(c=>c.action==='devtools.check').length,1);assert.match(d.getElementById('devtools-status').textContent,/Tool checks complete/);
  assert.match(d.getElementById('devtools-output').textContent,/<img src=x/);assert.equal(d.getElementById('devtools-output').querySelector('img'),null);
 });
 
 test('development tool partial failures and rejected checks keep output and allow retry',async()=>{
- let attempt=0;const devtools={bundled:true,prepared:false,tools:[{name:'Python',version:'확인 전'}]};
+ let attempt=0;const devtools={bundled:true,prepared:false,tools:[{name:'Python',version:'Not checked'}]};
  const {w,snapshot}=setup({'state':()=>({...snapshot,devtools}),'devtools.check':()=>{attempt++;if(attempt===1)return {ok:false,checks:[{name:'Python',ok:true,output:'Python 3.13'},{name:'Git',ok:false,output:'not found'}]};if(attempt===2)throw new Error('runtime unavailable');return {ok:true,checks:[{name:'Git',ok:true,output:'git version'}]};}});await tick();const d=w.document;
- d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/일부 도구/);assert.match(d.getElementById('devtools-output').textContent,/✕ Git/);
- d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/실패했습니다/);assert.match(d.getElementById('devtools-output').textContent,/runtime unavailable/);assert.equal(d.getElementById('devtools-check').disabled,false);
- d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/완료/);assert.match(d.getElementById('devtools-output').textContent,/✓ Git/);
+ d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/Some tools could not run/);assert.match(d.getElementById('devtools-output').textContent,/✕ Git/);
+ d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/Tool checks failed/);assert.match(d.getElementById('devtools-output').textContent,/runtime unavailable/);assert.equal(d.getElementById('devtools-check').disabled,false);
+ d.getElementById('devtools-check').click();await tick();assert.match(d.getElementById('devtools-status').textContent,/Tool checks complete/);assert.match(d.getElementById('devtools-output').textContent,/✓ Git/);
 });
 
 test('general Codex workspace uses its default folder and orphan conversations fall back to general chat',async()=>{
  const {w,calls,snapshot}=setup({'projects.remove':()=>({...snapshot,workspace:{selected:false},projects:[]})});await tick();const d=w.document;
  const project={key:'kept',name:'Keep this project',selected:false,available:false,hasLocalFolder:true};
- w.mobileCodexEvent('state',{...snapshot,workspace:{selected:false,key:'',projectId:'',name:'Codex',hasLocalFolder:true,available:true,defaultWorkspace:true},projects:[project],sessions:[{id:'old',title:'보존 대화',workspaceKey:'gone'}]});
- assert.equal(d.getElementById('context-folder').textContent,'Codex');assert.equal(d.getElementById('header-project').textContent,'일반 대화');
+ w.mobileCodexEvent('state',{...snapshot,workspace:{selected:false,key:'',projectId:'',name:'Codex',hasLocalFolder:true,available:true,defaultWorkspace:true},projects:[project],sessions:[{id:'old',title:'Preserved chat',workspaceKey:'gone'}]});
+ assert.equal(d.getElementById('context-folder').textContent,'Codex');assert.equal(d.getElementById('header-project').textContent,'General chat');
  assert.equal(d.querySelectorAll('.detached-projects').length,0);assert.equal(d.querySelectorAll('#projects .session').length,0);assert.equal(d.querySelectorAll('#sessions .session').length,1);
- assert.equal(d.querySelector('#projects .new-thread').textContent,'폴더 다시 연결');
+ assert.equal(d.querySelector('#projects .new-thread').textContent,'Reconnect folder');
  d.getElementById('files-toggle').click();await tick();assert.equal(calls.some(c=>c.action==='files.list'),true);
   const menu=d.querySelector('.project-more');assert.ok(menu);menu.click();await tick();
  const confirmation=[];w.confirm=message=>{confirmation.push(message);return true;};
- [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 목록에서 제거').click();await tick();
- assert.deepEqual(calls.filter(c=>c.action==='projects.remove').at(-1).args,{key:'kept'});assert.match(confirmation[0],/^프로젝트를 제거할까요\? 대화는 일반 대화로 이동해요\./);assert.match(confirmation[0],/파일은 그대로 유지됩니다/);
+ [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Remove from project list').click();await tick();
+ assert.deepEqual(calls.filter(c=>c.action==='projects.remove').at(-1).args,{key:'kept'});assert.match(confirmation[0],/^Remove this project\? Its conversations move to General chat\./);assert.match(confirmation[0],/Files stay unchanged/);
  d.querySelector('#sessions .session').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='chat.resume').at(-1).args,{id:'old'});
  });
 test('project menus remain available while global import controls wait for running work',async()=>{
@@ -1231,13 +1220,13 @@ test('mobile project menu supports new chat, persisted display rename and cancel
   const project={key:'project-menu',name:'Folder name',selected:true,available:true};
   w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:project.key,name:project.name},projects:[project]});await tick();
   const open=()=>{d.querySelector('.project-more').click();};
-  open();await tick();assert.equal(d.getElementById('project-actions-dialog').open,true);assert.match(d.getElementById('project-actions').textContent,/새 대화/);
+  open();await tick();assert.equal(d.getElementById('project-actions-dialog').open,true);assert.match(d.getElementById('project-actions').textContent,/New chat/);
   d.querySelector('#project-actions button').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='chat.new').at(-1).args,{workspaceKey:project.key});
-  open();await tick();[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='이름 변경').click();await tick();
-  d.getElementById('input-value').value='표시 이름';d.getElementById('input-confirm').click();await tick();await tick();
-  assert.deepEqual(calls.filter(c=>c.action==='projects.rename').at(-1).args,{key:project.key,name:'표시 이름'});assert.equal(d.querySelector('.project-tree .project-button span').textContent,'표시 이름');
-  open();await tick();confirmResult=false;[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 목록에서 제거').click();await tick();assert.equal(calls.some(c=>c.action==='projects.remove'),false);
-  open();await tick();confirmResult=true;[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 목록에서 제거').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='projects.remove').at(-1).args,{key:project.key});
+  open();await tick();[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Rename').click();await tick();
+  d.getElementById('input-value').value='Display name';d.getElementById('input-confirm').click();await tick();await tick();
+  assert.deepEqual(calls.filter(c=>c.action==='projects.rename').at(-1).args,{key:project.key,name:'Display name'});assert.equal(d.querySelector('.project-tree .project-button span').textContent,'Display name');
+  open();await tick();confirmResult=false;[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Remove from project list').click();await tick();assert.equal(calls.some(c=>c.action==='projects.remove'),false);
+  open();await tick();confirmResult=true;[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Remove from project list').click();await tick();assert.deepEqual(calls.filter(c=>c.action==='projects.remove').at(-1).args,{key:project.key});
  });
 
 test('shared projects group conversations without changing their original workspace keys',async()=>{
@@ -1255,7 +1244,7 @@ test('project merge requires confirmation, handles failure, and suppresses dupli
  await tick();const d=w.document;
  const projects=[{key:'a',projectId:'pa',name:'Same',available:true,bindings:[{key:'a',uri:'content://one'}]},{key:'b',projectId:'pb',name:'Same',available:true,bindings:[{key:'b',uri:'content://two'}]}];
  w.mobileCodexEvent('state',{...snapshot,projects});d.querySelector('.project-more').click();await tick();
- [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 병합').click();await tick();
+ [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Merge projects').click();await tick();
  let choice=d.querySelector('#project-link-choices button');assert.match(choice.textContent,/content:\/\/two/);
  choice.click();await tick();assert.equal(calls.some(c=>c.action==='projects.merge'),false);
  confirmResult=true;choice.click();await tick();assert.equal(d.getElementById('project-link-dialog').open,true);assert.match(d.getElementById('toast').textContent,/storage full/);
@@ -1270,7 +1259,7 @@ test('default local binding is persisted without switching an existing conversat
  const {w,calls,snapshot}=setup({'projects.prefer':()=>({})});await tick();const d=w.document;
  const project={key:'a',projectId:'p',name:'Shared',available:true,workspaceKeys:['a','b'],bindings:[{key:'a',name:'A',uri:'content://a'},{key:'b',name:'B',uri:'content://b'}]};
  w.mobileCodexEvent('state',{...snapshot,projects:[project]});d.querySelector('.project-more').click();await tick();
- [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='기본 로컬 폴더').click();await tick();
+ [...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Default local folder').click();await tick();
  d.querySelectorAll('#project-link-choices button')[1].click();await tick();
  assert.deepEqual(calls.filter(c=>c.action==='projects.prefer').at(-1).args,{key:'b'});
  assert.equal(calls.some(c=>c.action==='projects.select'||c.action==='chat.new'),false);
@@ -1278,7 +1267,7 @@ test('default local binding is persisted without switching an existing conversat
 test('unbound projects keep history readable but block send including keyboard submit',async()=>{
  const {w,calls,snapshot}=setup();await tick();const d=w.document;
  w.mobileCodexEvent('state',{...snapshot,workspace:{key:'none',selected:true,available:false},projects:[{key:'none',projectId:'p',name:'Remote',hasLocalFolder:false,available:false}],sessions:[{id:'saved',workspaceKey:'none',title:'Saved'}]});
- assert.match(d.getElementById('projects').textContent,/로컬 폴더 연결/);assert.equal(d.querySelector('#projects .sidebar-empty'),null);
+ assert.match(d.getElementById('projects').textContent,/Link local folder/);assert.equal(d.querySelector('#projects .sidebar-empty'),null);
  assert.equal(d.querySelector('.project-new').disabled,true);assert.equal(d.querySelector('#projects .session').disabled,false);
  d.getElementById('prompt').value='Run';d.getElementById('prompt').dispatchEvent(new w.Event('input'));
  assert.equal(d.getElementById('send').disabled,true);
@@ -1288,13 +1277,13 @@ test('unbound projects keep history readable but block send including keyboard s
 });
 test('project creation without a folder persists only after entering a name',async()=>{
  const {w,calls}=setup();await tick();const d=w.document;
- d.getElementById('add-project').click();await tick();[...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='폴더 없이 프로젝트 만들기').click();await tick();
+ d.getElementById('add-project').click();await tick();[...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='Create project without a folder').click();await tick();
  d.getElementById('input-value').value='Metadata only';d.getElementById('input-confirm').click();await tick();await tick();
  assert.deepEqual(calls.filter(c=>c.action==='projects.create').at(-1).args,{name:'Metadata only'});
  assert.equal(calls.some(c=>c.action==='files.pick'||c.action==='runtime.start'),false);
 });
-test('shared project choices escape project content and translate action labels',async()=>{
- const {w,snapshot}=setup({}, {language:'en'});await tick();const d=w.document;
+test('shared project choices escape project content and keep action labels readable',async()=>{
+ const {w,snapshot}=setup({});await tick();const d=w.document;
  w.mobileCodexEvent('state',{...snapshot,projects:[{key:'a',projectId:'pa',name:'A'},{key:'b',projectId:'pb',name:'<img src=x onerror=bad()>',bindings:[{uri:'<script>bad()</script>'}]}]});
  d.querySelector('.project-more').click();await tick();[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Merge projects').click();await tick();
  assert.equal(d.querySelectorAll('#project-link-choices img, #project-link-choices script').length,0);
@@ -1309,9 +1298,9 @@ test('project import previews safely, cancels without applying, and uses the exa
   'projects.import.preview':()=>({token:'exact-preview',result:{addedEvents:2,summary:{projects:[project],linkCount:1}}}),
   'projects.import.apply':()=>{applied++;if(fail)throw new Error('stale preview');return{projects:[project]};}
  }); await tick();const d=w.document;
- const pick=async()=>{d.getElementById('add-project').click();await tick();[...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='프로젝트 가져오기').click();await tick();await tick();};
+ const pick=async()=>{d.getElementById('add-project').click();await tick();[...d.querySelectorAll('#project-link-choices button')].find(b=>b.textContent==='Import projects').click();await tick();await tick();};
  cancelled=true;await pick();assert.equal(calls.some(c=>c.action==='projects.import.preview'),false);d.getElementById('project-link-dialog').close();
- cancelled=false;await pick();assert.equal(applied,0);assert.match(d.getElementById('project-link-description').textContent,/이름 충돌/);assert.equal(d.querySelector('#project-link-dialog img'),null);
+ cancelled=false;await pick();assert.equal(applied,0);assert.match(d.getElementById('project-link-description').textContent,/Name conflict/);assert.equal(d.querySelector('#project-link-dialog img'),null);
  d.getElementById('project-link-dialog').close();assert.equal(applied,0);
  await pick();fail=true;d.querySelector('#project-link-choices button').click();await tick();assert.equal(d.getElementById('project-link-dialog').open,true);assert.match(d.getElementById('toast').textContent,/stale preview/);
  fail=false;d.querySelector('#project-link-choices button').click();await tick();
@@ -1323,15 +1312,15 @@ test('project export asks before opening a destination and conflict resolution c
  const bundle={format:'mobile-codex-projects',schemaVersion:1,events:[]};
  const {w,calls,snapshot}=setup({'projects.export':()=>bundle},{confirm:()=>approved}); await tick();const d=w.document;
  w.mobileCodexEvent('state',{...snapshot,projects:[{key:'a',projectId:'proj_a',name:'Desktop',nameConflicts:['Desktop','Phone'],available:true}]});
- const exportIt=async()=>{d.querySelector('.project-more').click();await tick();[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 내보내기').click();await tick();};
+ const exportIt=async()=>{d.querySelector('.project-more').click();await tick();[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Export project').click();await tick();};
  await exportIt();assert.equal(calls.some(c=>c.action==='ui.projects.exportFile'),false);
  approved=true;await exportIt();assert.equal(calls.filter(c=>c.action==='ui.projects.exportFile').at(-1).args.content,JSON.stringify(bundle));
- [...d.querySelectorAll('#projects button')].find(b=>b.textContent==='이름 충돌 해결').click();await tick();d.querySelector('#project-link-choices button').click();await tick();
+ [...d.querySelectorAll('#projects button')].find(b=>b.textContent==='Resolve name conflict').click();await tick();d.querySelector('#project-link-choices button').click();await tick();
  assert.deepEqual(calls.filter(c=>c.action==='projects.rename').at(-1).args,{key:'a',name:'Desktop'});
 });
 test('phone control requires native consent and does not enable on service connection',async()=>{
  const {w,calls,snapshot}=setup({'ui.phoneEnable':()=>({cancelled:true})});await tick();
- w.mobileCodexEvent('state',{...snapshot,phone:{connected:true,enabled:false,status:'접근성 연결됨',screenshotsSupported:true},phoneToolsAvailable:false});
+ w.mobileCodexEvent('state',{...snapshot,phone:{connected:true,enabled:false,status:'Accessibility connected',screenshotsSupported:true},phoneToolsAvailable:false});
  assert.equal(calls.some(c=>c.action==='ui.phoneEnable'),false);
  assert.equal(w.document.getElementById('phone-thread-note').hidden,false);
  w.document.getElementById('phone-enable').click();await tick();
@@ -1343,7 +1332,7 @@ test('phone control requires native consent and does not enable on service conne
 test('phone emergency stop remains visible and stops without ending a chat or losing its draft',async()=>{
  const {w,calls,snapshot}=setup();await tick();
  w.document.getElementById('prompt').value='keep my draft';
- w.mobileCodexEvent('state',{...snapshot,busy:true,phone:{connected:true,enabled:true,status:'휴대폰 제어 켜짐',screenshotsSupported:false},phoneToolsAvailable:true});
+ w.mobileCodexEvent('state',{...snapshot,busy:true,phone:{connected:true,enabled:true,status:'Phone control on',screenshotsSupported:false},phoneToolsAvailable:true});
  assert.equal(w.document.getElementById('phone-stop-banner').hidden,false);
  assert.match(w.document.getElementById('phone-screenshot-note').textContent,/Android 10/);
  w.document.getElementById('phone-stop-banner').click();await tick();
@@ -1356,12 +1345,12 @@ test('phone emergency stop remains visible and stops without ending a chat or lo
 test('busy composer steers the exact active turn and retains rejected instructions',async()=>{
  const {w,calls,snapshot}=setup({'chat.steer':async()=>{throw new Error('turn already completed');}});await tick();
  w.mobileCodexEvent('state',{...snapshot,busy:true,turnId:'active-turn'});
- const prompt=w.document.getElementById('prompt');prompt.value='색만 바꿔';prompt.dispatchEvent(new w.Event('input'));assert.equal(w.document.getElementById('send').disabled,false);assert.equal(w.document.getElementById('send').hidden,false);
+ const prompt=w.document.getElementById('prompt');prompt.value='Only change the color';prompt.dispatchEvent(new w.Event('input'));assert.equal(w.document.getElementById('send').disabled,false);assert.equal(w.document.getElementById('send').hidden,false);
  w.document.getElementById('composer').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
- const call=calls.find(x=>x.action==='chat.steer');assert.equal(call.args.expectedTurnId,'active-turn');assert.equal(call.args.expectedThreadId,'t');assert.equal(prompt.value,'색만 바꿔');assert.equal(calls.some(x=>x.action==='chat.send'),false);
+ const call=calls.find(x=>x.action==='chat.steer');assert.equal(call.args.expectedTurnId,'active-turn');assert.equal(call.args.expectedThreadId,'t');assert.equal(prompt.value,'Only change the color');assert.equal(calls.some(x=>x.action==='chat.send'),false);
 });
 test('change preview renders file text safely and restore uses its exact token and project',async()=>{
- const {w,calls,snapshot}=setup({'changes.list':()=>({entries:[{path:'a.txt',status:' M'}]}),'changes.preview':()=>({path:'a.txt',token:'review-1',before:'old',after:'<img src=x onerror=alert(1)>',canRestore:true,actionLabel:'복원'})});await tick();
+ const {w,calls,snapshot}=setup({'changes.list':()=>({entries:[{path:'a.txt',status:' M'}]}),'changes.preview':()=>({path:'a.txt',token:'review-1',before:'old',after:'<img src=x onerror=alert(1)>',canRestore:true,actionLabel:'Restore'})});await tick();
  w.mobileCodexEvent('state',{...snapshot,workspace:{selected:true,key:'project-a'}});w.document.getElementById('show-changes').click();await tick();
  w.document.querySelector('#changes-list button').click();await tick();assert.equal(w.document.querySelectorAll('#change-diff img').length,0);assert.match(w.document.getElementById('change-diff').textContent,/<img/);
  w.document.getElementById('change-restore').click();await tick();const r=calls.find(x=>x.action==='changes.restore');assert.equal(r.args.token,'review-1');assert.equal(r.args.workspaceKey,'project-a');
@@ -1382,19 +1371,19 @@ test('voice input captures selection, fills the draft and never sends automatica
  const prompt=w.document.getElementById('prompt');prompt.value='old draft';prompt.setSelectionRange(0,3);prompt.dispatchEvent(new w.Event('input'));
  w.document.getElementById('voice-input').click();await tick();
  const request=calls.find(c=>c.action==='voice.start').args;assert.equal(request.original,'old draft');assert.equal(request.start,0);assert.equal(request.end,3);
- receipts=[{...request,origin:'main',receiptId:'v1',text:'새 음성'}];w.mobileCodexEvent('voice.changed',{});await tick();
- assert.equal(prompt.value,'새 음성 draft');assert.equal(calls.filter(c=>c.action==='chat.send'||c.action==='chat.steer').length,0);
+ receipts=[{...request,origin:'main',receiptId:'v1',text:'New voice'}];w.mobileCodexEvent('voice.changed',{});await tick();
+ assert.equal(prompt.value,'New voice draft');assert.equal(calls.filter(c=>c.action==='chat.send'||c.action==='chat.steer').length,0);
  assert.equal(calls.filter(c=>c.action==='voice.ack').length,1);
- w.mobileCodexEvent('voice.changed',{});await tick();assert.equal(prompt.value,'새 음성 draft');assert.equal(calls.filter(c=>c.action==='voice.ack').length,1);
+ w.mobileCodexEvent('voice.changed',{});await tick();assert.equal(prompt.value,'New voice draft');assert.equal(calls.filter(c=>c.action==='voice.ack').length,1);
 });
 test('voice results stay with the original conversation after a project switch',async()=>{
  let receipts=[];const {w,snapshot,calls}=setup({'voice.recover':()=>({receipts})});await tick();
  const prompt=w.document.getElementById('prompt');prompt.value='A';prompt.setSelectionRange(1,1);prompt.dispatchEvent(new w.Event('input'));
  w.document.getElementById('voice-input').click();await tick();const request=calls.find(c=>c.action==='voice.start').args;
  w.mobileCodexEvent('state',{...snapshot,threadId:'other',workspace:{key:'other-project',name:'Other'}});prompt.value='B';prompt.dispatchEvent(new w.Event('input'));
- receipts=[{...request,origin:'main',receiptId:'v2',text:' 원래 요청'}];w.mobileCodexEvent('voice.changed',{});await tick();
- assert.equal(prompt.value,'B');assert.equal(w.localStorage.getItem('draft:'+request.scope),'A 원래 요청');
- w.mobileCodexEvent('state',snapshot);assert.equal(prompt.value,'A 원래 요청');
+ receipts=[{...request,origin:'main',receiptId:'v2',text:' original request'}];w.mobileCodexEvent('voice.changed',{});await tick();
+ assert.equal(prompt.value,'B');assert.equal(w.localStorage.getItem('draft:'+request.scope),'A original request');
+ w.mobileCodexEvent('state',snapshot);assert.equal(prompt.value,'A original request');
 });
 test('voice errors, cancellation and edits during recognition preserve the current draft',async()=>{
  let receipts=[];const {w,calls}=setup({'voice.recover':()=>({receipts})});await tick();
@@ -1402,8 +1391,8 @@ test('voice errors, cancellation and edits during recognition preserve the curre
  w.document.getElementById('voice-input').click();await tick();const request=calls.find(c=>c.action==='voice.start').args;
  prompt.value='edited';prompt.dispatchEvent(new w.Event('input'));
  receipts=[{...request,origin:'main',receiptId:'v3',text:'dictation'}];w.mobileCodexEvent('voice.changed',{});await tick();assert.equal(prompt.value,'edited\ndictation');
- receipts=[{...request,origin:'main',receiptId:'v4',text:'',error:'인식 서비스 없음'},{...request,origin:'main',receiptId:'v5',text:'',cancelled:true}];w.mobileCodexEvent('voice.changed',{});await tick();
- assert.equal(prompt.value,'edited\ndictation');assert.match(w.document.getElementById('toast').textContent,/인식 서비스 없음/);assert.equal(w.document.getElementById('voice-input').disabled,false);
+ receipts=[{...request,origin:'main',receiptId:'v4',text:'',error:'No recognition service'},{...request,origin:'main',receiptId:'v5',text:'',cancelled:true}];w.mobileCodexEvent('voice.changed',{});await tick();
+ assert.equal(prompt.value,'edited\ndictation');assert.match(w.document.getElementById('toast').textContent,/No recognition service/);assert.equal(w.document.getElementById('voice-input').disabled,false);
 });
 test('interrupted voice receipt application recovers without appending twice',async()=>{
  const scope=C.draftKey('/test/project','t'),receipt={scope,origin:'main',receiptId:'recovered',original:'before',start:6,end:6,text:' voice'};
@@ -1428,9 +1417,9 @@ test('update progress cannot regress and installation requires explicit permissi
  w.mobileCodexEvent('state',{...snapshot,busy:false});w.document.getElementById('update-install').click();await tick();assert.equal(calls.filter(c=>c.action==='updates.install').length,1);
 });
 test('update cancellation and signature errors never offer automatic installation',async()=>{
- const {w,calls}=setup({'updates.cancel':()=>({revision:3,status:'cancelled',message:'취소했습니다',busy:false})});await tick();
- w.mobileCodexEvent('updates.changed',{revision:2,status:'downloading',busy:true,canCancel:true});w.document.getElementById('update-cancel').click();await tick();assert.equal(w.document.getElementById('update-status').textContent,'취소했습니다');
- w.mobileCodexEvent('updates.changed',{revision:4,status:'error',message:'서명키가 다릅니다. <b>삭제하지 마세요</b>',available:true,candidate:{versionName:'0.1.12-alpha',size:200},ready:false});
+ const {w,calls}=setup({'updates.cancel':()=>({revision:3,status:'cancelled',message:'Cancelled',busy:false})});await tick();
+ w.mobileCodexEvent('updates.changed',{revision:2,status:'downloading',busy:true,canCancel:true});w.document.getElementById('update-cancel').click();await tick();assert.equal(w.document.getElementById('update-status').textContent,'Cancelled');
+ w.mobileCodexEvent('updates.changed',{revision:4,status:'error',message:'The signing key differs. <b>Do not delete</b>',available:true,candidate:{versionName:'0.1.12-alpha',size:200},ready:false});
  assert.equal(w.document.getElementById('update-install').hidden,true);assert.equal(w.document.querySelectorAll('#update-status b').length,0);assert.equal(calls.filter(c=>c.action==='updates.install').length,0);
 });
 
@@ -1444,33 +1433,20 @@ test('edited update source disables old candidate actions and download names its
  assert.equal(w.document.getElementById('update-check').disabled,false);
 });
 
-test('language switch preserves drafts, model content and editor values',async()=>{
- const {w,snapshot,calls}=setup({}, {language:'ko'});await tick();const d=w.document;
- const raw='설정 파일 보내기';w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:raw}]});
- d.getElementById('prompt').value='기존 초안';d.getElementById('prompt').dispatchEvent(new w.Event('input'));
- d.getElementById('editor').value='사용자 파일';d.getElementById('instructions-editor').value='기존 지침';
- d.getElementById('language').value='en';d.getElementById('language').dispatchEvent(new w.Event('change'));await tick();await tick();
- assert.equal(d.documentElement.lang,'en');assert.match(d.getElementById('settings').textContent,/Settings/);
- assert.equal(d.getElementById('prompt').value,'기존 초안');assert.equal(d.getElementById('editor').value,'사용자 파일');assert.equal(d.getElementById('instructions-editor').value,'기존 지침');
- w.mobileCodexEvent('state',{...snapshot,messages:[{id:'a',role:'assistant',text:raw}]});
- assert.match(d.getElementById('messages').textContent,/설정 파일 보내기/);assert.match(d.getElementById('messages').textContent,/Copy/);
+test('the interface is English-only, with no language setting',async()=>{
+ const {w,calls}=setup();await tick();const d=w.document;
+ assert.equal(d.documentElement.lang,'en');assert.equal(w.MobileCodexLocale.language(),'en');
+ assert.equal(d.getElementById('language'),null);assert.equal(calls.some(x=>x.action==='ui.locale'),false);
+ assert.match(d.getElementById('settings').textContent,/Settings/);assert.match(d.getElementById('prompt').placeholder,/Ask Codex/);
  assert.match(d.querySelector('[data-prompt]').dataset.prompt,/Look through/);
- assert.equal(calls.filter(x=>['runtime.stop','runtime.start'].includes(x.action)).length,0);
- d.getElementById('language').value='ko';d.getElementById('language').dispatchEvent(new w.Event('change'));await tick();await tick();
- assert.equal(d.getElementById('prompt').value,'기존 초안');assert.match(d.getElementById('settings').textContent,/설정/);
-});
-test('system locale defaults to English outside Korean and catalog copies match',async()=>{
- const {w}=setup({}, {language:'system',systemLanguage:'ja-JP'});await tick();
- assert.equal(w.document.documentElement.lang,'en');assert.match(w.document.getElementById('prompt').placeholder,/Ask Codex/);
- assert.equal(w.document.getElementById('provider-model-refresh').textContent, 'Fetch model list');
- assert.equal(w.document.querySelector('#live-language option[value="auto"]').textContent, 'Automatic');
- assert.equal(w.document.getElementById('toggle-history').getAttribute('aria-label'), 'Collapse general chats');
- w.document.getElementById('toggle-history').click();await tick();
- assert.equal(w.document.getElementById('toggle-history').getAttribute('aria-label'), 'Expand general chats');
- assert.deepEqual(JSON.parse(JSON.stringify(w.MobileCodexEnglish)), JSON.parse(fs.readFileSync('app/src/main/assets/translations-en.json','utf8')));
+ assert.equal(d.getElementById('provider-model-refresh').textContent, 'Fetch model list');
+ assert.equal(d.querySelector('#live-language option[value="auto"]').textContent, 'Automatic');
+ assert.equal(d.getElementById('toggle-history').getAttribute('aria-label'), 'Collapse general chats');
+ d.getElementById('toggle-history').click();await tick();
+ assert.equal(d.getElementById('toggle-history').getAttribute('aria-label'), 'Expand general chats');
 });
 test('inline dictation displays partial text, supports done and cancel, and cannot auto-send',async()=>{
- const {w,calls}=setup({}, {language:'en'});await tick();const d=w.document;
+ const {w,calls}=setup({});await tick();const d=w.document;
  d.getElementById('prompt').value='Existing draft';
  w.mobileCodexEvent('voice.state',{phase:'listening',partial:'partial voice',level:0.6,elapsedMs:4200});
  assert.equal(d.getElementById('dictation').hidden,false);assert.equal(d.getElementById('composer').classList.contains('composer-expanded'),true);assert.match(d.getElementById('dictation-status').textContent,/Listening/);
@@ -1518,7 +1494,7 @@ test('outside taps respect unsaved changes and do not answer approval requests',
  w.mobileCodexEvent('server.request',{key:'approval',method:'item/commandExecution/requestApproval',params:{threadId:'t',command:'true'}});
  const request=d.getElementById('request-dialog');assert.equal(request.open,true);
  backdropPointer(w,request,100,100);assert.equal(request.open,false);assert.equal(responses.length,0);
- w.mobileCodexEvent('state',{ready:true,busy:false,permissions:'workspace-write',models:[],messages:[],sessions:[],account:{type:'chatgpt'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'연결됨'});
+ w.mobileCodexEvent('state',{ready:true,busy:false,permissions:'workspace-write',models:[],messages:[],sessions:[],account:{type:'chatgpt'},workspace:{selected:true,name:'Project'},cwd:'/test/project',threadId:'t',status:'Connected'});
  assert.equal(request.open,true);
 });
 test('mobile sheet drag closes through the existing unsaved-instructions guard',async()=>{
@@ -1552,8 +1528,8 @@ test('dragging content or a desktop dialog never dismisses it and approvals have
 });
 test('composer stays compact until focus and expands without losing the draft',async()=>{
  const {w}=setup();await tick();const d=w.document,composer=d.getElementById('composer'),prompt=d.getElementById('prompt');
- assert.equal(composer.classList.contains('composer-expanded'),false);prompt.value='보존할 초안';prompt.focus();assert.equal(composer.classList.contains('composer-expanded'),true);
- prompt.blur();await tick();assert.equal(prompt.value,'보존할 초안');assert.equal(composer.classList.contains('composer-expanded'),false);
+ assert.equal(composer.classList.contains('composer-expanded'),false);prompt.value='Draft to keep';prompt.focus();assert.equal(composer.classList.contains('composer-expanded'),true);
+ prompt.blur();await tick();assert.equal(prompt.value,'Draft to keep');assert.equal(composer.classList.contains('composer-expanded'),false);
 });
 test('project tree has one project plus and no duplicate general-chat row',async()=>{
  const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,projects:[{key:'p',name:'Project',selected:true,available:true}],sessions:[{id:'s',title:'Existing',workspaceKey:'p'}]});
@@ -1569,12 +1545,12 @@ test('notification settings are persisted through the native bridge',async()=>{
  assert.deepEqual(calls.find(c=>c.action==='notifications.configure').args,{enabled:false,vibration:true});
 });
 test('background message deltas cannot alter the visible conversation',async()=>{
- const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,threadId:'current',messages:[{id:'m',role:'assistant',text:'현재'}]});
- w.mobileCodexEvent('message.delta',{threadId:'background',id:'m',delta:' 침범'});assert.match(w.document.getElementById('messages').textContent,/현재/);assert.doesNotMatch(w.document.getElementById('messages').textContent,/침범/);
+ const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,threadId:'current',messages:[{id:'m',role:'assistant',text:'Current'}]});
+ w.mobileCodexEvent('message.delta',{threadId:'background',id:'m',delta:' intrusion'});assert.match(w.document.getElementById('messages').textContent,/Current/);assert.doesNotMatch(w.document.getElementById('messages').textContent,/intrusion/);
 });
 test('background errors do not become a toast for the visible conversation',async()=>{
- const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,threadId:'current'});w.mobileCodexEvent('error',{threadId:'background',message:'다른 대화 실패'});
- assert.equal(w.document.getElementById('toast').hidden,true);w.mobileCodexEvent('error',{threadId:'current',message:'현재 대화 실패'});assert.equal(w.document.getElementById('toast').hidden,false);
+ const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,threadId:'current'});w.mobileCodexEvent('error',{threadId:'background',message:'Other conversation failed'});
+ assert.equal(w.document.getElementById('toast').hidden,true);w.mobileCodexEvent('error',{threadId:'current',message:'Current conversation failed'});assert.equal(w.document.getElementById('toast').hidden,false);
 });
 test('request queue keeps background approvals hidden and opens them after switching sessions',async()=>{
  const {w,snapshot}=setup();await tick();
@@ -1583,24 +1559,24 @@ test('request queue keeps background approvals hidden and opens them after switc
  w.mobileCodexEvent('server.request',{key:'current',method:'item/commandExecution/requestApproval',params:{threadId:'t',command:'current'}});
  assert.equal(w.document.getElementById('request-dialog').open,true);assert.match(w.document.getElementById('request-detail').textContent,/current/);
  w.mobileCodexEvent('server.resolved',{key:'current'});assert.equal(w.document.getElementById('request-dialog').open,false);
- w.mobileCodexEvent('state',{...snapshot,threadId:'other',sessions:[{id:'other',title:'다른 대화',workspaceKey:'',approvalPending:true}]});
+ w.mobileCodexEvent('state',{...snapshot,threadId:'other',sessions:[{id:'other',title:'Other conversation',workspaceKey:'',approvalPending:true}]});
  assert.equal(w.document.getElementById('request-dialog').open,true);assert.match(w.document.getElementById('request-detail').textContent,/background/);
 });
 test('session title grows before the fixed activity indicator at the row end',async()=>{
- const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'아주 긴 대화 제목이 잘려야 하는 항목',workspaceKey:'',busy:true}]});
+ const {w,snapshot}=setup();await tick();w.mobileCodexEvent('state',{...snapshot,sessions:[{id:'t',title:'A very long conversation title that should be truncated',workspaceKey:'',busy:true}]});
  const row=w.document.querySelector('#sessions .session'),title=row.querySelector('.session-title'),indicator=row.querySelector('.session-progress-indicator');
  assert.ok(title&&indicator);assert.equal(title.nextElementSibling,indicator);assert.match(fs.readFileSync(root+'app.css','utf8'),/\.session-title\s*\{[^}]*flex:1/);
 });
 test('notification permission guidance follows the Android permission state',async()=>{
  let permission=false;const {w,calls}=setup({'notifications.state':()=>({enabled:true,vibration:true,permission}),'notifications.openSettings':()=>({ok:true})});await tick();
  w.document.getElementById('settings').click();await tick();await tick();const row=w.document.querySelector('.notification-permission-row');
- assert.equal(row.hidden,false);assert.equal(w.document.getElementById('notification-settings-button').textContent,'Android 알림 설정');w.document.getElementById('notification-settings-button').click();await tick();
+ assert.equal(row.hidden,false);assert.equal(w.document.getElementById('notification-settings-button').textContent,'Android notification settings');w.document.getElementById('notification-settings-button').click();await tick();
  assert.ok(calls.some(call=>call.action==='notifications.openSettings'));permission=true;w.mobileCodexEvent('notifications.changed',{});await tick();await tick();assert.equal(row.hidden,true);
 });
 
 test('Codex user messages stay fully visible even when long',async()=>{
  const {w,snapshot}=setup();await tick();
- const text='<img src=x onerror=alert(1)>\n'+'긴 사용자 메시지 '.repeat(100);
+ const text='<img src=x onerror=alert(1)>\n'+'A long user message '.repeat(100);
  w.mobileCodexEvent('state',{...snapshot,messages:[{id:'long-user',role:'user',text}]});
  const body=w.document.querySelector('[data-id="long-user"] .user-message-text');
  assert.equal(body.textContent,text); assert.equal(body.querySelector('img'),null);
@@ -1629,10 +1605,10 @@ test('tool errors are compact and failed buttons show feedback inside the open m
   throw Error(payload);
  }});await tick();const d=w.document;d.getElementById('show-tools').click();await tick();d.getElementById('show-tools-panel').click();await tick();await tick();
  assert.doesNotMatch(d.getElementById('tools-list').textContent,/private-response|diagnostic line/);
- const login=[...d.querySelectorAll('#tools-list button')].find(b=>b.textContent==='로그인');assert.ok(login);
+ const login=[...d.querySelectorAll('#tools-list button')].find(b=>b.textContent==='Sign in');assert.ok(login);
  login.click();await tick();const feedback=d.getElementById('toast');
  assert.equal(feedback.parentElement,d.getElementById('tools-dialog'));
- assert.equal(feedback.hidden,false);assert.match(feedback.textContent,/요청을 처리하지 못했습니다/);
+ assert.equal(feedback.hidden,false);assert.match(feedback.textContent,/Could not complete the request/);
  assert.equal(login.disabled,false);
 });
 
@@ -1660,7 +1636,7 @@ test('terminal sends code and blank Enter to the running session without logging
  d.getElementById('show-terminal').click();await tick();
  const entry=d.getElementById('terminal-command'),form=d.getElementById('terminal-form');
  entry.value='claude auth login';form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
- assert.equal(d.getElementById('terminal-submit').textContent,'입력 전송');
+ assert.equal(d.getElementById('terminal-submit').textContent,'Send input');
  entry.value='fixture-private-code';form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  assert.deepEqual(calls.filter(c=>c.action==='terminal.input').at(-1).args,{id:'login-1',text:'fixture-private-code'});
  assert.equal(entry.value,'');assert.equal(entry.type,'password');
@@ -1669,7 +1645,7 @@ test('terminal sends code and blank Enter to the running session without logging
  assert.equal(calls.filter(c=>c.action==='terminal.input').at(-1).args.text,'');
  assert.equal(calls.filter(c=>c.action==='terminal.run').length,1);
  d.querySelector('[data-close="terminal-dialog"]').click();d.getElementById('show-terminal').click();await tick();
- assert.equal(d.getElementById('terminal-submit').textContent,'입력 전송');
+ assert.equal(d.getElementById('terminal-submit').textContent,'Send input');
  w.close();
 });
 
@@ -1680,11 +1656,11 @@ test('terminal exit clears unsent code and stale input is never executed as a co
  }});await tick();const d=w.document;d.getElementById('show-terminal').click();await tick();
  const entry=d.getElementById('terminal-command');entry.value='expired-code';
  d.getElementById('terminal-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();await tick();
- assert.equal(entry.value,'');assert.equal(d.getElementById('terminal-submit').textContent,'실행');
+ assert.equal(entry.value,'');assert.equal(d.getElementById('terminal-submit').textContent,'Run');
  assert.match(d.getElementById('terminal-status').textContent,/Terminal ended/);
  assert.equal(calls.filter(c=>c.action==='terminal.run').length,0);
  w.mobileCodexEvent('terminal.state',{id:'login-1',revision:1,running:true,output:'old'});
- assert.equal(d.getElementById('terminal-submit').textContent,'실행');w.close();
+ assert.equal(d.getElementById('terminal-submit').textContent,'Run');w.close();
 });
 
 test('terminal queue rejection keeps unsent input and leaves stop available',async()=>{
@@ -1692,7 +1668,7 @@ test('terminal queue rejection keeps unsent input and leaves stop available',asy
  const {w,calls}=setup({'terminal.state':()=>terminal,'terminal.input':()=>({ok:false,reason:'input_queue_full'}),'terminal.stop':()=>({...terminal,stopping:true})});await tick();
  const d=w.document;d.getElementById('show-terminal').click();await tick();
  d.getElementById('terminal-command').value='keep this';d.getElementById('terminal-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();await tick();
- assert.equal(d.getElementById('terminal-command').value,'keep this');assert.match(d.getElementById('terminal-status').textContent,/가득/);
+ assert.equal(d.getElementById('terminal-command').value,'keep this');assert.match(d.getElementById('terminal-status').textContent,/queue is full/);
  assert.equal(d.getElementById('terminal-stop').disabled,false);d.getElementById('terminal-stop').click();await tick();
  assert.equal(calls.filter(c=>c.action==='terminal.stop').length,1);w.close();
 });
@@ -1703,7 +1679,7 @@ test('terminal input failure disables only input, survives reopening and still d
  const d=w.document,entry=d.getElementById('terminal-command'),form=d.getElementById('terminal-form');
  d.getElementById('show-terminal').click();await tick();entry.value='keep-private-code';
  w.mobileCodexEvent('terminal.inputError',{id:'failed',revision:2,reason:'input_closed'});
- assert.match(d.getElementById('terminal-status').textContent,/입력을 보내지 못했습니다/);
+ assert.match(d.getElementById('terminal-status').textContent,/Could not send input to the terminal/);
  assert.equal(entry.disabled,true);assert.equal(d.getElementById('terminal-submit').disabled,true);
  assert.equal(d.getElementById('terminal-stop').disabled,false);
  form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
@@ -1714,10 +1690,10 @@ test('terminal input failure disables only input, survives reopening and still d
  terminal={...terminal,revision:3,output:'WaitingStill running',inputError:'input_closed'};
  d.querySelector('[data-close="terminal-dialog"]').click();d.getElementById('show-terminal').click();await tick();
  assert.equal(entry.value,'keep-private-code');assert.equal(entry.disabled,true);
- assert.match(d.getElementById('terminal-status').textContent,/입력을 보내지 못했습니다/);
+ assert.match(d.getElementById('terminal-status').textContent,/Could not send input to the terminal/);
  d.getElementById('terminal-stop').click();await tick();
  assert.equal(calls.filter(c=>c.action==='terminal.stop').length,1);
- assert.match(d.getElementById('terminal-status').textContent,/중지하는 중/);w.close();
+ assert.match(d.getElementById('terminal-status').textContent,/Stopping/);w.close();
 });
 
 test('terminal closed-input rejection is persistent and distinct from queue backpressure',async()=>{
@@ -1728,8 +1704,8 @@ test('terminal closed-input rejection is persistent and distinct from queue back
  }});await tick();const d=w.document;d.getElementById('show-terminal').click();await tick();
  const entry=d.getElementById('terminal-command'),form=d.getElementById('terminal-form');entry.value='private-code';
  form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();await tick();
- assert.match(d.getElementById('terminal-status').textContent,/입력을 보내지 못했습니다/);
- assert.doesNotMatch(d.getElementById('terminal-status').textContent,/가득|전송했습니다/);
+ assert.match(d.getElementById('terminal-status').textContent,/Could not send input to the terminal/);
+ assert.doesNotMatch(d.getElementById('terminal-status').textContent,/queue is full|Input sent/);
  assert.equal(entry.value,'private-code');assert.equal(entry.disabled,true);
  form.dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  assert.equal(calls.filter(c=>c.action==='terminal.input').length,1);w.close();
@@ -1744,7 +1720,7 @@ test('terminal queued acknowledgement cannot overwrite an asynchronous input fai
  d.getElementById('terminal-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
  w.mobileCodexEvent('terminal.inputError',{id:'failed',revision:2,reason:'input_closed'});
  finish({ok:true,queued:true,id:'failed'});await tick();
- assert.match(d.getElementById('terminal-status').textContent,/입력을 보내지 못했습니다/);
+ assert.match(d.getElementById('terminal-status').textContent,/Could not send input to the terminal/);
  assert.equal(entry.value,'private-code');assert.equal(entry.disabled,true);w.close();
 });
 
@@ -1765,13 +1741,13 @@ test('terminal ignores stale input errors and late replies after a replacement',
   assert.equal(entry.value,'new-draft',reply);assert.equal(entry.disabled,false,reply);
   assert.equal(d.getElementById('terminal-submit').disabled,false,reply);
   assert.equal(d.getElementById('terminal-output').textContent,'New',reply);
-  assert.equal(d.getElementById('terminal-status').textContent,'실행 중인 프로그램에 입력을 보냅니다.',reply);w.close();
+  assert.equal(d.getElementById('terminal-status').textContent,'Input goes to the running program.',reply);w.close();
  }
 });
 
 test('terminal ignores failure events after stopping and restores failed state on a fresh view',async()=>{
  const terminal={id:'failed',revision:2,running:true,output:'Waiting',exitCode:null,inputError:'input_closed'};
- const {w}=setup({'terminal.state':()=>terminal},{language:'en'});await tick();
+ const {w}=setup({'terminal.state':()=>terminal});await tick();
  const d=w.document;d.getElementById('show-terminal').click();await tick();
  assert.equal(d.getElementById('terminal-command').disabled,true);
  assert.match(d.getElementById('terminal-status').textContent,/Could not send input/);
@@ -1792,14 +1768,14 @@ test('deleting unrelated projects and conversations remains available during Cod
   const current={...snapshot,threadId:mode==='background'?'b-chat':'a-chat',workspace:{key:mode==='background'?'b':'a',selected:true},projects,sessions,[mode==='background'?'busy':mode]:mode!=='background'};
   w.mobileCodexEvent('state',current);
   d.querySelector('[data-project-menu-key="b"]').click();await tick();
-  const removal=()=>[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='프로젝트 목록에서 제거');
+  const removal=()=>[...d.querySelectorAll('#project-actions button')].find(b=>b.textContent==='Remove from project list');
   assert.equal(removal().disabled,false);
   w.mobileCodexEvent('state',current);assert.equal(removal().disabled,false,'live updates preserve target-scoped availability');
   removal().click();await tick();assert.deepEqual(calls.find(c=>c.action==='projects.remove').args,{key:'b'});
   d.querySelector('[data-project-menu-key="a"]').click();await tick();assert.equal(removal().disabled,true);
   d.getElementById('project-actions-dialog').close();
-  [...d.querySelectorAll('.session-more')].find(b=>b.getAttribute('aria-label')==='B chat 관리').click();await tick();
-  [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='삭제').click();await tick();
+  [...d.querySelectorAll('.session-more')].find(b=>b.getAttribute('aria-label')==='B chat actions').click();await tick();
+  [...d.querySelectorAll('#session-actions button')].find(b=>b.textContent==='Remove').click();await tick();
   assert.deepEqual(calls.find(c=>c.action==='chat.delete').args,{id:'b-chat'});
  }
 });
