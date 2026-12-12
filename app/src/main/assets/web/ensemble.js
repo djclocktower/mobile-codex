@@ -21,7 +21,7 @@
     review:['Peer review','The lead drafts, teammates critique independently, then the lead revises.'],
     consensus:['Consensus','Everyone proposes a solution and compares findings. The lead summarizes agreement and dissent.']
   };
-  function init({call,openFile,prose,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings}) {
+  function init({call,openFile,prose,startLogin,renderState,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings}) {
     const sheet=$('ens-sheet'), dialog=$('ensemble-dialog');
     let page='', scope='', prefs, signature='', modelKey='', refreshing=false, runningThread='';
     const peers=()=>agentUi?.agents()||[];
@@ -390,9 +390,162 @@
         }
       }catch(e){if(token===generation)sheet.replaceChildren(back,hint(e.message));}
     }
+    // Setup stays in this sheet while the provider owns its browser or code prompt.
+    const providers=[['claude','Claude','Claude Code'],['gemini','Gemini','Google Antigravity']];
+    let preparing='',guideError='',autoEnable=false,checking=false,guideKey='',checked=false;
+    const inGuide=()=>dialog.open&&page==='accounts';
+    const signedIn=()=>!!getState().account?.type&&getState().authState!=='signed_out';
+    const environmentReady=()=>getState().linux?.installed&&getState().linux?.enabled&&!getState().linux?.busy;
+    const size=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':Math.ceil(n/1e6)+' MB';
+    async function checkAgents(force=false){
+      if(checking||!environmentReady()||!signedIn()||getState().busy)return;
+      checking=true;checked=true;guideError='';drawGuide();
+      try{
+        const error=await agentUi.refreshProviders(force);
+        if(error)guideError=error.message;
+      }finally{checking=false;drawGuide();}
+    }
+    async function step(label,fn){
+      if(preparing)return;
+      preparing=label;guideError='';drawGuide();
+      try{await fn();}
+      catch(e){guideError=e.message||'Setup stopped. Try again.';}
+      finally{preparing='';syncGuide();}
+    }
+    async function runtime(action){
+      const result=await call('linux.'+action,action==='enable'?{enabled:true}:{});
+      if(result&&typeof result.installed==='boolean')getState().linux=result;
+    }
+    function syncGuide(){
+      const info=getState().linux;
+      if(autoEnable&&!preparing&&info&&!info.busy){
+        autoEnable=false;
+        if(info.installed&&!info.enabled&&info.state==='ready'){
+          step('Enabling tools…',()=>runtime('enable'));return;
+        }
+      }
+      if(!inGuide())return;
+      if(!environmentReady())checked=false;
+      if(!checked&&!preparing&&environmentReady()&&signedIn()&&!getState().busy)checkAgents();
+      drawGuide();
+    }
+    function accountTitle(parent,id,name,detail,status){
+      const strip=make('div',null,'ens-account-line'),copy=make('div');
+      const mark=make('span',id==='codex'?'O':name[0],'ens-letter '+id);
+      mark.setAttribute('aria-hidden','true');
+      copy.append(make('strong',name),make('small',detail));strip.append(mark,copy);
+      if(status)strip.append(make('span',status,'ens-badge'));
+      parent.append(strip);
+    }
+    function drawGuide(){
+      if(!inGuide())return;
+      const s=getState(),info=s.linux,logged=signedIn();
+      const ids=peers().map(a=>a.id);
+      const busy=s.busy||s.proBusy;
+      const setup=providers.map(([id])=>agentUi.progress(id));
+      const key=JSON.stringify([logged,s.authState,s.authError,busy,info,ids,checking,preparing,guideError,
+        providers.map(([id],i)=>[agentUi.cap(id).state,agentUi.cap(id).auth,setup[i].running,setup[i].verifying,setup[i].action])]);
+      if(key===guideKey)return;
+      guideKey=key;
+      const scroll=dialog.scrollTop;
+      sheet.replaceChildren();
+      const add=(parent,label,fn,primary=true,disabled=false)=>{
+        const b=button(label,fn,primary?'ens-next':'ens-action');
+        b.disabled=!!(disabled||preparing);parent.append(b);return b;
+      };
+      if(busy)sheet.append(hint('Finish the current task before changing your team.'));
+      if(guideError){
+        const alert=hint(guideError);alert.setAttribute('role','alert');sheet.append(alert);
+      }
+      const account=make('section',null,'ens-card');
+      accountTitle(account,'codex','ChatGPT','Runs Codex',logged?'✓ In chat':'');
+      sheet.append(account);
+      if(!logged){
+        if(s.authState==='signed_out'||(!s.authState&&s.ready)){
+          account.append(hint('Start here. ChatGPT runs the main chat, even when you use Claude or Gemini.'));
+          add(account,'Sign in with ChatGPT',()=>step('Connecting…',()=>startLogin(false)),true,busy);
+        }else{
+          account.append(hint(s.authError||'Checking your saved ChatGPT sign-in…'));
+          add(account,'Check ChatGPT',()=>step('Checking…',async()=>renderState(await call('auth.refresh'))),false,busy);
+        }
+        for(const [id,name,detail] of providers){
+          const row=make('section',null,'ens-card');accountTitle(row,id,name,detail,'Next');sheet.append(row);
+        }
+        sheet.append(hint('After you sign in, you can add either or both accounts here. No API keys required.'));
+      }else if(!environmentReady()){
+        const card=make('section',null,'ens-card');
+        card.append(make('strong','Set up Claude and Gemini','ens-subtitle'));
+        sheet.append(card);
+        if(!info){
+          card.append(hint('Check which tools are already on this phone.'));
+          add(card,'Check this phone',()=>step('Checking…',()=>runtime('status')));
+        }else if(info.supported===false){
+          card.append(hint('This device cannot run the required Linux tools. You can still chat with Codex.'));
+        }else if(info.busy){
+          const phase={downloading:'Downloading',verifying:'Verifying',extracting:'Unpacking',checking:'Checking'}[info.state]||'Preparing';
+          const meter=make('progress');meter.setAttribute('aria-label',phase);
+          const total=info.totalBytes||info.downloadBytes;
+          if(total&&info.state==='downloading'){meter.max=total;meter.value=info.downloadedBytes||0;}
+          card.append(hint(phase+' phone tools…'+(meter.max>1?' '+Math.round(100*meter.position)+'%':'')),meter);
+          add(card,'Cancel download',()=>step('Stopping…',async()=>{autoEnable=false;await runtime('cancel');}),false);
+        }else{
+          card.append(hint('Both agents use a shared Linux environment on your phone. Enabling it also makes Linux available to Codex and the terminal.'));
+          if(!info.installed&&info.downloadBytes)card.append(hint(size(info.downloadBytes)+' download'+(info.requiredFreeBytes?' · '+size(info.requiredFreeBytes)+' free space needed':'')));
+          if(info.error)card.append(hint(info.error));
+          add(card,info.installed?'Enable phone tools':'Download and enable tools',()=>step('Preparing…',async()=>{
+            if(info.installed)return runtime('enable');
+            autoEnable=true;
+            try{await runtime('install');}catch(e){autoEnable=false;throw e;}
+          }),true,busy);
+        }
+      }else{
+        sheet.append(hint('Connect each account once. Tap Add to chat to let that agent see the conversation. New agents start with chat access only.'));
+        for(const [i,[id,name,detail]] of providers.entries()){
+          const row=make('section',null,'ens-card'),cap=agentUi.cap(id),progress=setup[i];
+          row.dataset.account=id;
+          const joined=ids.includes(id),ready=cap.state==='ready'&&cap.auth==='signed_in';
+          const pending=setup.some(p=>p.running||p.verifying);
+          const launch=action=>agentUi.setupAgent(id,action);
+          accountTitle(row,id,name,detail,ready?(joined?'✓ In chat':'Connected'):'');
+          sheet.append(row);
+          if(progress.running){
+            add(row,progress.action==='install'?'View installation':'Continue sign-in',()=>launch(progress.action));
+          }else if(checking||progress.verifying){
+            row.append(hint('Checking connection…'));
+          }else if(ready){
+            if(!joined)add(row,'Add '+name+' to chat',()=>step('Adding '+name+'…',async()=>{
+              const state=await agentUi.addToChat(id);
+              if(state?.agents)renderState(state);
+            }),true,busy||pending);
+          }else if(['missing','unsupported'].includes(cap.state)){
+            row.append(hint('One-time installation on this phone. Sign in after it finishes.'));
+            add(row,(cap.state==='missing'?'Install ':'Update ')+detail,()=>launch('install'),true,busy||pending);
+          }else if(cap.state==='login_required'){
+            row.append(hint(id==='claude'?'Use your Claude subscription in the browser.':'Use the Google account for your Gemini plan.'));
+            add(row,id==='claude'?'Sign in with Claude':'Sign in with Google',()=>launch('login'),true,busy||pending);
+          }else{
+            row.append(hint('Couldn’t confirm the connection. Check again or restart setup.'));
+            if(cap.reason)row.append(hint(cap.reason));
+            add(row,'Retry sign-in',()=>launch('login'),false,busy||pending);
+            add(row,'Repair installation',()=>launch('install'),false,busy||pending);
+          }
+        }
+        add(sheet,'Check connections',()=>checkAgents(true),false,checking||busy||setup.some(p=>p.running||p.verifying));
+      }
+      if(preparing)sheet.append(hint(preparing));
+      if(logged)add(sheet,'Back to chat',dismiss,false);
+      if(logged&&ids.length)add(sheet,'Manage access',()=>go('agents-toggle'),false);
+      dialog.scrollTop=scroll;
+    }
+    function connectAgents(){
+      checked=false;guideError='';guideKey='';open('accounts');
+      if(signedIn()&&!getState().linux)step('Checking phone…',()=>runtime('status'));
+    }
+    agentUi.setGuide(connectAgents,syncGuide);
+
     function open(key) {
       generation++;refreshTasks=null;page=key;
-      $('ens-heading').textContent=tabs[key]||{board:'Team activity',projects:'Projects',mode:'Workflow',models:'Models & effort'}[key];
+      $('ens-heading').textContent=tabs[key]||{accounts:'Connect agents',board:'Team activity',projects:'Projects',mode:'Workflow',models:'Models & effort'}[key];
       sheet.replaceChildren();
       if(tabs[key])desk(key);
       else if(key==='mode') {
@@ -409,10 +562,11 @@
         sheet.append(make('p','Projects share a folder and memory. Each conversation keeps its own workload and usage controls.'));
       } else if(key==='models') {
         modelKey='';drawModels();
-      } else {
+      } else if(key!=='accounts') {
         signature='';drawBoard();
       }
       show(dialog.id);sheet.scrollTop=0;dialog.scrollTop=0;
+      if(key==='accounts')syncGuide();
     }
     function drawModels() {
       const key=JSON.stringify([roster(),roster().map(a=>agentUi.cap(a.id).models),$('model').value,$('effort').value,getState().busy,getState().models]);
@@ -436,7 +590,7 @@
         }
         sheet.append(make('h3',a.name||names[a.id]),line);
       }
-      sheet.append(button('Invite agents',()=>go('composer-invite'),'ens-action'),button('Accounts & sign-in',()=>{dismiss();openAccountSettings();},'ens-action'));
+      sheet.append(action('Connect or add agents',connectAgents),action('Advanced account settings',()=>{dismiss();openAccountSettings();}));
       sheet.append(make('p','Options come from your accounts. Some models have a fixed effort level.'));
     }
     function drawBoard(){
@@ -445,6 +599,7 @@
       if(signature===key) return;
       signature=key;
       const top=sheet.scrollTop;sheet.replaceChildren();
+      sheet.append(action('Connect or add agents',connectAgents));
       if(plan) {
         sheet.append(make('h3',modes[plan.mode]?.[0]+' · '+plan.status),make('p',plan.stage+' · '+plan.calls+' / '+plan.limit+' calls'));
         if(plan.reason)sheet.append(hint(plan.reason));
@@ -498,7 +653,7 @@
       const s=getState(), keys=[s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||''];
       const next='ensemble:v2:'+JSON.stringify([...keys,s.threadId||'']);
       if (next!==scope){
-        if(scope&&dialog.open)dismiss();
+        if(scope&&dialog.open&&page!=='accounts')dismiss();
         if(peers().length&&!s.agentProviders?.length&&!s.busy)agentUi.refreshProviders().catch(()=>{});
         scope=next;generation++;fileQuery='';filter='';
         let v,legacy;
@@ -508,13 +663,20 @@
           weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',leader:v.leader||'codex',rounds:v.rounds||2,fallback:v.fallback===true};
       }
       if(dialog.open&&page==='tasks'&&refreshTasks&&revision!==s.taskRevision){revision=s.taskRevision;refreshTasks();}
-      $('ens-count').textContent='Team · '+roster().length;
+      syncGuide();
+      const welcomeConnect=$('ens-welcome-agents');
+      welcomeConnect.hidden=!signedIn()||peers().length>0||!!s.messages?.length;
+      $('ens-count').textContent=signedIn()?'Team · '+roster().length:'Team';
       $('ens-code').setAttribute('aria-pressed',String(prefs.code));
       $('ens-tools').hidden=!prefs.code;
       $('ens-mode').textContent=modes[prefs.mode][0];
       $('prompt').placeholder=prefs.code?'Describe a change…':peers().length?'Message the team…':'Message Codex…';
       $('welcome-title').textContent=prefs.code?'What shall we build?':'What shall we work on?';
       $('welcome-description').textContent=prefs.code?'Inspect files, run checks and review changes.':peers().length?roster().map(a=>a.name).join('  ·  '):'Choose a project or invite your team.';
+      if(s.authState==='signed_out'){
+        $('welcome-title').textContent='Welcome to Ensemble';
+        $('welcome-description').textContent='Start with ChatGPT, then add Claude or Gemini.';
+      }
       const high=usage().filter(a=>forecast(a)||a.used!=null&&a.used>=Math.min(prefs.warn,prefs.ceiling));
       const warning=$('ens-warning');
       warning.hidden=!high.length;
@@ -534,9 +696,10 @@
     }
     for (const [id,key] of Object.entries({desk:'tasks',mode:'mode',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
     $('ens-code').onclick=()=>set({code:!prefs.code});
-    $('ens-invite').onclick=()=>go('composer-invite');
+    $('ens-invite').onclick=connectAgents;
+    $('ens-welcome-agents').onclick=connectAgents;
     $('ens-tools').onclick=e=>{const id=e.target.dataset.tool;if(id==='model-picker-permissions')show('options-dialog');else if(id)go(id);};
-    return {options,canSend,render,preview};
+    return {options,canSend,render,preview,connectAgents,syncGuide};
   }
   window.Ensemble={init};
 })();

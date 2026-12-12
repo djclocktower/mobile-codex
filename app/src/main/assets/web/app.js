@@ -1787,10 +1787,18 @@
     if (C.isLoggedIn(state.account) && !add) return openAccountSettings();
     if (!add && !accountNeedsLogin()) return openAccountSettings();
     show('login-dialog'); $('device-code').textContent = t('연결 준비 중'); $('open-login').disabled = true;
-    login = await call(add ? 'auth.add' : 'auth.login');
+    $('login-help').textContent='Return to Ensemble after signing in.';
+    let result;
+    try{result=await call(add ? 'auth.add' : 'auth.login');}
+    catch(e){$('device-code').textContent='Sign-in unavailable';$('login-help').textContent=e.message+' Close and try again.';return;}
+    if(!$('login-dialog').open){
+      if(result?.loginId)call('auth.cancel',{loginId:result.loginId}).catch(()=>{});
+      return;
+    }
+    login=result;
     if (!C.safeLoginUrl(login?.verificationUrl) || typeof login.userCode !== 'string' || !login.userCode.trim()) {
       call('reports.invalidLoginResponse').catch(() => {});
-      throw new Error(t('잘못된 로그인 응답입니다.'));
+      $('device-code').textContent='Try again';$('login-help').textContent='Could not verify the sign-in link. Close and try again.';return;
     }
     $('device-code').textContent = login.userCode; $('open-login').disabled = false;
   }
@@ -2592,7 +2600,7 @@
   window.mobileCodexEvent = (name, data) => {
     if (name === 'reports.available') { reportsUi?.available(data); return; }
     if (name.startsWith('live.')) { liveUi?.event(name, data); return; }
-    if (name.startsWith('agents.')) { agentUi?.event(name, data); return; }
+    if (name.startsWith('agents.')) { agentUi?.event(name, data); ensemble?.syncGuide(); return; }
     if (name === 'response') { const p = pending.get(data.id); if (p) { clearTimeout(p.timer); pending.delete(data.id); data.error ? p.reject(new Error(data.error)) : p.resolve(data.result || {}); } return; }
     if (name === 'state') render(data);
     else if (name === 'error') { if (!data.threadId || data.threadId === state.threadId) toast(data.message); }
@@ -2602,7 +2610,7 @@
     else if (name === 'agent.event') { if (data.threadId && data.threadId !== state.threadId) return; if (!data.method.endsWith('/delta')) logEvent(data.method, data.params); if (data.method === 'turn/diff/updated') logEvent(t('변경 사항'), data.params.diff); }
     else if (name === 'files.changed' && (!data.threadId || data.threadId === state.threadId) && !$('file-panel').hidden) listFiles().catch(e => toast(e.message));
     else if (name === 'updates.changed') drawUpdates(data);
-    else if (name === 'linux.changed') { state.linux = linuxStatus(data); linuxStatusError = ''; renderDevtools(); renderLinux(); }
+    else if (name === 'linux.changed') { state.linux = linuxStatus(data); linuxStatusError = ''; renderDevtools(); renderLinux(); ensemble?.syncGuide(); }
     else if (name === 'voice.state') drawDictation(data);
     else if (name === 'voice.changed') recoverVoiceInput();
     else if (name === 'attachments.picked') acceptPickedAttachments(data, data.draftKey || '');
@@ -2861,7 +2869,7 @@
   document.querySelectorAll('input[name="permission"]').forEach(r => r.addEventListener('change', () => setPermissionMode(r.value).catch(error => toast(error.message))));
   ensureCharacterPackUi(); ensureNotificationSettings();
   selectSettingsTab('general');
-  on('connect', () => startLogin(false)); on('account-button', openAccountSettings); on('settings', () => { ensureCharacterPackUi(); ensureNotificationSettings(); show('settings-dialog'); sidebar(false); if (document.querySelector('[data-settings-tab="account"].active')) agentUi?.refreshProviders(); if (!characterState.folderConfigured && characterState.packs.length <= 1) loadCharacterPacks(); });
+  on('connect', () => ensemble ? ensemble.connectAgents() : startLogin(false)); on('account-button', openAccountSettings); on('settings', () => { ensureCharacterPackUi(); ensureNotificationSettings(); show('settings-dialog'); sidebar(false); if (document.querySelector('[data-settings-tab="account"].active')) agentUi?.refreshProviders(); if (!characterState.folderConfigured && characterState.packs.length <= 1) loadCharacterPacks(); });
   document.querySelectorAll('[data-settings-tab]').forEach(tab => tab.addEventListener('click', () => {
     const selected = tab.dataset.settingsTab; selectSettingsTab(selected);
     if (selected === 'personal' && !instructionsLoaded) loadInstructions();
@@ -2870,7 +2878,13 @@
     if (selected === 'updates') loadUpdates();
   }));
   on('device-code', async () => { if (login) { await call('ui.copyCode', {code: login.userCode}); toast(t('코드를 복사했습니다.')); } });
-  on('open-login', () => login && call('ui.loginBrowser', {url: login.verificationUrl}));
+  on('open-login', async () => {
+    if(!login||!C.safeLoginUrl(login.verificationUrl)||!login.userCode)return;
+    const current=login;
+    try{await call('ui.copyCode',{code:current.userCode});}
+    catch{ $('login-help').textContent='Copy the code above manually, then enter it in the browser.'; }
+    if(login===current)await call('ui.loginBrowser',{url:current.verificationUrl});
+  });
   $('login-dialog').addEventListener('close', () => { if (login?.loginId) call('auth.cancel', {loginId: login.loginId}).catch(() => {}); login = null; });
   on('account-add', () => startLogin(true));
   on('restart', async () => { await call('runtime.stop'); await call('runtime.start'); }); on('engine-stop', () => call('runtime.stop')); on('logout', async () => { if (!C.isLoggedIn(state.account)) return startLogin(false); if (!confirm(t('현재 계정을 이 기기에서 로그아웃할까요?'))) return; await call('auth.logout'); });
@@ -3032,7 +3046,7 @@
   });
   const resetCreditPanel = $('reset-credits');
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
-  ensemble = window.Ensemble?.init({call,openFile,prose,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
+  ensemble = window.Ensemble?.init({call,openFile,prose,startLogin,renderState:render,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
     refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();

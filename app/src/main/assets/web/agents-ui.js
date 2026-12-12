@@ -16,6 +16,7 @@
     const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
     const btn = (text, fn, cls = 'secondary-button') => { const e = el('button', text, cls); e.type = 'button'; e.onclick = () => Promise.resolve().then(fn).catch(error => toast(error.message)); return e; };
     const catalog = [], expanded = new Set(), setupStates = new Map(), accountCards = new Map();
+    let guide=null,updateGuide=null;
     let providerCheck = null, setupView = null, panelSignature = '', inviteSignature = '', historySignature='', clockState=null, clockReceivedAt=0;
     const providerOf = id => AGENTS.find(a => a.id === id)?.provider || id;
     const cap = id => id==='local'?{id:'local',state:(getState().localModels||[]).length?'ready':'unavailable',
@@ -33,11 +34,12 @@
       for (const p of list || []) { const at = catalog.findIndex(c => c.id === p.id); if (at < 0) catalog.push(p); else catalog[at] = p; }
       renderAccounts(); renderPanel(); if (!$('invite-dialog').hidden && $('invite-dialog').open) renderInvite();
     }
-    async function refreshProviders(force = false) {
+    async function refreshProviders(force = false,provider) {
       if (providerCheck) return providerCheck;
-      providerCheck = call('agents.providers.check', {force}).then(result => mergeProviders(result.providers)).catch(error => {
+      providerCheck = call('agents.providers.check', provider?{force,provider}:{force}).then(result => mergeProviders(result.providers)).catch(error => {
         for (const ui of accountCards.values()) { ui.status.textContent = t('상태 확인 실패'); ui.detail.textContent = error.message; }
         $('invite-status').textContent = error.message;
+        return error;
       }).finally(() => { providerCheck = null; renderAccounts(); });
       renderAccounts(); return providerCheck;
     }
@@ -233,7 +235,7 @@
       if (!providerCheck) $('invite-status').textContent = picks.size ? '' : t('함께 대화할 에이전트를 선택해 주세요.');
     }
     async function openInvite() {
-      closeAddMenu(); picks.clear(); inviteSignature = ''; $('invite-status').textContent = t('연결 상태를 확인하는 중…');
+      closeAddMenu(); if(guide)return guide(); picks.clear(); inviteSignature = ''; $('invite-status').textContent = t('연결 상태를 확인하는 중…');
       show('invite-dialog'); renderInvite();
       await refreshProviders(); inviteSignature = ''; renderInvite();
     }
@@ -313,6 +315,31 @@
         output.scrollTop = progress.screen === null || !progress.running ? output.scrollHeight : scroll;
       }
       summary.textContent = t(progress.running ? (progress.action === 'install' ? '설치 중 질문이 나오면 아래에서 응답해 주세요.' : '브라우저에서 로그인하고 필요한 코드를 입력해 주세요. 첫 설정까지 마치면 \'로그인 마침\'을 눌러 주세요.') : '작업이 종료되었습니다. 계정에서 연결 상태를 확인해 주세요.');
+      if(setupView.guided&&progress.verifying){
+        summary.textContent='Checking your connection…';
+        links.replaceChildren();
+        for(const el of [setupView.inputField,setupView.sendInput,codeHint,stop,retry,finish,setupView.dialog.querySelector('details')])el.hidden=true;
+        setupView.meter.hidden=false;
+        return;
+      }
+      if(setupView.guided){
+        const install=progress.action==='install',failed=!progress.running;
+        summary.textContent=failed?'Setup ended. Return to Agents to check the connection.':install?'Installing on this phone. If the installer asks a question, use the controls below.':id==='agy'?'Choose Google sign-in with the arrows and Enter if asked. Open the browser link, finish setup, then tap Finish and check sign-in.':'Sign in with your Claude subscription in the browser. Return here to finish.';
+        const details=setupView.dialog.querySelector('details');
+        details.hidden=false;
+        stop.hidden=false;
+        setupView.meter.hidden=!(install&&progress.running);
+        const prompt=install&&/(?:\[y\/n\]|\(y\/n\)|\?\s*$|press enter)/i.test(terminalText.trim().slice(-180));
+        if(failed||prompt||(progress.screen&&id==='agy'&&!progress.loginLink))details.open=true;
+        setupView.inputField.hidden=failed||install&&!details.open;
+        setupView.sendInput.hidden=setupView.inputField.hidden;
+        details.ontoggle=()=>{
+          if(install&&setupView?.id===id&&!progress.verifying)setupView.sendInput.hidden=setupView.inputField.hidden=!progress.running||!details.open;
+        };
+        if(progress.running&&!install&&progress.loginLink&&!setupView.presented){
+          setupView.presented=true;details.open=false;
+        }
+      }
       entry.disabled = !progress.running; for (const button of inputButtons) button.disabled = !progress.running; stop.disabled = !progress.running; retry.hidden = progress.running;
       // agy stays open as an agent after signing in; finishing closes it and rechecks the account.
       finish.hidden = !progress.running || progress.action !== 'login';
@@ -322,11 +349,23 @@
       const urls = !progress.running || progress.action !== 'login' ? []
         : id === 'agy' ? (progress.loginLink ? [progress.loginLink] : [])
         : signInUrls(terminalText);
-      codeHint.hidden = id !== 'agy' || !urls.length;
+      codeHint.hidden = setupView.guided ? progress.action!=='login'||!progress.running : id !== 'agy' || !urls.length;
+      if(setupView.guided&&progress.action==='login'&&progress.running&&!urls.length&&!progress.screen){
+        summary.textContent='Preparing the browser link… Open Setup details if a choice is required.';
+      }
+      if(setupView.guided&&progress.running&&progress.action==='login'){
+        const showEntry=urls.length>0||/paste|enter (?:the )?code/i.test(terminalText);
+        setupView.sendInput.hidden=setupView.inputField.hidden=codeHint.hidden=!showEntry;
+        if(showEntry)summary.textContent=id==='agy'?'Open Google sign-in. Return here with the code, then finish any remaining prompts.':'Choose your Claude subscription in the browser. Return here if you receive a code.';
+        finish.hidden=!showEntry&&id!=='agy';
+      }
       links.replaceChildren(...urls.slice(-2).map(url => {
         const row = el('div', null, 'provider-login-link');
         const copy = btn(t('주소 복사'), async () => { await call('ui.copyCode', {code:url}); toast(t('로그인 주소를 복사했습니다.')); });
-        row.append(btn(t('브라우저에서 로그인'), () => call('ui.providerLoginBrowser', {url}), 'primary-button'), copy, el('small', new URL(url).host, 'muted'));
+        const open=btn(setupView.guided?'Open sign-in page':t('브라우저에서 로그인'), async()=>{
+          try{await call('ui.providerLoginBrowser',{url});}catch(error){summary.textContent=error.message;}
+        },'primary-button');
+        row.append(open,copy,el('small', new URL(url).host,'muted'));
         return row;
       }));
     }
@@ -369,12 +408,12 @@
       } catch { return null; }
     }
     async function startSetup(id, action) {
-      const progress = setupState(id); if (progress.running) return;
+      const progress = setupState(id); if (progress.running||progress.verifying) return;
       Object.assign(progress, {action, running:true, screen:null, loginLink:null, text:t(action === 'install' ? 'CLI 설치를 시작합니다.' : '로그인을 시작합니다.') + '\n'}); renderAccounts(); drawSetup();
       try { await call('agents.provider.' + action, {provider:id}); }
       catch (error) { progress.running = false; progress.text += '\n' + error.message; renderAccounts(); drawSetup(); }
     }
-    async function setup(id, action) {
+    async function setup(id, action, guided=false) {
       if (setupView) setupView.dialog.close();
       const progress = setupState(id), activeAction = progress.running ? progress.action : action, name = accountName(id);
       const d = setupDialog(t(activeAction === 'install' ? '{provider} 설치' : '{provider} 로그인', {provider:name}));
@@ -383,7 +422,11 @@
       const entry = el('input'); entry.type = activeAction === 'install' ? 'text' : 'password'; entry.autocomplete = 'off'; entry.autocapitalize = 'off'; entry.spellcheck = false;
       entry.placeholder = t(activeAction === 'install' ? '예: y 또는 n' : '로그인 코드 또는 터미널 입력');
       const send = text => call('agents.provider.input', {provider:id, text});
-      const submit = async () => { const text = entry.value; await send(text.replace(/[\r\n]+$/, '') + '\n'); entry.value = ''; };
+      const submit = async () => { const text = entry.value; await send(text.replace(/[\r\n]+$/, '') + '\n'); entry.value = '';
+        if(guided&&activeAction==='login'&&text&&progress.running){
+          summary.textContent='Code sent. Wait for confirmation and complete any remaining prompts.';
+          if(id==='agy')d.querySelector('details').open=true;
+        } };
       const sendInput = btn(t('입력 전송'), submit), enter = btn('Enter', () => send('\n')), stop = btn(t('취소 / 종료'), () => call('agents.provider.stop', {provider:id})), retry = btn(t('다시 시도'), () => startSetup(id, activeAction));
       const yes = btn('y', () => send('y\n')), no = btn('n', () => send('n\n'));
       const up = btn('↑', () => send('\x1b[A')), down = btn('↓', () => send('\x1b[B'));
@@ -407,9 +450,26 @@
       const codeHint = el('p', t('브라우저에서 인증 코드를 받았다면 아래 로그인 입력란에 붙여넣으세요.'), 'muted');
       codeHint.hidden = true;
       d.append(summary, links, output, quickInputs, codeHint, inputField, sendInput, finish, stop, retry, btn(t('Linux 환경 설정'), () => { d.close(); openLinuxSettings(); }));
-      const view = {id, dialog:d, output, links, entry, inputButtons:[sendInput, enter, yes, no, up, down, tab, escape, pageUp, pageDown], pageButtons:[pageUp, pageDown], codeHint, stop, retry, summary, finish}; setupView = view;
+      if(guided){
+        d.classList.add('ens-provider');
+        const title=activeAction==='install'?'Install '+name:'Sign in to '+(id==='agy'?'Gemini':'Claude');
+        d.querySelector('h2').textContent=title;d.setAttribute('aria-label',title);
+        d.lastElementChild.remove();
+        const details=el('details');details.append(el('summary','Setup details'),output,quickInputs);
+        d.insertBefore(details,codeHint);
+        inputField.firstElementChild.textContent=activeAction==='install'?'Only if the installer asks':'Code from the browser';
+        entry.placeholder=activeAction==='install'?'Type your answer':'Paste the one-time code';
+        sendInput.textContent=activeAction==='install'?'Send answer':'Submit code';
+        finish.textContent='Finish and check sign-in';
+        stop.textContent='Cancel setup';
+        codeHint.textContent='If the browser gives you a code, paste it below. Never enter your password here.';
+      }
+      const meter=el('progress');meter.hidden=true;meter.setAttribute('aria-label','Setup progress');
+      if(guided)summary.after(meter);
+      const view = {id, meter, guided, inputField, sendInput, dialog:d, output, links, entry, inputButtons:[sendInput, enter, yes, no, up, down, tab, escape, pageUp, pageDown], pageButtons:[pageUp, pageDown], codeHint, stop, retry, summary, finish}; setupView = view;
       d.addEventListener('close', () => { entry.value = ''; if (setupView === view) setupView = null; });
-      drawSetup(); if (!progress.running) await startSetup(id, action);
+      if(progress.running||progress.verifying)drawSetup();else await startSetup(id, action);
+      updateGuide?.();
     }
 
     // ---- Wiring -------------------------------------------------------------------------------
@@ -434,7 +494,29 @@
           return;
         }
         if (data.kind === 'started') { progress.running = true; progress.action = data.action; progress.loginLink = null; }
-        if (data.kind === 'exit') { progress.running = false; progress.loginLink = null; refreshProviders(); }
+        if (data.kind === 'exit') {
+          progress.running=false;progress.loginLink=null;
+          const view=setupView?.id===data.provider&&setupView.guided?setupView:null;
+          if(view){view.entry.value='';progress.verifying=true;}
+          const verify=async()=>{
+            if(providerCheck)await providerCheck;
+            const failure=await refreshProviders(true,data.provider);
+            progress.verifying=false;
+            if(setupView?.id===data.provider&&setupView.guided){
+              const view=setupView;
+              const state=catalog.find(c=>c.id===data.provider)?.state;
+              if(!failure&&(state==='ready'||(progress.action==='install'&&state==='login_required'))){
+                progress.text='';progress.screen=null;
+                view.dialog.close();
+              }else{
+                drawSetup();
+                view.summary.textContent='Couldn’t confirm setup. Check the details below, then retry or close to go back to Agents.';
+              }
+            }
+            updateGuide?.();
+          };
+          verify().catch(error=>toast(error.message));
+        }
         if (data.kind === 'screen') progress.screen = String(data.text || '').slice(-24000);
         else if (data.kind === 'loginLink') {
           if (data.provider === 'agy' && progress.running && progress.action === 'login') {
@@ -458,6 +540,9 @@
       renderPanel(); if($('invite-dialog')?.open)renderInvite();
     }
     function localize() { document.getElementById('provider-accounts')?.remove(); accountCards.clear(); mountAccounts(); panelSignature = ''; inviteSignature = ''; renderPanel(); }
-    return {event, render, refreshProviders, localize, mentionChoices, codexSettings, agentSettings, cap, agents, grouped:() => agents().length > 0, closePanel:() => setPanelOpen(false)};
+    return {setGuide:(open,update)=>{guide=open;updateGuide=update;},
+      progress:id=>setupState(providerOf(id)),setupAgent:(id,action)=>setup(providerOf(id),action,true),
+      addToChat:id=>setAgents([{id,...defaultsFor(id),enabled:true,mode:'chat',approvalMode:'ask'}]),
+      event, render, refreshProviders, localize, mentionChoices, codexSettings, agentSettings, cap, agents, grouped:() => agents().length > 0, closePanel:() => setPanelOpen(false)};
   }};
 })();

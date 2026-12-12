@@ -2,15 +2,19 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.2** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.3** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 ## First run
 
-1. Install the signed Ensemble APK. Keep Play Protect on. If Android blocks the package, stop and check the package source and signature.
-2. Connect ChatGPT through the browser sign-in. In Settings → Tools, install and enable the Linux environment.
-3. Under Settings → Account, install and sign into Claude Code and Antigravity using the providers' own login flows. Select eligible subscription accounts. Leave API keys and optional paid overages off if you only want included usage. Provider terms, eligibility, quotas and sign-in availability still apply.
-4. Start a new chat. Tap **Invite**, select your teammates and begin with chat-only or read access. The invited accounts receive shared conversation history. Only use material you intend to share with all selected providers. Accessibility and broad file permissions are optional for chat.
-5. Tap **Models & effort** to adjust the active agents. Options depend on the installed clients and accounts. A disabled effort selector means no adjustable levels were reported.
+1. Install the signed Ensemble APK over the previous beta. Keep the previous installation and its data in place.
+2. Tap **Agents** above the keyboard or **Connect your accounts** on the welcome screen. Begin with **Sign in with ChatGPT**. Tap **Copy code and open ChatGPT**, paste the code on the verification page and return to Ensemble. Skip this step if ChatGPT already shows **In chat**.
+3. For Claude or Gemini, choose **Download and enable tools** once. The shared Linux environment runs on your phone. Enabling it also makes Linux available to Codex and the terminal.
+4. Install **Claude Code** for Claude or **Google Antigravity** for Gemini. The screen checks the installation and switches to sign-in. For Gemini, use the arrows and Enter under **Setup details** if the provider asks you to choose a login method.
+5. Use the provider’s browser page to sign in. If the page supplies a one-time code, paste it in Ensemble and tap **Submit code**. Complete any remaining prompts, then tap **Finish and check sign-in** if the window stays open. Enter passwords only on the provider’s own page.
+6. Tap **Add Claude to chat** or **Add Gemini to chat**. A connected account only participates after you add it. This shares the conversation with that provider. Added agents start in chat-only mode. Use **Manage access** to grant access to a project. Each new conversation can have a different team.
+7. Use **Models & effort** to adjust the models offered by your accounts. Subscription eligibility and usage limits depend on each provider. Leave optional paid overages off for subscription-only use.
+
+If the browser or setup window closes, return to **Agents**. Use **Continue sign-in** for a running login or **Check connections** to verify the saved session. Advanced controls remain available under Settings.
 
 ## Workflows
 
@@ -64,6 +68,7 @@ npm ci
 npm test
 npx playwright install chromium --only-shell
 node tools/test_ensemble.cjs
+node tools/test_connect.cjs
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
