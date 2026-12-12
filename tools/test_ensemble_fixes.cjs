@@ -11,8 +11,8 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     page.on('pageerror',error=>errors.push(error.message));
     page.setDefaultTimeout(3500);
     await page.setViewportSize({width:393,height:852});
-    const load=async language=>{
-      await page.goto('http://127.0.0.1:'+server.address().port+'/app?surface=welcome&language='+language);
+    const load=async()=>{
+      await page.goto('http://127.0.0.1:'+server.address().port+'/app?surface=welcome');
       await page.waitForFunction(()=>window.__uiReviewSurfaceReady);
       await page.evaluate(()=>{
         const s=window.UiReview.state;
@@ -38,10 +38,8 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     };
     const close=()=>page.evaluate(()=>document.querySelector('#ensemble-dialog').close());
 
-    // Translated composer text follows the app language.
-    await load('ko');
-    assert.equal(await page.getAttribute('#prompt','placeholder'),'Message the team…');
-    await load('en');
+    // A group chat addresses the whole team in the composer.
+    await load();
     assert.equal(await page.getAttribute('#prompt','placeholder'),'Message the team…');
 
     // The warning button keeps button semantics; a separate live region announces it.

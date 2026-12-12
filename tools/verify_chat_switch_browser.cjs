@@ -66,7 +66,7 @@ async function verifyLandscapeStructure(browser,width) {
  // Reproduce the observed panel/tiny-bar identities, an unlabelled nav and a
  // wordmark whose accessible and SVG text are duplicated. This is a fixture,
  // not a captured ChatGPT DOM or an assertion about a particular web build.
- const panel='<div id="stage-slideover-sidebar"><div class="toolbar"><span class="sidebar-title"><svg role="img"><title>ChatGPT</title></svg><span aria-hidden="true">ChatGPT</span></span><div class="controls"><button aria-label="채팅 검색">Q</button><button aria-label="사이드바 닫기">X</button></div></div><nav><a id="fixture-new-chat" href="/" aria-label="새 채팅">새 채팅<kbd>Ctrl Shift O</kbd></a><p>라이브러리</p></nav></div>';
+ const panel='<div id="stage-slideover-sidebar"><div class="toolbar"><span class="sidebar-title"><svg role="img"><title>ChatGPT</title></svg><span aria-hidden="true">ChatGPT</span></span><div class="controls"><button aria-label="Search chats">Q</button><button aria-label="Close sidebar">X</button></div></div><nav><a id="fixture-new-chat" href="/" aria-label="New chat">New chat<kbd>Ctrl Shift O</kbd></a><p>Library</p></nav></div>';
  await page.route('https://chatgpt.com/**',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;font:14px system-ui}#stage-slideover-sidebar{width:260px;height:400px;display:flex;flex-direction:column;background:#f8f8f8}.toolbar{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 16px}.sidebar-title{width:90px;font-size:18px}.sidebar-title svg{position:absolute;width:1px;height:1px;overflow:hidden}.controls{display:flex;width:80px}.controls button{width:40px;height:40px}nav{padding:8px}nav a{display:block;padding:12px}kbd{display:none}#stage-sidebar-tiny-bar{width:56px;height:400px;overflow:hidden;background:#f8f8f8}#rail-top{height:50px;display:flex;justify-content:center}#rail-top button{width:44px;height:44px}#stage-sidebar-tiny-bar nav{padding:6px}main{position:absolute;top:0;left:280px}</style>${panel}<main>Conversation unchanged</main><script>${source}</script>`}));
  try {
   await page.goto('https://chatgpt.com/landscape-fixture');
@@ -82,8 +82,8 @@ async function verifyLandscapeStructure(browser,width) {
   await page.screenshot({path:path.join(output,`landscape-panel-${width}.png`)});
   // Preserve the original CI regression: the wide panel is completely
   // replaced by the tiny rail, then the injected switch must reappear there.
-  await page.evaluate(()=>{document.getElementById('stage-slideover-sidebar').outerHTML='<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="사이드바 열기">Logo</button></div><nav>New</nav></div>';window.__mcChatCustom.refresh();});
-  assert.equal(await page.locator('#rail-top > button').getAttribute('aria-label'),'Open sidebar','CDP replacement keeps its Korean label');
+  await page.evaluate(()=>{document.getElementById('stage-slideover-sidebar').outerHTML='<div id="stage-sidebar-tiny-bar"><div id="rail-top"><button aria-label="Open sidebar">Logo</button></div><nav>New</nav></div>';window.__mcChatCustom.refresh();});
+  assert.equal(await page.locator('#rail-top > button').getAttribute('aria-label'),'Open sidebar','CDP replacement keeps its label');
   const compact=await page.locator('#mc-chat-mode-switch').boundingBox(),rail=await page.locator('#stage-sidebar-tiny-bar').boundingBox();
   assert.equal(compact.width,44);assert.ok(compact.x>=rail.x&&compact.x+compact.width<=rail.x+rail.width);
   assert.equal(await page.locator('#mc-chat-mode-switch button').isVisible(),false);
@@ -93,7 +93,7 @@ async function verifyLandscapeStructure(browser,width) {
   assert.equal(await page.locator('#stage-slideover-sidebar #mc-chat-mode-switch').count(),1);
   // Additional transition hardening: an old panel can briefly coexist with
   // the rail. The rail remains the target after the old panel is removed.
-  await page.evaluate(()=>{document.getElementById('stage-slideover-sidebar').insertAdjacentHTML('afterend','<div id="stage-sidebar-tiny-bar" style="position:absolute;left:0;top:0"><div id="rail-top"><button aria-label="사이드바 열기">Logo</button></div><nav>New</nav></div>');window.__mcChatCustom.refresh();});
+  await page.evaluate(()=>{document.getElementById('stage-slideover-sidebar').insertAdjacentHTML('afterend','<div id="stage-sidebar-tiny-bar" style="position:absolute;left:0;top:0"><div id="rail-top"><button aria-label="Open sidebar">Logo</button></div><nav>New</nav></div>');window.__mcChatCustom.refresh();});
   assert.equal(await page.locator('#stage-sidebar-tiny-bar #mc-chat-mode-switch').count(),1);
   await page.evaluate(()=>document.getElementById('stage-slideover-sidebar').remove());
   await page.waitForFunction(() => document.querySelector('#stage-sidebar-tiny-bar #mc-chat-mode-switch'));

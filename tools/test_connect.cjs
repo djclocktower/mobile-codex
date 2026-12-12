@@ -18,7 +18,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
     };
     for(const width of [320,393,720]){
       await page.setViewportSize({width,height:width===320?680:860});
-      await page.goto('http://127.0.0.1:'+server.address().port+'/app?surface=welcome&language=en');
+      await page.goto('http://127.0.0.1:'+server.address().port+'/app?surface=welcome');
       await page.waitForFunction(()=>window.__uiReviewSurfaceReady);
       await page.evaluate(()=>{
         const s=window.UiReview.state;

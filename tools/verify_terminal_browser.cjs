@@ -31,7 +31,7 @@ async function main(){
    throw new Error('Unexpected terminal action');
   });
   try{
-   await page.goto('http://127.0.0.1:'+server.address().port+'/app?language=ko');
+   await page.goto('http://127.0.0.1:'+server.address().port+'/app');
    await page.evaluate(()=>{const original=window.Native.postMessage.bind(window.Native);window.Native.postMessage=raw=>{const m=JSON.parse(raw);if(!m.action.startsWith('terminal.'))return original(raw);window.terminalFixture(m).then(result=>window.mobileCodexEvent('response',{id:m.id,result}),error=>window.mobileCodexEvent('response',{id:m.id,error:error.message}));};});
    const open=async()=>{if(width<760)await page.locator('.topbar .sidebar-toggle').click();await page.locator('#show-tools').click();await page.locator('#show-terminal').click();};
    await open();await page.locator('#terminal-command').fill('fixture login');await page.locator('#terminal-submit').click();

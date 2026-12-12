@@ -1628,7 +1628,7 @@
     $('settings-status').textContent = state.status; $('settings-indicator').textContent = state.ready ? t('Connected') : t('Disconnected'); $('settings-indicator').classList.toggle('online', !!state.ready);
     const pendingDeletes = Number(state.pendingDeletionCount) || 0;
     $('pending-deletions').hidden = pendingDeletes === 0;
-    $('pending-deletions').textContent = pendingDeletes ? t('{count} original chats pending deletion. Use ‘Start / reconnect Codex’ below to retry.', {count:pendingDeletes}) : '';
+    $('pending-deletions').textContent = pendingDeletes ? t(pendingDeletes === 1 ? '1 original chat pending deletion. Use ‘Start / reconnect Codex’ below to retry.' : '{count} original chats pending deletion. Use ‘Start / reconnect Codex’ below to retry.', {count:pendingDeletes}) : '';
     const anyBusy = !!state.busy || !!state.proBusy;
     $('send').hidden = false; $('stop').hidden = !anyBusy; $('activity').hidden = !anyBusy;
     updateComposerExpansion();

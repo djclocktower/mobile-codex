@@ -28,7 +28,7 @@ fs.mkdirSync(output, {recursive:true});
       {key:'b',projectId:'pb',name:'Shared project with a long name for narrow screens',available:true,workspaceKeys:['b'],bindings:[binding('b','Folder B')]}],
      sessions:[{id:'ta',workspaceKey:'a',title:'A conversation'},{id:'tb',workspaceKey:'b',title:'B conversation'}]};
     window.testCalls=[];
-    window.Native={locale:()=>JSON.stringify({choice:'en',systemLanguage:'en'}),postMessage(raw) {
+    window.Native={postMessage(raw) {
      const m=JSON.parse(raw); window.testCalls.push(m);
      setTimeout(() => {
       let result={};
