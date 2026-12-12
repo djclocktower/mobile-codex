@@ -458,6 +458,6 @@
       renderPanel(); if($('invite-dialog')?.open)renderInvite();
     }
     function localize() { document.getElementById('provider-accounts')?.remove(); accountCards.clear(); mountAccounts(); panelSignature = ''; inviteSignature = ''; renderPanel(); }
-    return {event, render, refreshProviders, localize, mentionChoices, grouped:() => agents().length > 0, closePanel:() => setPanelOpen(false)};
+    return {event, render, refreshProviders, localize, mentionChoices, codexSettings, agentSettings, cap, agents, grouped:() => agents().length > 0, closePanel:() => setPanelOpen(false)};
   }};
 })();

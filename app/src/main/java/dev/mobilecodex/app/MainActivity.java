@@ -57,7 +57,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         String path = uri.getPath();
         if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || path == null
                 || !(path.equals("/index.html") || path.equals("/app.css") || path.equals("/visual-system.css") || path.equals("/spacing.css")
-                || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/translations.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
+                || path.equals("/ensemble.js") || path.equals("/ensemble.css") || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/translations.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
             return deniedResponse();
         }
         String mime = path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : "text/html";
@@ -193,7 +193,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 runOnUiThread(request::deny);
             }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-                new AlertDialog.Builder(MainActivity.this).setTitle("Mobile Codex").setMessage(message)
+                new AlertDialog.Builder(MainActivity.this).setTitle("Ensemble").setMessage(message)
                     .setPositiveButton(t("확인"), (dialog, which) -> result.confirm())
                     .setNegativeButton(t("취소"), (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel()).show();
@@ -221,7 +221,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), new ByteArrayInputStream(new byte[0]));
     }
     @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
-    @Override protected void onResume() { super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); updates.checkAutomatically(); if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
+    @Override protected void onResume() { super.onResume(); AppLanguage.configure(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
     @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
@@ -596,7 +596,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     PhoneUseService.stopControl(); PhoneUseService.closeFloatingForUpdate();
                     Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".updates", file);
                     Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT, true);
-                    install.setClipData(ClipData.newRawUri("Mobile Codex update", uri));
+                    install.setClipData(ClipData.newRawUri("Ensemble update", uri));
                     startActivityForResult(install, INSTALL_UPDATE); respond(requestId, obj("ok", true), null);
                 } catch (Exception error) { updates.installEnded(); respond(requestId, null, error); }
             }));

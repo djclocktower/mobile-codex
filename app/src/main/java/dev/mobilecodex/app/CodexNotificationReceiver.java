@@ -35,7 +35,7 @@ public final class CodexNotificationReceiver extends BroadcastReceiver {
             .putExtra("threadId", threadId).putExtra("approvalId", approvalId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent open = PendingIntent.getActivity(context, (threadId + approvalId).hashCode(), openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(context, CHANNEL) : new Notification.Builder(context);
-        builder.setSmallIcon(R.drawable.notification_icon).setContentTitle(title == null ? t("Mobile Codex") : title)
+        builder.setSmallIcon(R.drawable.notification_icon).setContentTitle(title == null ? t("Ensemble") : title)
             .setContentText(message == null ? "" : message).setContentIntent(open).setAutoCancel(true);
         if (Build.VERSION.SDK_INT < 26 && prefs.getBoolean("vibration", true)) builder.setVibrate(new long[]{0, 180, 100, 180});
         int id = Math.abs((threadId + approvalId + kind).hashCode());

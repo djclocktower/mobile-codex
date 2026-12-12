@@ -1,0 +1,80 @@
+/* Ensemble · warm paper surfaces and a persistent composer. */
+html:root {
+  --bg:#faf9f5;--sidebar:#f2f0e9;--surface:#fffefa;--sheet-bg:#faf9f5;--composer:#fffefa;
+  --text:#302e29;--text-2:#635f56;--text-3:#706a60;--border:#dedbd1;--divider:#e7e3d9;
+  --bubble:#eceae2;--bubble-text:var(--text);--bubble-gradient:var(--bubble);--bubble-shadow:none;
+  --rust:#ac4c2d;--tint:#f5e7de;--solid:#bd5939;--on-solid:#fff;--glass:var(--bg);--glass-surface:var(--surface);
+  --blur-md:none;--blur-sm:none;--blur-scrim:none;--rim:none;--paper:Georgia,'Noto Serif',serif;
+}
+html:root[data-theme=dark] {
+  --bg:#252522;--sidebar:#1d1d1b;--surface:#32322e;--sheet-bg:#292926;--composer:#33332f;
+  --text:#f2efe7;--text-2:#cbc8be;--text-3:#b2aea4;--border:#4a4942;--divider:#42413c;
+  --bubble:#393934;--rust:#f09a79;--tint:#483228;--solid:#c56242;--on-solid:white;
+}
+body .topbar {background:var(--bg);box-shadow:none;border:0}
+#header-project,.ensemble-name {font:normal 19px var(--paper);letter-spacing:-.4px}
+.ensemble-logo {height:30px;width:30px;color:#c76442;stroke:none;fill:currentColor}
+#welcome .welcome-mark {width:auto;height:auto;background:none;border:none;box-shadow:none;margin:0 auto 14px;display:flex;justify-content:center}
+#welcome .welcome-mark svg {width:52px;height:52px}
+#welcome h1 {font:normal clamp(26px,7.8vw,39px)/1.12 var(--paper);letter-spacing:-.035em;max-width:12em;margin:0 auto 12px}
+#welcome-description {font-size:15px;line-height:1.5}
+#welcome {margin:min(12vh,105px) auto 16px;animation:none}
+#welcome .suggestions {margin-top:24px;justify-content:center}
+#welcome .suggestions button,.topbar .outline-button {background:none;border:1px solid var(--border);box-shadow:none}
+.message.assistant :is(p,li) {font-family:var(--paper);font-size:1.055em;line-height:1.55}
+.message.assistant :is(pre,code) {font-family:monospace}
+#composer {border-radius:24px;box-shadow:0 2px 8px #251e1410;border:1px solid var(--border);padding:10px 10px 8px}
+#composer:focus-within {border-color:var(--text-3)}
+#composer #prompt {padding:9px 6px;font-size:calc(17px * var(--text-size-factor))}
+#composer.composer-expanded .composer-bottom {display:flex;gap:2px;align-items:center}
+#composer.composer-expanded .composer-actions {display:flex;flex:1;gap:1px;width:auto;min-width:0}
+#composer.composer-expanded #composer-options {background:none;box-shadow:none;border:0;padding-inline:5px;font-size:13px}
+#composer.composer-expanded #composer-folder {display:none}
+#composer .composer-add-wrap {flex:none}
+#composer #send:not(:disabled) {background:var(--solid);color:white;box-shadow:none}
+#ens-nav,#ens-bar,#ens-tools {display:flex;align-items:center;justify-content:center;gap:4px;flex:none}
+#ens-nav {border-bottom:1px solid var(--divider);padding:0 8px 7px}
+#ens-bar {max-width:var(--content-width);justify-content:space-between;margin:0 auto 6px}
+#ens-tools {padding:4px;background:var(--sidebar);gap:0}
+#ens-tools button,#ens-nav button,#ens-bar button,#ens-progress,#ens-warning {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;box-shadow:none;
+  color:var(--text-2);background:none;border-radius:14px;padding:7px 11px;font-size:14px;font-weight:500;min-height:38px;
+}
+#ens-nav button{flex:1;max-width:165px}
+#ens-nav svg,#ens-bar svg{width:17px;height:17px}
+#ens-nav [aria-pressed=true],#ens-bar #ens-mode,#ens-progress {color:var(--rust);background:var(--tint)}
+#ens-mode:after {content:'';width:6px;height:6px;transform:translateY(-2px) rotate(45deg);border-bottom:1.4px solid;border-right:1.4px solid}
+#ens-code span {font:600 14px monospace}
+#ens-warning,#ens-progress {border-radius:0;font-size:13px;min-height:31px;flex:none}
+#ens-warning {background:var(--warning-fill);color:var(--warning-fg)}
+#ens-warning[hidden],#ens-progress[hidden],#ens-tools[hidden]{display:none}
+#ensemble-dialog {background:var(--sheet-bg);color:var(--text);padding:16px 20px 22px;max-height:86dvh;width:min(100%,540px);overflow:auto;box-sizing:border-box}
+#ensemble-dialog[open]{display:block}
+#ens-heading {font:normal 26px var(--paper);letter-spacing:-.55px}
+#ens-sheet {display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr);padding:10px 0}
+#ens-sheet h3 {margin:8px 0 0;font-weight:600;font-size:15px}
+#ens-sheet p,#ens-sheet small {font-size:14px;line-height:1.43;color:var(--text-2);margin:3px 0;overflow-wrap:anywhere}
+#ens-sheet .ens-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px;
+  background:var(--surface);border:1px solid var(--border);border-radius:16px;text-align:left;padding:14px;color:var(--text);overflow-wrap:anywhere}
+.ens-row strong {font:normal 19px var(--paper)}
+.ens-row span {font-size:13px;color:var(--text-2)}
+.ens-row small,.ens-row progress {grid-column:1/-1}
+.ens-row progress {width:100%;height:7px;accent-color:var(--success);margin:7px 0 4px}
+.ens-row.ens-high progress {accent-color:var(--rust)}
+#ens-sheet [aria-pressed=true] {border-color:var(--rust);background:var(--tint)}
+#ens-sheet .ens-action {min-height:43px;font-size:15px;color:var(--rust);background:var(--tint);border-radius:14px;padding:10px;border:0}
+#ens-sheet>label {display:flex;justify-content:space-between;align-items:center;font-size:15px;gap:10px}
+#ens-sheet select {background:var(--surface);font-size:14px;color:var(--text);min-width:0;border:1px solid var(--border);padding:8px;border-radius:12px;height:44px;max-width:100%}
+.ens-pair {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+#ens-sheet .ens-pair label {display:grid;gap:4px;min-width:0;grid-template-columns:100%;font-size:13px}
+@media(max-width:385px){#ens-nav button,#ens-bar button,#ens-tools button{gap:4px;font-size:13px;padding:7px 6px}#composer #effort-summary{display:none}}
+@media(max-width:345px){#ens-bar #ens-invite svg,#ens-nav svg{display:none}#composer #fast-mode{display:none}#ens-bar button{padding:6px 4px}}
+@media(max-height:580px){#welcome{margin:12px auto}#ens-nav button,#ens-tools button,#ens-bar button{min-height:30px;padding-block:4px}#ens-nav{padding-bottom:2px}}
+#ensemble-dialog>.sheet-grip {background:transparent;height:12px;margin:0 auto 4px;padding:0}
+#ensemble-dialog>.sheet-grip::before {background:var(--border-strong);border-radius:4px;content:"";display:block;height:4px;width:42px;margin:auto}
+#ens-sheet>label>select {width:100px}
+#ens-sheet .ens-pair select {width:100%}
+#ens-sheet .ens-row.ens-high small {color:var(--rust)}
+#quota-ring {--remaining:0}
+.topbar .topbar-actions .outline-button {border:none}
+@media (max-width:365px) {#ens-nav button {min-width:0}#ens-bar {gap:1px}#ens-bar button{font-size:12px}}

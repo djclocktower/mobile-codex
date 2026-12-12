@@ -224,10 +224,65 @@ public class AgentEngineTest {
     void agentEvent(String id,String kind,JSONObject data)throws Exception{
         data.put("runId",launch(id).getString("runId")).put("kind",kind);event(data);
     }
-    void beginGroup(String text)throws Exception{
+    void managed(String mode)throws Exception{
         field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
-        call("chat.send",obj("text",text,"model","gpt-test"));
+        call("chat.send",obj("text","review @claude","model","gpt-test","team",obj("mode",mode,"code",true)));
+    }
+    @Test public void managerWaitsForBothAndSynthesizesOnce()throws Exception{
+        managed("manager");
+        assertEquals(0, launches().size());
+        assertTrue(turns().get(0).toString().contains("Code Mode"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Claude check sizes, Gemini check fit")));
+        completeCodex("completed");
+        assertEquals(2,launches().size());
+        assertTrue(launch("claude").getString("prompt").contains("Claude check sizes"));
+        agentEvent("gemini","final",obj("text","fit passes @all","sessionId","g"));
+        assertEquals(1,turns().size());
+        agentEvent("claude","final",obj("text","sizes pass","sessionId","c"));
+        assertEquals(2,turns().size());
+        String input=turns().get(1).getJSONArray("input").toString();
+        assertTrue(input.contains("fit passes") && input.contains("sizes pass") && input.contains("Final report"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","report","text","Final findings")));
+        completeCodex("completed");
+        JSONObject end=call("state",obj()).getJSONObject("teamPlan");
+        assertFalse(end.getString("reportId").isBlank());
+        assertEquals(4,end.getInt("calls")); assertEquals("completed",end.getString("status"));
+        assertEquals(2,launches().size());
+    }
+    @Test public void consensusIsBoundedEvenWhenEveryoneMentionsEveryone()throws Exception{
+        managed("consensus");
+        for(int round=0;round<2;round++){
+            completeCodex("completed");
+            agentEvent("claude","final",obj("text","@all","sessionId","c"));
+            agentEvent("gemini","final",obj("text","@all","sessionId","g"));
+        }
+        completeCodex("completed");
+        assertEquals(7,call("state",obj()).getJSONObject("teamPlan").getInt("calls"));
+        // A terminal event with no report text must never surface an earlier draft as final.
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(3,turns().size());assertEquals(4,launches().size());
+    }
+    @Test public void reviewFailureDoesNotClaimReport()throws Exception{
+        managed("review");completeCodex("completed");
+        agentEvent("claude","error",obj("message","offline"));
+        agentEvent("gemini","final",obj("text","@codex","sessionId","g"));
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void chatLimitBoundsChainedCalls()throws Exception{
+        beginGroup("@claude");
+        for(int i=0;i<6;i++)agentEvent(i%2==0?"claude":"gemini","final",obj("text",i%2==0?"@gemini":"@claude","sessionId","s"));
+        assertEquals(6,launches().size());
+        assertEquals("limited",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    void beginGroup(String text)throws Exception{ beginGroup(text,6); }
+    void beginGroup(String text,int limit)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+        call("chat.send",obj("text",text,"model","gpt-test","team",obj("limit",limit)));
     }
     void completeCodex(String status)throws Exception{
         Field f=Engine.class.getDeclaredField("runningTurns");f.setAccessible(true);
@@ -440,7 +495,7 @@ public class AgentEngineTest {
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
     }
     @Test public void recalledCodexWaitsForCurrentTurnAndCoalescesRequests()throws Exception{
-        beginGroup("모두 검토해 주세요");
+        beginGroup("모두 검토해 주세요",8);
         agentEvent("claude","final",obj("text","Claude 의견 @codex @codex 확인","sessionId","c-native"));
         agentEvent("gemini","final",obj("text","Gemini 의견 @codex 확인","sessionId","g-native"));
         assertEquals(1,turns().size());
@@ -453,7 +508,7 @@ public class AgentEngineTest {
         assertEquals(2,turns().size());assertFalse(call("state",obj()).getBoolean("busy"));
     }
     @Test public void followUpsWaitForBatchAndAllowRepliesToEarlierParticipants()throws Exception{
-        beginGroup("@claude @gemini 의견");
+        beginGroup("@claude @gemini 의견",8);
         assertEquals(0,turns().size());
         agentEvent("claude","final",obj("text","첫 의견 @codex 확인 @claude 자기호출","sessionId","c-native"));
         assertEquals(0,turns().size());
@@ -476,7 +531,7 @@ public class AgentEngineTest {
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
     }
     @Test public void newRepliesCanRepeatHandoffsButCompletedEventsCannot()throws Exception{
-        beginGroup("모두 검토해 주세요");
+        beginGroup("모두 검토해 주세요",8);
         notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","calls","text","@claude @gemini 검토")));
         completeCodex("completed");
         agentEvent("claude","final",obj("text","@gemini 검토","sessionId","c-native"));
@@ -494,7 +549,7 @@ public class AgentEngineTest {
         assertFalse(call("state",obj()).getBoolean("busy"));
     }
     @Test public void collaborationContinuesBeyondFormerDepthAndTurnCaps()throws Exception{
-        beginGroup("@claude 검토 시작");
+        beginGroup("@claude 검토 시작",16);
         for(int round=0;round<5;round++){
             agentEvent("claude","final",obj("text","Claude 결과 "+round+" @gemini @gemini 검토","sessionId","c-native"));
             assertTrue(launch("gemini").getString("prompt").contains("Claude 결과 "+round));

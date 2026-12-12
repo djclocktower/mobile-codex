@@ -211,6 +211,7 @@ public final class Engine {
     }
     private static final class GroupRun {
         final String local;
+        TeamPlan plan;
         final Set<String> queue = new LinkedHashSet<>();
         final Map<String, Set<String>> queueCallers = new LinkedHashMap<>();
         JSONArray codexCallers = new JSONArray().put("user");
@@ -386,7 +387,7 @@ public final class Engine {
             "turnDiff", active == null ? "" : active.optString("turnDiff"), "messages", snapshotMessages(),
             "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
-            "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(),
+            "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
             "providerDefaults", providerSettings.defaults(), "localModels", providerSettings.localProfiles(), "widgetsEnabled", providerSettings.widgets(), "quotaDelegation",providerSettings.delegation(),
             "codexName", active==null?providerSettings.preference("codex").optString("name","Codex"):active.optString("codexName","Codex"),
             "codexAlias", active==null?providerSettings.preference("codex").optString("alias"):active.optString("codexAlias"),
@@ -1013,7 +1014,7 @@ public final class Engine {
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
             clearActive(); draftAgents = new JSONArray();
             long acceptedAt = System.currentTimeMillis();
-            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy);
+            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy, null);
             String turn = runningTurns.getOrDefault(threadId, "");
             if (active != null) {
                 active.put("title", "[ADB] " + active.optString("title"));
@@ -1349,7 +1350,7 @@ public final class Engine {
                     case "chat.send" -> { requireChatScope(args); if (args.has("chatIconsEnabled")) setChatIconsEnabled(args.getBoolean("chatIconsEnabled"));
                         send(args.optString("text", ""), args.optString("model", ""), args.optString("effort", ""),
                         args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"),
-                        args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro")); reply.complete(obj("ok", true), null); }
+                        args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro"), null, args.optJSONObject("team")); reply.complete(obj("ok", true), null); }
                     case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
@@ -2173,7 +2174,7 @@ public final class Engine {
         // A bounded durable receipt remains even after delivery or removal.
         // A bridge timeout must not create a second queued turn on retry.
         String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
-            "fastMode",args.optBoolean("fastMode"),"chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled))
+            "team",args.optJSONObject("team"),"fastMode",args.optBoolean("fastMode"),"chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled))
             .toString().getBytes(StandardCharsets.UTF_8)).toString();
         JSONArray receipts=active.optJSONArray("queueReceipts");
         if(receipts!=null)for(int i=0;i<receipts.length();i++){
@@ -2193,7 +2194,7 @@ public final class Engine {
             }
         }
         if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("대기열이 가득 찼습니다."));
-        next.put(obj("id",id,"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
+        next.put(obj("id",id,"team",args.optJSONObject("team"),"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
             "chatIconsEnabled",args.optBoolean("chatIconsEnabled",chatIconsEnabled),"createdAt",System.currentTimeMillis(),"status","queued",
             "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
             "approvalMode",approvalMode,"participants",agentsView().toString()));
@@ -2233,7 +2234,7 @@ public final class Engine {
         String id=first.optString("id");
         try {
             // Respect the latest explicit UI preference, not a stale icon setting.
-            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false);
+            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false,null,first.optJSONObject("team"));
             JSONObject owner=session(local);
             if(owner==null)throw new IOException(t("대화를 찾을 수 없습니다."));
             JSONArray q=queuedChats(owner), remaining=new JSONArray();
@@ -2657,7 +2658,7 @@ public final class Engine {
     }
     /** Ordinary chats: no delegated policy, behavior unchanged. */
     private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro) throws Exception {
-        send(text, model, effort, attachmentIds, skills, mentions, fastMode, consultPro, null);
+        send(text, model, effort, attachmentIds, skills, mentions, fastMode, consultPro, null, null);
     }
     /**
      * Turn-scoped send for issue #123. The policy must be explicit and
@@ -2665,7 +2666,7 @@ public final class Engine {
      * Verifies the app-server's effective approval/sandbox when the response
      * carries them.
      */
-    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, DelegatedTurnPolicy policy) throws Exception {
+    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, DelegatedTurnPolicy policy, JSONObject team) throws Exception {
         if (!liveRemote.isBlank()) throw new IOException(t("음성 화면에서 메시지를 보내거나 음성 대화를 종료해 주세요."));
         // A new message from the user ends the previous answering order.
         GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
@@ -2686,6 +2687,9 @@ public final class Engine {
             }
             AgentGroup.validateAliases(obj("codexAlias",defaults.optString("alias"),"agents",draftAgents));
         }
+        TeamPlan plan = new TeamPlan(team, AgentGroup.participants(active == null ? obj("agents",draftAgents) : active));
+        if (plan.managed() && (policy != null || consultPro)) throw new IOException("Use Chat for a delegated or Pro turn.");
+        if (!plan.managed() && !plan.instruction("codex").isEmpty()) input = prepend(input,plan.instruction("codex"));
         String actualModel = resolvedModel(model);
         // A supplied value applies to this new turn only. Omission deliberately
         // preserves legacy inheritance and does not alter a session preference.
@@ -2718,11 +2722,12 @@ public final class Engine {
         if (policy != null) owner.put("signedHostTask", true);
         if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
         List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
+        if (plan.managed()) targets = plan.batch();
         JSONObject quotaPolicy=providerSettings.delegation();
         // The original structured input must not be silently lost during a cross-provider transfer.
-        boolean quotaEnabled=quotaPolicy.optBoolean("enabled")&&AgentGroup.grouped(owner)&&!consultPro
+        boolean quotaEnabled=!plan.managed()&&quotaPolicy.optBoolean("enabled")&&AgentGroup.grouped(owner)&&!consultPro
             &&(attachmentIds==null||attachmentIds.length()==0)&&(skills==null||skills.length()==0)&&(mentions==null||mentions.length()==0);
-        if (!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
+        if (plan.managed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
             JSONArray initialInput=targets.contains(AgentGroup.CODEX)?
                 prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):null;
             // Only invited agents were called; Codex reads this message on its next turn.
@@ -2730,16 +2735,16 @@ public final class Engine {
             else if (activeCodexThreadId().isBlank() && !candidateRemoteId.isBlank()) { active.put("codexThreadId", candidateRemoteId); serverThreadId = candidateRemoteId; }
             active.getJSONArray("messages").put(userMessage(text, attachmentIds, skills, mentions));
             draftAgents = new JSONArray();
-            GroupRun run = new GroupRun(threadId); run.model = actualModel; run.effort = effort;
+            GroupRun run = new GroupRun(threadId); run.plan=plan; run.model = actualModel; run.effort = effort;
             run.context = new JSONArray(active.getJSONArray("messages").toString());
             run.quotaEnabled=quotaEnabled;run.quotaThreshold=quotaPolicy.optInt("threshold",10);run.quotaAccount=accountProfiles.activeKey();
             run.rootText=text;run.initialCodexInput=initialInput;run.initialServiceTier=serviceTierForTurn;
-            if(quotaEnabled){
+            if(quotaEnabled||plan.managed()){
                 active.put("model",actualModel).put("effort",effort);
                 if(fastMode!=null)active.put("fastMode",fastMode);
             }
             run.queue.addAll(targets);
-            group = run; persist(); advanceGroup(run); return;
+            group = run; advanceGroup(run); return;
         }
         if (AgentGroup.grouped(owner))
             input = prepend(input, AgentGroup.codexContext(owner, owner.getJSONArray("messages"), owner.getJSONArray("messages").length(), Set.of()));
@@ -2773,8 +2778,9 @@ public final class Engine {
             if (consultation != null) message.put("consultPro", true);
             active.getJSONArray("messages").put(message);
             draftAgents = new JSONArray();
+            active.remove("teamPlan");
             if (AgentGroup.grouped(active)) {
-                GroupRun run = new GroupRun(targetLocal); run.model = actualModel; run.effort = effort;
+                GroupRun run = new GroupRun(targetLocal); run.plan=plan; plan.reserve(); run.model = actualModel; run.effort = effort;
                 run.current = AgentGroup.CODEX; run.codexRunning = true; run.codexFrom = active.getJSONArray("messages").length() - 1;
                 run.context = new JSONArray(active.getJSONArray("messages").toString()); run.codexCursor = message.optString("id");
                 for (String id : targets) if (!id.equals(AgentGroup.CODEX)) run.queue.add(id);
@@ -3147,7 +3153,7 @@ public final class Engine {
                         && "completed".equals(completionStatus) && error == null)
                     event("diagnostics.cleared", obj("operation", "chat", "_scope", eventThreadId));
                 if (failed) error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("작업 실패") : error.optString("message", t("작업 실패"))), new DiagnosticFailure.RpcFailure("", error));
-                taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
+                if (!groupRunning(eventThreadId)) taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
                     interrupted ? t("작업 중지됨") : failed ? t("작업 실패") : t("답변 완료"),
                     interrupted ? t("Codex 작업이 중지되었습니다.") : failed ? t("Codex 작업이 실패했습니다.") : t("Codex가 작업을 마쳤습니다."), eventThreadId, "");
                 if (currentThread && pendingApproval != null && pendingApproval != agentApproval) pendingApproval.decision.complete(false);
@@ -3745,6 +3751,22 @@ public final class Engine {
         }
         return out;
     }
+    private Object teamPlanView() {
+        GroupRun live = group;
+        if (live != null && live.local.equals(threadId) && live.plan != null) return live.plan.view("running");
+        JSONObject last = active == null ? null : active.optJSONObject("teamPlan");
+        if (last == null) return JSONObject.NULL;
+        JSONObject copy = (JSONObject)uiJsonCopy(last);
+        if ("running".equals(copy.optString("status"))) {
+            try { copy.put("status","interrupted"); } catch (Exception ignored) {}
+        }
+        return copy;
+    }
+    private void checkpoint(GroupRun run, String status) {
+        JSONObject owner=session(run.local);
+        if (owner!=null && run.plan!=null) try { owner.put("teamPlan",run.plan.view(status)); }
+        catch (Exception ignored) {}
+    }
     private Object agentRunView() {
         GroupRun run = group;
         if (run == null || threadId.isBlank() || !run.local.equals(threadId)) return JSONObject.NULL;
@@ -3940,6 +3962,7 @@ public final class Engine {
         }
     }
     private void queueFollowUps(GroupRun run, JSONObject session, String text, String self) {
+        if (run.plan.managed()) return;
         // Coalesce only pending calls; a new completed reply can call the same peer again.
         if(run.delegationUsed&&self.equals(run.delegatedTarget))return; // no delegated chain
         for (String next : AgentGroup.followUps(text, session, self)) {
@@ -3963,8 +3986,13 @@ public final class Engine {
                 StringBuilder reply = new StringBuilder();
                 for (int i = Math.max(0, run.codexFrom + 1); i < messages.length(); i++) {
                     JSONObject m = messages.getJSONObject(i);
-                    if ("assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) reply.append(m.optString("text")).append('\n');
+                    if ("assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) {
+                        reply.append(m.optString("text")).append('\n');
+                        if (run.plan.reporting() && !m.optString("text").isBlank() && m.optString("kind").isBlank())
+                            run.plan.reportId = m.optString("id");
+                    }
                 }
+                if (run.plan.reporting() && run.plan.reportId.isBlank()) run.failed=true;
                 // Mark the input snapshot consumed, not concurrently arriving peer answers.
                 session.put("codexCursorId", run.codexCursor);
                 queueFollowUps(run, session, reply.toString(), AgentGroup.CODEX);
@@ -3980,14 +4008,23 @@ public final class Engine {
         // so they receive all the preceding answers rather than a partial stream.
         if (!run.initialDispatch) {
             if (run.codexRunning || !run.active.isEmpty()) { updateGroupCurrent(run); publish(); return; }
+            if (run.plan.managed() && run.queue.isEmpty() && !run.failed && run.plan.advance()) {
+                run.queue.addAll(run.plan.batch());
+                for (String next : run.queue) run.queueCallers.put(next, Set.of("ensemble"));
+            }
+            if (run.queue.isEmpty()) { finishGroup(run); return; }
             try { run.context = new JSONArray(owner.getJSONArray("messages").toString()); }
             catch (Exception e) { cancelGroup(run); return; }
         }
+        // Persist the pending phase before any external calls. Recovery never silently replays it.
+        checkpoint(run,"running");
+        persist();
         run.initialDispatch = false;
         List<String> batch = new ArrayList<>(run.queue);
         Set<String> reserved=new HashSet<>(batch);
         run.queue.clear();
         for (String requested : batch) {
+            if (!run.plan.reserve()) break;
             String next=requested;
             Set<String> sources = run.queueCallers.remove(next);
             JSONArray callers = new JSONArray(sources == null ? List.of("user") : sources);
@@ -4005,6 +4042,7 @@ public final class Engine {
                 if (member != null) startAgent(run, owner, member, callers);
             }
         }
+        checkpoint(run,"running");
         updateGroupCurrent(run);
         if (!run.codexRunning && run.active.isEmpty()) {
             if (run.queue.isEmpty()) finishGroup(run);
@@ -4015,7 +4053,7 @@ public final class Engine {
     private void startCodexForGroup(GroupRun run, JSONObject session, JSONArray callers) {
         run.codexCallers = callers; run.codexSideEffectsPossible=false;
         try {
-            if (active != session || !run.local.equals(threadId)) return;
+            if (active != session || !run.local.equals(threadId)) { run.failed=true; return; }
             if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("이전 명령이 종료 중입니다. 잠시 후 다시 보내 주세요."));
             start();
             if (account.length() == 0) throw new IOException(t("ChatGPT 계정으로 로그인해 주세요."));
@@ -4026,9 +4064,11 @@ public final class Engine {
                 active.put("codexThreadId", remote); serverThreadId = remote;
             } else resumeRemote(false, model);
             JSONArray messages = active.getJSONArray("messages");
-            String context = AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\n다른 참가자가 Codex를 호출했습니다. 위 대화에 이어서 답하세요.";
+            String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\n다른 참가자가 Codex를 호출했습니다. 위 대화에 이어서 답하세요.";
             JSONArray initial=run.initialCodexInput;run.initialCodexInput=null;
             JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
+            if (run.plan.managed() || (initial == null && !run.plan.instruction("codex").isEmpty()))
+                turnInput = prepend(turnInput,run.plan.instruction("codex"));
             JSONObject params = obj("threadId", activeCodexThreadId(), "input",turnInput,
                 "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer());
             if(initial!=null&&run.initialServiceTier!=null)params.put("serviceTierForTurn",run.initialServiceTier);
@@ -4037,7 +4077,8 @@ public final class Engine {
             run.codexFrom = messages.length() - 1; run.codexCursor = lastMessageId(run.context);
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
             String started = turn == null ? "" : turn.optString("id");
-            if (!started.isBlank()) { runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers); }
+            if (started.isBlank()) throw new IOException("Codex did not confirm the turn. Check the chat before retrying.");
+            runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers);
             run.codexRunning = true; active.remove("forkContextPending");
         } catch (Exception e) {
             run.codexRunning = false;
@@ -4076,7 +4117,7 @@ public final class Engine {
                 JSONObject stateless=new JSONObject(member.toString());stateless.remove("nativeSession");stateless.remove("cursorId");
                 context.startForegroundService(new Intent(context, EngineService.class));
                 agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
-                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context,chatIconsEnabled)
+                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context,chatIconsEnabled)+run.plan.instruction(id)
                     +"\n로컬 모델은 텍스트 대화 전용입니다. 파일 내용·첨부 이미지·실행 권한은 제공되지 않습니다."+WidgetInstructions.forEnabled(providerSettings.widgets())),
                     (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
                 return;
@@ -4095,7 +4136,7 @@ public final class Engine {
             agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
                 "model", member.optString("model"), "effort", member.optString("effort"), "mode", mode, "projectKey", projectKey,
                 "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id), "images", run.invitedImages), (result, error) -> {
+                "prompt", AgentGroup.agentPrompt(owner, member, run.context, chatIconsEnabled)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
                     if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
                 });
         } catch (Exception e) {
@@ -4161,6 +4202,9 @@ public final class Engine {
     }
     private void finishGroup(GroupRun run) {
         if (group != run) return;
+        checkpoint(run,run.failed?"failed":run.plan.truncated?"limited":"completed");
+        taskNotification(run.failed?"failed":"completed",run.failed?"Team run incomplete":run.plan.truncated?"Call limit reached":"Team finished",
+            run.failed?"Check the chat before continuing.":"Your team's replies are ready.",run.local,"");
         group = null; drainAgentConsents();
         if(run.failed)armedChatQueues.remove(run.local);
         syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();
@@ -4171,6 +4215,7 @@ public final class Engine {
         cancelGroup(run, true);
     }
     private void cancelGroup(GroupRun run, boolean interruptCodex) {
+        checkpoint(run,"stopped");
         run.cancelled = true; run.pendingHandoff=null; run.queue.clear(); run.queueCallers.clear(); armedChatQueues.remove(run.local);
         if (interruptCodex && run.codexRunning) {
             String running = runningTurns.getOrDefault(run.local, "");

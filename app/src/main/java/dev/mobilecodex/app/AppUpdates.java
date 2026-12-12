@@ -25,7 +25,7 @@ import static dev.mobilecodex.app.core.Json.*;
 final class AppUpdates {
     interface InstallResult { void complete(File apk, Exception error); }
     interface ReleaseSource { JSONArray read(String repository) throws Exception; }
-    private static final String OFFICIAL_REPOSITORY="nokryong/mobile-codex";
+    private static final String OFFICIAL_REPOSITORY="djclocktower/mobile-codex";
     private static final long AUTO_INTERVAL=TimeUnit.HOURS.toMillis(6);
     private final Context context;
     private final SharedPreferences prefs;

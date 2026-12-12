@@ -5,7 +5,7 @@
   const LEGACY_PRO_MODEL = 'chatgpt-web:gpt-6-pro', LEGACY_PRO_LABEL = 'GPT-6-Pro';
   const $ = id => document.getElementById(id), C = window.UiCore;
   const pending = new Map(), requestQueue = new Map();
-  let agentUi = null;
+  let agentUi = null, ensemble = null, sidebarKey = null;
   let queueSignature='', queueSteerNow=false, queueRequest=null, codexClockReceivedAt=0;
   let liveUi = null;
   let reportsUi = null;
@@ -408,7 +408,7 @@
   function syncComposerExpansion() {
     const composer = $('composer');
     // Keep task controls reachable while reading messages outside the input.
-    composer.classList.toggle('composer-expanded', !!state.busy || !!state.proBusy || !$('dictation').hidden || !$('draft-context').hidden || !$('chat-queue').hidden || $('model-picker').open || composer.contains(document.activeElement));
+    composer.classList.toggle('composer-expanded', !!ensemble || !!state.busy || !!state.proBusy || !$('dictation').hidden || !$('draft-context').hidden || !$('chat-queue').hidden || $('model-picker').open || composer.contains(document.activeElement));
   }
   function sizeComposer() {
     const field = $('prompt'), cap = Math.max(60, Math.min(160, window.innerHeight * .24));
@@ -1632,6 +1632,11 @@
     const projects = state.projects || [];
     const workBusy = projectWorkBusy();
     $('add-project').disabled = workBusy;
+    const byKey = new Map();
+    for (const session of state.sessions || []) {
+      if (!byKey.has(session.workspaceKey)) byKey.set(session.workspaceKey,[]);
+      byKey.get(session.workspaceKey).push(session);
+    }
     for (const project of projects) {
       const expandedKey = 'project-expanded:' + (project.projectId || project.key), expanded = localStorage.getItem(expandedKey) !== 'false';
       const section = node('section', null, 'project-tree' + (project.selected ? ' selected' : ''));
@@ -1645,7 +1650,9 @@
       if (project.nameConflicts?.length) { const resolve = button(t('이름 충돌 해결'), () => resolveProjectName(project), 'new-thread'); resolve.disabled = workBusy; children.append(resolve); }
       if (project.available === false) { const bind = button(t(project.hasLocalFolder === false ? '로컬 폴더 연결' : '폴더 다시 연결'), () => pickFolder(project.key), 'new-thread'); bind.disabled = workBusy; children.append(bind); }
       if (project.bindings?.length > 1) { const choose = button(t('기본 로컬 폴더'), () => chooseProjectBinding(project), 'new-thread'); choose.disabled = workBusy; children.append(choose); }
-      for (const session of (state.sessions || []).filter(s => projectKeys(project).includes(s.workspaceKey))) children.append(sessionRow(session));
+      const keys = projectKeys(project);
+      const rows = keys.length === 1 ? byKey.get(keys[0]) || [] : (state.sessions || []).filter(s=>keys.includes(s.workspaceKey));
+      for (const session of rows) children.append(sessionRow(session));
       section.append(children); if (!expanded) section.classList.add('collapsed'); target.append(section);
     }
     if (!projects.length && !generalFolderAvailable()) target.append(button(t('작업 폴더 선택'), pickFolder, 'project-button'));
@@ -1733,14 +1740,19 @@
     $('changes-turn-diff').textContent = state.turnDiff || t('이 대화에 기록된 작업 diff가 없습니다.');
     if (selectedChange) $('change-restore').disabled = restoringChange || hunkApplying || !selectedChange.data.canRestore || projectWorkBusy() || state.permissions === 'read-only';
     updateHunkControls();
-    renderProjects();
+    // Streaming deltas rarely change navigation. Keep DOM nodes and focus intact.
+    const navKey = JSON.stringify([state.projects,state.sessions,state.threadId,state.workspace,projectWorkBusy(),L.language()]);
+    if (navKey !== sidebarKey) renderProjects();
     if ($('project-actions-dialog')?.open) $('project-actions').querySelectorAll('button').forEach(button => { button.disabled = button.projectBlocked(); });
     if ($('project-link-dialog')?.open) $('project-link-choices').querySelectorAll('button').forEach(button => { button.disabled = projectWorkBusy() || projectLinkPending; });
-    $('sessions').replaceChildren();
-    const projectWorkspaceKeys = new Set((state.projects || []).flatMap(projectKeys));
-    const sessionWorkspaceKey = session => session.workspaceKey || (typeof session.workspace === 'string' ? session.workspace : '');
-    for (const session of (state.sessions || []).filter(session => !projectWorkspaceKeys.has(sessionWorkspaceKey(session)))) $('sessions').append(sessionRow(session));
-    if (!state.sessions?.length) $('sessions').append(node('p', t('대화를 시작하면 여기에 표시됩니다.'), 'sidebar-empty'));
+    if (navKey !== sidebarKey) {
+      sidebarKey = navKey;
+      $('sessions').replaceChildren();
+      const projectWorkspaceKeys = new Set((state.projects || []).flatMap(projectKeys));
+      const sessionWorkspaceKey = session => session.workspaceKey || (typeof session.workspace === 'string' ? session.workspace : '');
+      for (const session of (state.sessions || []).filter(session => !projectWorkspaceKeys.has(sessionWorkspaceKey(session)))) $('sessions').append(sessionRow(session));
+      if (!state.sessions?.length) $('sessions').append(node('p', t('대화를 시작하면 여기에 표시됩니다.'), 'sidebar-empty'));
+    }
     const key = JSON.stringify(state.models);
     if (key !== modelKey) {
       modelKey = key; const value = draftOptions.model || $('model').value, choices = state.models.filter(m => (m.model || m.id) !== LEGACY_PRO_MODEL);
@@ -1759,6 +1771,7 @@
     drawMessages();
     agentUi?.render();renderProviderSettings();
     $('prompt').placeholder = agentUi?.grouped() ? t('모두에게 보내기 · @로 한 명만 부르기') : t('Codex에게 물어보기');
+    ensemble?.render();
     // A request can arrive while another conversation is visible. Once the
     // selected session is restored, show only that session's pending request.
     nextRequest();
@@ -2110,7 +2123,7 @@
     return buckets.filter(([, value]) => value && (value.primary || value.secondary)).flatMap(([key, value]) => [[t('기본'), value.primary], [t('보조'), value.secondary]].filter(([, window]) => window && Number.isFinite(window.usedPercent)).map(([label, window]) => {
       const remaining = Math.max(0, Math.min(100, 100 - window.usedPercent));
       const resetTime = usageTime(window.resetsAt);
-      return {label:(value.limitName || value.normalModelSlug || key) + ' · ' + label, used:window.usedPercent, remaining,
+      return {resetEpoch:window.resetsAt,label:(value.limitName || value.normalModelSlug || key) + ' · ' + label, used:window.usedPercent, remaining,
         duration:usageDuration(window.windowDurationMins), resetTime, reset:resetTime || t('초기화 시각 확인 불가'),
         text:t('사용 ') + window.usedPercent + t('% · 남은 ') + remaining + '% · ' + usageDuration(window.windowDurationMins) + t(' · 재설정 ') + (resetTime || t('초기화 시각 확인 불가'))};
     }));
@@ -2716,7 +2729,9 @@
     const value = $('prompt').value, text = value.trim();
     if ((!text && !draftContext.attachments.length) || sending || voiceStarting || voiceActive) return;
     if (!state.models.some(m => (m.model || m.id) === $('model').value)) { toast(t('모델 목록을 새로고침해 주세요.')); return; }
-    const queueKey=JSON.stringify([state.threadId||'',state.workspace?.key||'',text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
+    const team = ensemble?.options();
+    if (team && !immediate && !(state.busy && !groupBusy()) && !ensemble.canSend()) return;
+    const queueKey=JSON.stringify([team,state.threadId||'',state.workspace?.key||'',text,$('model').value,$('effort').value,!!draftOptions.fastMode,chatIconsEnabled]);
     const retryQueue=queueRequest?.key===queueKey;
     const queue=(groupBusy()||retryQueue)&&!immediate;
     if(immediate&&(!groupBusy()||!state.turnId||!state.agentRun?.active?.includes('codex'))){toast(t('진행 중인 Codex 작업이 없습니다.'));return;}
@@ -2727,7 +2742,7 @@
     closeComposerAddMenu(false);
     saveDraft(); updateSend(); scrollLatest();
     try {
-      await call(queue?'chat.queue.add':steer?'chat.steer':'chat.send',{text,expectedTurnId,expectedThreadId,workspaceKey,model:$('model').value,effort:$('effort').value,chatIconsEnabled,
+      await call(queue?'chat.queue.add':steer?'chat.steer':'chat.send',{text,...(team&&!steer?{team}:{}),expectedTurnId,expectedThreadId,workspaceKey,model:$('model').value,effort:$('effort').value,chatIconsEnabled,
         ...(queue?{queueId:queueRequest.id}:{}),...(immediate?{keepPeers:true}:{}),
         ...(!steer?{fastMode:!!fastTier()&&draftOptions.fastMode===true}:{}),
         attachments:submitted.context.attachments.map(x=>x.id),skills:submitted.context.skills,mentions:submitted.context.mentions});
@@ -3016,6 +3031,8 @@
   });
   const resetCreditPanel = $('reset-credits');
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, getCharacters:()=>characterState, characterIcon, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
+  ensemble = window.Ensemble?.init({getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
+    refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings});
   $('usage-limits').after(resetCreditPanel);
   viewportChanged();
   call('state').then(async initial => { render(initial); loadCharacterPacks(); recoverVoiceInput(); loadUpdates(); try { acceptPickedAttachments(await call('attachments.recover'), ''); } catch {} }).catch(e => toast(e.message));
