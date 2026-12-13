@@ -42,6 +42,9 @@
       renderAccounts(); return providerCheck;
     }
     const setAgents = changes => call('chat.agents.set', {agents:changes});
+    // A refused change (an agent still answering, live voice on, ...) must say why;
+    // otherwise the next render quietly puts the old model back in the select.
+    const changeAgent = changes => setAgents(changes).catch(error => { toast(error.message); panelSignature = ''; renderPanel(); });
 
     // ---- Selects ------------------------------------------------------------------
     function select(options, value, label) {
@@ -146,17 +149,17 @@
       if (!supported) approvalOptions.unshift({id:'', label:t('승인 방식 선택')});
       const approval = select(approvalOptions, supported ? approvalValue : '', agent.name + ' ' + t('승인 방식'));
       approval.disabled = agent.mode !== 'write';
-      approval.onchange = () => { if (approval.value) return setAgents([{id:agent.id, approvalMode:approval.value}]); };
+      approval.onchange = () => { if (approval.value) return changeAgent([{id:agent.id, approvalMode:approval.value}]); };
       model.onchange = () => {
         const next = available.find(m => m.id === model.value), levels = next?.efforts || [];
-        return setAgents([{id:agent.id, model:model.value, effort:levels.includes(agent.effort) ? agent.effort : levels.includes(next?.defaultEffort) ? next.defaultEffort : levels[0] || ''}]);
+        return changeAgent([{id:agent.id, model:model.value, effort:levels.includes(agent.effort) ? agent.effort : levels.includes(next?.defaultEffort) ? next.defaultEffort : levels[0] || ''}]);
       };
-      effort.onchange = () => setAgents([{id:agent.id, effort:effort.value}]);
-      mode.onchange = () => { approval.disabled = mode.value !== 'write'; return setAgents([{id:agent.id, mode:mode.value}]); };
+      effort.onchange = () => changeAgent([{id:agent.id, effort:effort.value}]);
+      mode.onchange = () => { approval.disabled = mode.value !== 'write'; return changeAgent([{id:agent.id, mode:mode.value}]); };
       const remove = btn(t('대화에서 내보내기'), () => setAgents([{id:agent.id, enabled:false}]), 'secondary-button agent-remove');
       const packs = (getCharacters()?.packs || []).filter(p => p.valid !== false && p.id !== 'builtin');
       const character = select([{id:'', label:t('기본 캐릭터')}, ...packs.map(p => ({id:p.id, label:p.name || p.id}))], packs.some(p=>p.id===agent.character) ? agent.character : '', agent.name + ' ' + t('캐릭터'));
-      character.onchange = () => setAgents([{id:agent.id, character:character.value}]);
+      character.onchange = () => changeAgent([{id:agent.id, character:character.value}]);
       box.append(field(t('모델'),model));
       if(agent.alias)box.append(el('small','@'+agent.alias,'muted'));
       if(agent.id!=='local')box.append(field(t('추론'),effort),field(t('권한'),mode),field(t('승인 방식'),approval));
