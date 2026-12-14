@@ -109,6 +109,8 @@ public class DesktopLiveTest {
             });
             reader.setDaemon(true); reader.start();
 
+            // What the page does on load; engine events only reach an attached page.
+            call("desktop.ready", new JSONObject(), 60);
             System.out.println("devtools: " + call("devtools.check", new JSONObject(), 120));
             call("runtime.start", new JSONObject(), 120);
             JSONObject state = null;
