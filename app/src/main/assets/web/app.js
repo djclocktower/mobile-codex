@@ -684,19 +684,60 @@
       if (result.status) drawUpdates(result);
     } finally { updateRequestPending = false; drawUpdates(updateState); }
   }
+  const picturePath=/\.(png|jpe?g|webp|gif|bmp|heic|heif|avif|svg)$/i;
+  const deliverable=/\.(pdf|docx|xlsx|pptx|zip|stp|step|glb|obj|stl|dxf|mp4|webm|mov|mp3|wav)$/i;
+  function outputReference(value) {
+    return C.localFileReference(value.replace(/^<(.+)>$/,'$1').replace(/^sandbox:(?=\/)/,''));
+  }
+  async function saveOutput(path,scope=queueScope()) {
+    const file=await call('outputs.prepare',{path,...scope});
+    if (scope.workspaceKey!==queueScope().workspaceKey || scope.expectedThreadId!==queueScope().expectedThreadId) return;
+    return call('attachments.export',{id:file.id});
+  }
+  function picture(path,scope=queueScope()) {
+    const key=JSON.stringify([scope,path]);
+    if(!imageReads.has(key)){
+      const request=call('images.read',{path,...scope}).then(a=>a.svg?{...a,outputPath:path,scope}:a)
+        .finally(()=>imageReads.delete(key));
+      imageReads.set(key,request);
+    }
+    return imageReads.get(key);
+  }
+  function validPicture(a) {
+    return C.safeImageUrl(a.url)||(a.svg===true && a.outputPath && /^data:image\/svg\+xml;base64,[a-zA-Z0-9+/]+=*$/.test(a.url));
+  }
+  function savePicture(a) {
+    return a.svg?saveOutput(a.outputPath,a.scope):call('images.export',{id:a.id,name:a.name});
+  }
+  function outputButton(path,label) {
+    const scope=queueScope(),download=/^(download|save)\b/i.test(label);
+    const link=button(label,async()=>{
+      if(download||!picturePath.test(path))return saveOutput(path,scope);
+      const a=await picture(path,scope);
+      if(link.isConnected)previewImage(a);
+    },'inline-link local-file-link output-link');
+    link.title=path;return link;
+  }
   function inline(target,text) {
     const pattern = /(`+)([^`\n]+?)\1|\*\*([^*\n]+)\*\*|\[([^\]\r\n]+)\]\((<[^>\r\n]+>|[^)\r\n]+)\)|~~([^~\n]+)~~|(?<!\*)\*([^*\n]+)\*(?!\*)|(?<![\w_])_([^_\n]+)_(?![\w_])/g;
     let position=0;
     for(const m of text.matchAll(pattern)){
       target.append(document.createTextNode(text.slice(position,m.index)));
-      if(m[2]!=null)target.append(node('code',m[2]));
+      if(m[2]!=null){
+        const ref=outputReference(m[2]);
+        if(ref&&!ref.line&&(picturePath.test(ref.path)||deliverable.test(ref.path)))target.append(outputButton(ref.path,m[2]));
+        else target.append(node('code',m[2]));
+      }
       else if(m[3]!=null)target.append(node('strong',m[3]));
       else if(m[4]!=null&&m[5]!=null){
         const dest=m[5].trim();
-        const local=C.localFileReference(dest);
+        const local=outputReference(dest);
         if(/^https?:\/\/[^\s]+$/i.test(dest)){
           const link=button(m[4],()=>call('ui.openLink',{url:dest}),'inline-link');
           link.title=dest;target.append(link);
+        } else if(local&&!local.line&&(picturePath.test(local.path)||/^\/(tmp|mnt\/data|workspace)\//.test(local.path)
+            ||/^(download|save)\b/i.test(m[4])||deliverable.test(local.path)&&!(/\.(pdf|xlsx)$/i.test(local.path)&&ensemble))){
+          target.append(outputButton(local.path,m[4]));
         } else if(local){
           const scope=fileContext(),thread=state.threadId||'';
           const link=button(m[4],()=>openLocalLink(local,scope,thread),'inline-link local-file-link');
@@ -710,7 +751,7 @@
   }
   function imageCard(attachment, label = '', gallery = [attachment], group = null) {
     const figure = node('figure', null, 'image-card');
-    if (!C.safeImageUrl(attachment.url)) { figure.append(node('p', t('Cannot read the image URL.'), 'muted')); return figure; }
+    if (!validPicture(attachment)) { figure.append(node('p', t('Cannot read the image URL.'), 'muted')); return figure; }
     const open = button('', () => previewImage(attachment, gallery, group), 'image-open');
     open.setAttribute('aria-label', (label || attachment.name || t('Generated image')) + t(' enlarge'));
     const img = node('img'); img.src = attachment.url; img.alt = label || attachment.name || t('Generated image'); img.loading = 'lazy'; img.decoding = 'async';
@@ -720,18 +761,18 @@
     img.addEventListener('error', () => { error.hidden = false; });
     open.append(img); figure.append(open, error);
     const caption = node('figcaption'); caption.append(node('span', attachment.name || label || t('Image')));
-    if (attachment.id) caption.append(button(t('Save'), () => call('images.export', {id:attachment.id, name:attachment.name})));
+    if (attachment.id||attachment.svg) caption.append(button(t('Save'), () => savePicture(attachment)));
     figure.append(caption); return figure;
   }
   function previewImage(attachment, gallery = [attachment], group = null) {
-    if (!C.safeImageUrl(attachment.url)) return;
-    viewerImages = gallery.filter(a => a && C.safeImageUrl(a.url)); viewerIndex = Math.max(0, viewerImages.indexOf(attachment)); viewerGroup = group;
+    if (!validPicture(attachment)) return;
+    viewerImages = gallery.filter(a => a && validPicture(a)); viewerIndex = Math.max(0, viewerImages.indexOf(attachment)); viewerGroup = group;
     updateViewer(); show('image-dialog');
   }
   function updateViewer(reset = true) {
     const attachment = viewerImages[viewerIndex]; if (!attachment) return; openedImage = attachment;
     $('image-title').textContent = attachment.name || t('Image'); $('image-preview').src = attachment.url;
-    $('image-preview').alt = attachment.name || t('Image'); $('image-save').hidden = !attachment.id;
+    $('image-preview').alt = attachment.name || t('Image'); $('image-save').hidden = !(attachment.id||attachment.svg);
     $('image-counter').textContent = (viewerIndex + 1) + ' / ' + viewerImages.length;
     $('image-navigation').hidden = viewerImages.length < 2;
     $('image-prev').disabled = viewerIndex === 0; $('image-next').disabled = viewerIndex === viewerImages.length - 1;
@@ -770,19 +811,18 @@
     return wrap;
   }
   function imageReference(target, path, label) {
-    if (!C.localImagePath(path)) { target.append(node('span', label || path)); return; }
+    const ref=outputReference(path);
+    if (!ref||ref.line||!C.localImagePath(path)) { target.append(node('span', label || path)); return; }
     let gallery = target.lastElementChild;
     if (!gallery?.classList.contains('markdown-gallery')) { gallery = node('div', null, 'image-gallery markdown-gallery'); gallery.attachments = []; target.append(gallery); }
     const index = gallery.attachments.length; gallery.attachments.push(null); gallery.classList.toggle('multiple', gallery.attachments.length > 1);
     const placeholder = node('div', t('Loading image…'), 'image-placeholder'); gallery.append(placeholder);
-    const key = (state.workspace.key || state.cwd || '') + '\n' + path;
-    if (!imageReads.has(key)) {
-      const request = call('images.read', {path}); imageReads.set(key, request);
-      request.catch(() => imageReads.delete(key));
-    }
-    imageReads.get(key).then(attachment => {
+    const scope=queueScope();
+    picture(ref.path,scope).then(attachment => {
       if (placeholder.isConnected) { gallery.attachments[index] = attachment; placeholder.replaceWith(imageCard(attachment, label, gallery.attachments)); }
-    }).catch(e => { if (placeholder.isConnected) placeholder.textContent = t('Could not load the image: ') + e.message; });
+    }).catch(e => { if (placeholder.isConnected) {
+        placeholder.replaceChildren(node('p',e.message),button(t('Save original'),()=>saveOutput(ref.path,scope)));
+      } });
   }
   async function copyText(text, btn, normalText = t('Copy'), copiedText = t('Copied!')) {
     const finish = () => {
@@ -2748,7 +2788,7 @@
     const pickerObserver = new ResizeObserver(sizeModelPicker);
     ['reasoning-panel', 'model-panel', 'composer'].forEach(id => pickerObserver.observe($(id)));
   }
-  on('image-save', () => openedImage && call('images.export', {id:openedImage.id, name:openedImage.name}));
+  on('image-save', () => openedImage && savePicture(openedImage));
   on('image-zoom', () => { const zoomed = $('image-stage').classList.toggle('zoomed'); $('image-zoom').setAttribute('aria-pressed', String(zoomed)); });
   on('image-prev', () => changeImage(-1)); on('image-next', () => changeImage(1));
   let imageTouch = null;
@@ -2942,7 +2982,7 @@
   });
   const resetCreditPanel = $('reset-credits');
   agentUi = window.MobileCodexAgents?.init({call, getState:()=>state, toast, show, close, closeAddMenu:()=>closeComposerAddMenu(false), closeFilePanel:()=>setFilePanelOpen(false), openAccounts:openAccountSettings, usageGauge, usageTime, agentAvatar, openLinuxSettings:()=>{ensureLinuxUi();selectSettingsTab('tools');show('settings-dialog');refreshLinuxStatus();$('linux-environment-card')?.scrollIntoView({block:'start'});}});
-  ensemble = window.Ensemble?.init({call,openFile,prose,startLogin,renderState:render,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
+  ensemble = window.Ensemble?.init({call,openFile,picture,saveOutput,prose,startLogin,renderState:render,getState:()=>state, agentUi, show, close, toast, copyText, selectProject, newChat, usageRows,
     refresh:async()=>{await Promise.all([loadUsage(),agentUi.refreshProviders(true)]);},openAccountSettings,
     linuxChanged:value=>{state.linux=linuxStatus(value);linuxStatusError='';renderDevtools();renderLinux();}});
   $('usage-limits').after(resetCreditPanel);

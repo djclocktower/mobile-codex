@@ -241,6 +241,38 @@ public class AgentEngineTest {
     void agentEvent(String id,String kind,JSONObject data)throws Exception{
         data.put("runId",launch(id).getString("runId")).put("kind",kind);event(data);
     }
+    void ensembleChat(String text)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("team.access.set",obj("enabled",true));
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+        call("chat.send",obj("text",text,"model","gpt-test","team",obj("mode","chat","budget",6)));
+    }
+    @Test public void blueprintHasOneMakerWhoReceivesBothReviews()throws Exception{
+        ensembleChat("Design a simple wrench blueprint");
+        assertEquals(0,turns().size());
+        assertEquals("read",launch("claude").getString("mode"));
+        assertEquals("read",launch("gemini").getString("mode"));
+        agentEvent("claude","final",obj("text","jaw note","sessionId","c"));
+        assertEquals(0,turns().size());
+        agentEvent("gemini","final",obj("text","width note","sessionId","g"));
+        assertEquals(1,turns().size());
+        String input=turns().get(0).getJSONArray("input").toString();
+        assertTrue(input.contains("jaw note")&&input.contains("width note")&&input.contains("Design a simple wrench blueprint"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","result","text","Made one.")));
+        completeCodex("completed");
+        assertFalse(call("state",obj()).getBoolean("busy"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void mentionsCannotCallAnAlreadyScheduledTeammateAgain()throws Exception{
+        ensembleChat("Hello gentlemen");
+        assertEquals(1,turns().size());
+        completeCodex("completed");
+        agentEvent("claude","final",obj("text","Hi! Claude here, and @codex is with us too.","sessionId","c"));
+        agentEvent("gemini","final",obj("text","@codex please respond","sessionId","g"));
+        assertEquals(1,turns().size());
+        assertFalse(call("state",obj()).getBoolean("busy"));
+    }
     void managed(String mode)throws Exception{
         field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));

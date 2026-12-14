@@ -1867,3 +1867,21 @@ test('new-chat model defaults are independent of existing session settings',asyn
  w.mobileCodexEvent('state',{...snapshot,threadId:'old-chat',models,sessionModel:'old',sessionEffort:'low',providerDefaults:defaults});
  assert.equal(d.getElementById('model').value,'old');assert.equal(d.getElementById('effort').value,'low');
 });
+
+test('shared drawings preview as images and original sandbox downloads use Android export',async()=>{
+ const {w,snapshot,calls}=setup({
+  'images.read':()=>({name:'wrench.svg',svg:true,url:'data:image/svg+xml;base64,PHN2Zy8+'}),
+  'outputs.prepare':()=>({id:'saved',name:'wrench.svg'}),'attachments.export':()=>({ok:true})
+ });await tick();
+ w.mobileCodexEvent('state',{...snapshot,workspace:{key:'p',available:true},messages:[{id:'drawing',role:'assistant',
+  text:'![Plan](sandbox:/mnt/data/wrench.svg)\n\n[Download editable SVG](sandbox:/mnt/data/wrench.svg) or `wrench_blueprint.svg` [bad](sandbox:/tmp/../secret.svg)'}]});
+ await tick();const d=w.document;
+ assert.ok(d.querySelector('#messages img').src.startsWith('data:image/svg+xml;base64,'));
+ const links=d.querySelectorAll('.output-link');assert.equal(links.length,2);
+ links[0].click();await tick();await tick();
+ assert.deepEqual(calls.find(c=>c.action==='outputs.prepare').args,{path:'/mnt/data/wrench.svg',workspaceKey:'p',expectedThreadId:'t'});
+ assert.equal(calls.find(c=>c.action==='attachments.export').args.id,'saved');
+ links[1].click();await tick();await tick();
+ assert.equal(calls.filter(c=>c.action==='images.read').at(-1).args.path,'wrench_blueprint.svg');
+ assert.equal(d.getElementById('image-save').hidden,false);
+});

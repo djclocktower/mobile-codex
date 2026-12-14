@@ -2,7 +2,7 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.8** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.9** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
 
@@ -13,6 +13,12 @@ Open **⋯** to switch between General chat and Code mode, start a new chat, con
 **Full tool access is on by default in all chats.** Codex, Claude and Gemini can change or delete files, run commands and use phone controls you have enabled without asking for each action. Commands can reach beyond the project within Android’s app permissions. General chat uses the app’s own workspace. File and phone tools use the existing Android bridge. Claude and Gemini can search and retrieve web pages when their providers support it. Local models stay chat-only.
 
 To restore individual settings, stop active work and turn off **⋯ → Full tool access**. Check existing approvals under **More tools → Access** and tap the avatars for each participant’s settings. Any previously selected individual permissions still apply. The switch persists across restarts. Changes to the team or its permissions may pause scheduled tasks until reviewed. The participant history lists recent mobile tool requests by name without arguments or results.
+
+## Team replies and files
+
+In Chat, each participant gets at most one turn per message. Ordinary conversation runs in parallel. Common English creation requests and Code mode use a shared workflow when Codex and teammates are addressed together. Teammates give read-only input and Codex creates the result. To apply this to every group message, enable **⋯ → Workflow → Always work together in Chat**. Mention one agent to ask it directly. Explicit review and debate workflows retain their own rounds.
+
+Open a drawing in chat to preview it or tap a download link to save the original through Android. The viewer can resolve existing Linux output paths, but temporary files may disappear. Ask for project files with relative links for lasting access.
 
 ## First run
 

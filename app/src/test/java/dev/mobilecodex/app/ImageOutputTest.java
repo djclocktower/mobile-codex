@@ -21,6 +21,31 @@ import static org.junit.Assert.*;
 @Config(sdk = 29, application = Application.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ImageOutputTest {
+    @Test public void guestAndProjectFilesArePreviewableAndExportable() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        DocumentStore docs=new DocumentStore(app);
+        GeneratedFiles files=new GeneratedFiles(app,docs);
+        ImageStore images=new ImageStore(app);
+        File dir=new File(app.getFilesDir(),"linux/rootfs/mnt/data");
+        assertTrue(dir.mkdirs()||dir.isDirectory());
+        byte[] fixture=png(0xffff0000);
+        java.nio.file.Files.write(new File(dir,"wrench_reviewed.png").toPath(),fixture);
+        String path=GeneratedFiles.path("sandbox:/mnt/data/wrench_reviewed.png");
+        assertEquals(8,files.image(path,images).getInt("width"));
+        File svg=new File(docs.directDirectory(),"drawing.svg");
+        byte[] original="<svg xmlns='http://www.w3.org/2000/svg'/>".getBytes();
+        java.nio.file.Files.write(svg.toPath(),original);
+        JSONObject vector=files.image("/workspace/drawing.svg",images);
+        assertTrue(vector.getString("url").startsWith("data:image/svg+xml;base64,"));
+        AttachmentStore store=new AttachmentStore(app,images);
+        JSONObject output=files.prepare("/mnt/data/drawing.svg",store);
+        assertArrayEquals(original,java.nio.file.Files.readAllBytes(new File(store.get(output.getString("id")).getString("path")).toPath()));
+        java.nio.file.Files.createSymbolicLink(new File(dir,"alias.svg").toPath(),svg.toPath());
+        for(String blocked:new String[]{"/mnt/data/alias.svg","/mnt/data/../private.png","/tmp/.hidden.png","/etc/passwd",svg.getParent()+"/../private.png","https://example.com/img.jpg"}){
+            try(InputStream ignored=files.open(blocked)){fail(blocked);}
+            catch(IOException|IllegalArgumentException expected){}
+        }
+    }
     private byte[] png(int color) {
         // Static PNG fixtures generated independently of Android's encoder.
         String data = switch (color) {

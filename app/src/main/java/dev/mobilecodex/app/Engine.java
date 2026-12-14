@@ -1565,7 +1565,13 @@ public final class Engine {
                         requireChatScope(args); reply.complete(documents.localLink(args.getString("path")),null);
                     }
                     case "files.mention" -> { requireFileScope(args); reply.complete(documents.mention(args.getString("path"), attachments), null); }
-                    case "images.read" -> { requireFileScope(args); reply.complete(readImage(args.getString("path")), null); }
+                    case "outputs.prepare" -> {
+                        requireScope(args);
+                        if(!args.has("expectedThreadId"))throw new IOException("Missing conversation.");
+                        requireChatScope(args);
+                        reply.complete(new GeneratedFiles(context,documents).prepare(GeneratedFiles.path(args.getString("path")),attachments),null);
+                    }
+                    case "images.read" -> { requireChatScope(args); reply.complete(readImage(args.getString("path")), null); }
                     case "files.mutate" -> { requireFileScope(args); mutate(args.getString("operation"), args.getJSONObject("arguments"), true, reply); }
                     case "recovery.list" -> reply.complete(obj("entries", documents.recoveryList()), null);
                     case "recovery.preview" -> { requireScope(args); reply.complete(documents.previewRecovery(args.getString("id")), null); }
@@ -2154,7 +2160,7 @@ public final class Engine {
     }
     private String workspaceInstructions(String model) {
         JSONObject workspace = documents.workspace();
-        return ToolCatalog.INSTRUCTIONS + " In everyday conversation answer naturally. Keep setup details, team mechanics and tool permissions out of replies unless relevant. Selected Android folder: " + workspace.optString("name", "none")
+        return ToolCatalog.INSTRUCTIONS + AgentGroup.FILES + " In everyday conversation answer naturally. Keep setup details, team mechanics and tool permissions out of replies unless relevant. Selected Android folder: " + workspace.optString("name", "none")
             + ". Folder available: " + workspace.optBoolean("available") + ". Direct shell access to that folder: "
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
@@ -2954,7 +2960,7 @@ public final class Engine {
         }
         TeamPlan plan = new TeamPlan(team, AgentGroup.participants(active == null ? obj("agents",draftAgents) : active));
         if (plan.fixed() && (policy != null || consultPro)) throw new IOException("Use Chat for a delegated or Pro turn.");
-        if (!plan.managed() && !plan.instruction("codex").isEmpty()) input = prepend(input,plan.instruction("codex"));
+
         String actualModel = resolvedModel(model);
         // A supplied value applies to this new turn only. Omission deliberately
         // preserves legacy inheritance and does not alter a session preference.
@@ -2988,6 +2994,8 @@ public final class Engine {
         if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
         List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
         boolean structured=(attachmentIds!=null&&attachmentIds.length()>0)||(skills!=null&&skills.length()>0)||(mentions!=null&&mentions.length()>0);
+        if(policy==null&&!consultPro)plan.coordinate(text,targets);
+        if (!plan.managed() && !plan.instruction("codex").isEmpty()) input = prepend(input,plan.instruction("codex"));
         JSONObject credits=null;
         if(plan.auto()){
             if(structured)targets=List.of("codex");
@@ -2997,7 +3005,7 @@ public final class Engine {
             }
         }
         if (plan.managed()) {
-            if(structured&&!plan.batch().contains("codex"))throw new IOException("Choose Codex as lead to include structured inputs.");
+            if(structured&&!plan.shared()&&!plan.batch().contains("codex"))throw new IOException("Choose Codex as lead to include structured inputs.");
             targets = plan.batch();
         }
         if(team!=null&&team.has("budget")&&targets.size()>team.optInt("budget"))throw new IOException("Raise the call budget or mention fewer agents.");
@@ -3008,7 +3016,7 @@ public final class Engine {
         boolean quotaEnabled=!plan.managed()&&plan.settings.optBoolean("fallback",quotaPolicy.optBoolean("enabled"))&&AgentGroup.grouped(owner)&&!consultPro
             &&(attachmentIds==null||attachmentIds.length()==0)&&(skills==null||skills.length()==0)&&(mentions==null||mentions.length()==0);
         if ((plan.settings.has("budget")&&!consultPro)||plan.fixed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
-            JSONArray initialInput=targets.contains(AgentGroup.CODEX)?
+            JSONArray initialInput=(plan.shared()||targets.contains(AgentGroup.CODEX))?
                 (AgentGroup.grouped(owner)?prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):input):null;
             if(initialInput!=null&&!AgentGroup.grouped(owner)&&owner.optBoolean("forkContextPending")){
                 JSONArray past=owner.getJSONArray("messages");
@@ -3479,19 +3487,15 @@ public final class Engine {
         }
     }
     private JSONObject readImage(String path) throws Exception {
-        if (path.startsWith("sandbox:")) path = path.substring("sandbox:".length());
-        if (path.startsWith("file://")) path = android.net.Uri.parse(path).getPath();
-        if (path == null || path.isBlank()) throw new IOException(t("No image path provided."));
-        File file = new File(path);
-        if (file.isAbsolute()) return images.importFile(file);
-        if (documents.workspace().optBoolean("selected")) return documents.image(path, images);
-        return images.importFile(new File(projectDirectory(), path));
+        return new GeneratedFiles(context,documents).image(GeneratedFiles.path(path),images);
     }
     private boolean recordImages(JSONObject item, boolean completed, String group) throws Exception {
         String type = item.optString("type");
         // Observation screenshots are tool context, not generated artwork for the persistent gallery.
         if (type.equals("dynamicToolCall") && (item.optString("tool").startsWith("mobile_phone_") || item.optString("name").startsWith("mobile_phone_"))) return false;
         boolean generation = type.equals("imageGeneration"), view = type.equals("imageView");
+        // Temporary inspection renders are internal checks. Final links still open on demand.
+        if(view && (item.optString("path").startsWith("/tmp/") || item.optString("path").toLowerCase(Locale.ROOT).endsWith(".svg")))return true;
         JSONArray outputs = null;
         if (type.equals("mcpToolCall") && item.optJSONObject("result") != null) outputs = item.getJSONObject("result").optJSONArray("content");
         if (type.equals("dynamicToolCall")) outputs = item.optJSONArray("contentItems");
@@ -3515,7 +3519,7 @@ public final class Engine {
                     throw new IOException(t("Image generation failed. ") + (item.optJSONObject("failure") != null && "usageLimitExceeded".equals(item.getJSONObject("failure").optString("type")) ? t("Check your image usage limit.") : t("Please try again.")));
                 String path = item.optString("savedPath", ""), result = item.optString("result", "");
                 if (!path.isEmpty()) {
-                    try { attachments.put(images.importFile(new File(path))); }
+                    try { attachments.put(GeneratedFiles.guest(path) ? readImage(path) : images.importFile(new File(path))); }
                     catch (Exception e) { if (result.isEmpty()) throw e; attachments.put(images.importBase64(result, "")); }
                 } else if (!result.isEmpty()) attachments.put(images.importBase64(result, ""));
                 else throw new IOException(t("No image file in the result. Please generate it again."));
@@ -4287,10 +4291,12 @@ public final class Engine {
     }
     private void queueFollowUps(GroupRun run, JSONObject session, String text, String self) {
         if (run.plan.fixed()||run.plan.truncated) return;
-        if(run.plan.settings.has("budget")&&!AgentGroup.followUps(text,session,self).isEmpty()&&run.plan.repeated(self,text))return;
-        // Coalesce only pending calls; a new completed reply can call the same peer again.
+        List<String> requests=AgentGroup.followUps(text,session,self);
+        if(run.plan.settings.has("budget")&&!requests.isEmpty()&&run.plan.repeated(self,text))return;
+        // Regular Ensemble chat gives each participant one turn per user message.
         if(run.delegationUsed&&self.equals(run.delegatedTarget))return; // no delegated chain
-        for (String next : AgentGroup.followUps(text, session, self)) {
+        for (String next : requests) {
+            if(run.plan.settings.has("budget")&&(run.attempted.contains(next)||run.queue.contains(next)))continue;
             if(run.delegationUsed&&(next.equals(run.delegatedSource)||next.equals(run.delegatedTarget)))continue;
             if(run.pendingHandoff!=null&&(next.equals(run.pendingHandoff.source())||next.equals(run.pendingHandoff.target())))continue;
             run.queue.add(next);
@@ -4332,7 +4338,7 @@ public final class Engine {
         // so they receive all the preceding answers rather than a partial stream.
         if (!run.initialDispatch) {
             if (run.codexRunning || !run.active.isEmpty()) { updateGroupCurrent(run); publish(); return; }
-            if (run.plan.managed() && run.queue.isEmpty() && !run.failed && run.plan.advance()) {
+            if (run.plan.managed() && run.queue.isEmpty() && (!run.failed || run.plan.advising()) && run.plan.advance()) {
                 run.queue.addAll(run.plan.batch());
                 for (String next : run.queue) run.queueCallers.put(next, Set.of("ensemble"));
             }
@@ -4383,7 +4389,7 @@ public final class Engine {
         checkpoint(run,"running");
         updateGroupCurrent(run);
         if (!run.codexRunning && run.active.isEmpty()) {
-            if (run.queue.isEmpty()) finishGroup(run);
+            if (run.queue.isEmpty()&&!run.plan.advising()) finishGroup(run);
             else advanceGroup(run);
         } else { persist(); publish(); }
     }
@@ -4405,6 +4411,12 @@ public final class Engine {
             String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\nAnother participant called Codex. Continue the chat above and reply.";
             JSONArray initial=run.initialCodexInput;run.initialCodexInput=null;
             JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
+            if(run.plan.shared()&&initial!=null){
+                int from=run.context.length();
+                while(from>0&&!"user".equals(run.context.optJSONObject(from-1).optString("role")))from--;
+                String notes=AgentGroup.transcript(run.context,from,run.context.length(),Set.of(),32000);
+                if(!notes.isEmpty())turnInput=prepend(turnInput,"Teammate input for this request (reference only):\n"+notes);
+            }
             if (run.plan.managed() || (initial == null && !run.plan.instruction("codex").isEmpty()))
                 turnInput = prepend(turnInput,run.plan.instruction("codex"));
             String notes=memory(run.plan,"codex");
@@ -4445,6 +4457,11 @@ public final class Engine {
     }
     private void startAgent(GroupRun run, JSONObject owner, JSONObject storedMember, JSONArray callers) {
         JSONObject member = effectiveMember(storedMember);
+        // Enforce one writer even if a reviewer ignores its role.
+        if(run.plan.advising()&&"write".equals(member.optString("mode"))){
+            try{member=new JSONObject(member.toString()).put("mode","read").put("approvalMode","ask");}
+            catch(JSONException e){throw new IllegalStateException(e);}
+        }
         String id = member.optString("id"), mode = member.optString("mode", "chat"), key = owner.optString("workspaceKey");
         JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(owner,id),
             "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);

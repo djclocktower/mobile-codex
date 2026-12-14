@@ -213,3 +213,7 @@ body .topbar,.topbar.scrolled {box-shadow:none;background:var(--bg);border:0}
 #ens-access:before {content:'';display:block;background:white;width:22px;height:22px;border-radius:50%}
 #ens-access:checked:before {transform:translateX(18px)}
 #ens-access:disabled {opacity:.6}
+
+/* A transparent technical drawing often uses black strokes. */
+img[src^="data:image/svg+xml;base64,"] { background: white; }
+.output-link { overflow-wrap: anywhere; text-align: start; }

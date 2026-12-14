@@ -18,6 +18,7 @@ final class AgentGroup {
     /** Invitable agents: member id, provider id, display name. */
     static final List<String[]> AGENTS = List.of(new String[]{"claude", "claude", "Claude"}, new String[]{"gemini", "agy", "Gemini"}, new String[]{"local", "local", "Local"});
     static final Set<String> MODES = Set.of("chat", "read", "write");
+    static final String FILES = " For files, use the shared working directory and relative paths. Verify each file exists before linking it as [Download name](./name.ext). For images also use ![Preview](./name.png). Never link to /tmp, /mnt/data or sandbox: paths.";
     static final int MAX_CONTEXT = 160000;
     private static final Map<String, List<String>> ALIASES = Map.of(
         CODEX, List.of("codex"),
@@ -209,14 +210,22 @@ final class AgentGroup {
             JSONObject m = messages.optJSONObject(i);
             if (m != null && id.equals(m.optString("agent"))) known.add(m.optString("id"));
         }
-        String body = transcript(messages, from, messages.length(), known, MAX_CONTEXT - header.length());
-        return header + body;
+        if(mode.equals("write"))header+=FILES+"\n\n";
+        return header+transcript(messages,from,messages.length(),known,MAX_CONTEXT-header.length());
     }
     /** The agent ids an AI reply asks to hear from next. */
     static List<String> followUps(String text, JSONObject session, String self) {
         List<String> out = new ArrayList<>();
         if("local".equals(self))return out; // chat-only local output cannot auto-invoke a privileged peer
-        for (String id : mentions(text, session)) if (!id.equals(self)) out.add(id);
+        // A reference like "and @codex is here" is not a request.
+        String source=mask(text).trim();
+        if(source.matches("@[\\p{L}\\p{N}_-]+")) {
+            for(String id:mentions(source,session))if(!id.equals(self))out.add(id);
+            return out;
+        }
+        Matcher handoff=Pattern.compile("(?iu)(?<![\\w.])(?:@[\\p{L}\\p{N}_-]+[, :\\t]*){1,8}(?=(?:please|can you|could you|would you|design|create|make|write|draw|build|check|review|verify|help|call|again|continue|take|re-review|respond|answer|execute|finish|handle|compare|explain|do you|what do you)\\b)").matcher(source);
+        while(handoff.find())for(String id:mentions(handoff.group(),session))
+            if(!id.equals(self)&&!out.contains(id))out.add(id);
         return out;
     }
     static JSONObject newAgent(String id, String model, String effort, String mode) throws Exception {

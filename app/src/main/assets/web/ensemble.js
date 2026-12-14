@@ -15,7 +15,7 @@
   const statusLabels={draft:'Draft',queued:'Scheduled',running:'Running',paused:'Paused',failed:'Failed',stopped:'Stopped',interrupted:'Interrupted',limited:'Stopped at a limit',completed:'Completed'};
   const repeatLabels={60:'Every hour',1440:'Every day',10080:'Every week'};
   const modes={
-    chat:['Chat','Everyone answers, or mention one agent. Follow-ups count toward the call limit.'],
+    chat:['Chat','One reply per agent. For creation requests the team advises and Codex delivers one result. Mention a single agent to work solo.'],
     auto:['Auto','Route one plain request at a time using the split above, access and reported limits.'],
     hierarchy:['Hierarchy','A lead delegates, one teammate breaks work into subtasks, then peers execute in parallel.'],
     blind:['Blind review','Independent answers use the same starting context before the lead compares them.'],
@@ -26,7 +26,7 @@
     review:['Peer review','The lead drafts, teammates critique independently, then the lead revises.'],
     consensus:['Consensus','Everyone proposes a solution and compares findings. The lead summarizes agreement and dissent.']
   };
-  function init({call,openFile,prose,startLogin,renderState,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings,linuxChanged}) {
+  function init({call,openFile,picture,saveOutput,prose,startLogin,renderState,getState,agentUi,show,close,toast,copyText,selectProject,newChat,usageRows,refresh,openAccountSettings,linuxChanged}) {
     const sheet=$('ens-sheet'), dialog=$('ensemble-dialog');
     let page='', scope='', prefs, signature='', modelKey='', refreshing=false, runningThread='', redirecting=false, announced='';
     const peers=()=>agentUi?.agents()||[];
@@ -159,6 +159,7 @@
         action('60 / 20 / 20',()=>{set({weights:{claude:60,codex:20,gemini:20}});open('mode');}));
       sheet.append(shortcuts,heading('Limits for each run'),range('Call budget','budget',1,20,' calls'),range('Stop at reported usage','ceiling',1,100,'%'),
         range('Warn at','warn',1,100,'%'),hint('One call starts one agent turn. A single turn can cross the stop. If usage is stale or unavailable, only the call cap applies. Recurring tasks get a new budget each run.'),
+        toggle('Always work together in Chat',prefs.together,v=>set({together:v})),
         toggle('Allow one quota fallback in Chat or Auto',prefs.fallback,v=>set({fallback:v})),
         select('Effort profile',[['balanced','Manual'],['economy','Economy'],['speed','Performance'],['deep','Max intelligence']],prefs.profile,v=>set({profile:v})),
         select('Workflow lead',roster().filter(a=>a.id!=='local').map(a=>[a.id,a.name]),prefs.leader,v=>set({leader:v})),
@@ -389,8 +390,16 @@
       page='preview';const token=++generation;
       $('ens-heading').textContent='Preview';show(dialog.id);
       const back=action('Project files',()=>open('files'));
+      const scope=bind(),save=action('Save a copy',()=>saveOutput(path,scope));
       sheet.replaceChildren(back,heading(path),hint('Opening…'));
       try{
+        if(/\.svg$/i.test(path)){
+          const a=await picture(path,scope);
+          if(token!==generation)return;
+          const img=make('img');img.alt=path;img.src=a.url;
+          sheet.replaceChildren(back,heading(path),controls(save,action('Open editor',()=>{dismiss();return openFile(path);})),img);
+          return;
+        }
         const data=await rpc('preview',{path,page:number,compare});
         if(token!==generation)return;
         sheet.replaceChildren(back,heading(path));
@@ -423,7 +432,8 @@
           }
           sheet.append(hint('Up to five prior text previews are retained locally. History covers versions opened here.'));
         }
-      }catch(e){if(token===generation)sheet.replaceChildren(back,hint(e.message));}
+        sheet.insertBefore(save,sheet.children[2]);
+      }catch(e){if(token===generation)sheet.replaceChildren(back,hint(e.message),save);}
     }
     // Setup stays in this sheet while the provider owns its browser or code prompt.
     const providers=[['claude','Claude','Claude Code'],['gemini','Gemini','Google Antigravity']];
@@ -788,7 +798,7 @@
         v=s.threadId?(v||s.teamSettings||legacy||{}):{};
         // Beta 6 left the Code toggle sticky. Require an explicit selection in this UI.
         if(!v.explicitMode)v={...v,code:firstTurn?prefs?.code===true:false};
-        prefs={mode:modes[v.mode]?v.mode:'chat',budget:v.budget||v.limit||6,warn:v.warn||80,ceiling:v.ceiling||85,code:v.code===true,
+        prefs={...(v.together?{together:true}:{}),mode:modes[v.mode]?v.mode:'chat',budget:v.budget||v.limit||6,warn:v.warn||80,ceiling:v.ceiling||85,code:v.code===true,
           weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',leader:v.leader||'codex',rounds:v.rounds||2,fallback:v.fallback===true};
         if(firstTurn&&prefs.code)try{localStorage.setItem(scope,JSON.stringify({...prefs,explicitMode:true}));}catch{}
       }
