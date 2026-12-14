@@ -8,29 +8,48 @@ on your computer instead of the tools bundled in the APK.
 This is separate from `packages/desktop-companion`, which pairs a phone with a
 Codex session on a computer.
 
-## Requirements
+## Install
 
-- **Codex CLI** on `PATH`: `npm install -g @openai/codex`
-- **Git** on `PATH`
-- **Chrome, Edge, Chromium, Brave or Vivaldi** for the app window (without one, the
-  app opens in a tab of your default browser)
-- **Java 17 or newer**, only when running the `.jar`; the packaged app brings its own
-- **For Claude and Gemini** (macOS and Linux): Node.js, Python 3, `curl` and `bash`.
-  Windows does not run them yet, except by running Ensemble inside WSL.
-- Optional: Python 3 also gives the terminal screen a real terminal (macOS/Linux)
+Download one file from the **PC app** build (or a release, when one is published)
+and open it. There is nothing else to install and no command to type:
 
-## Run
+| System | File | What to do |
+| --- | --- | --- |
+| Windows 10/11 (64-bit) | `Ensemble-Windows.msi` | Double-click it. Ensemble appears in the Start menu and on the desktop. |
+| macOS | `Ensemble-macOS-<chip>.dmg` | Open it and drag Ensemble to Applications. |
+| Ubuntu/Debian | `Ensemble-Linux.deb` | Open it with the software installer. |
+
+The installers are not code-signed. Windows SmartScreen shows "Windows protected
+your PC": choose **More info**, then **Run anyway**. On macOS, open the app once
+from **System Settings > Privacy & Security > Open Anyway**.
+
+Each installer carries everything the app runs: its own Java runtime, Node.js and
+the Codex CLI. The Windows installer also carries Python and Git (with Git Bash),
+which Windows does not have. On macOS the first run may offer to install Apple's
+command line tools (Git and Python); on Linux the app uses the system's `git`,
+`python3`, `bash` and `curl`. The app window uses Edge or Chrome, which Windows
+already has; without one it opens in a tab of your default browser.
+
+Then, inside the app: **Sign in** for Codex (ChatGPT), and in **Connect agents**
+choose **Install / update CLI** and **Sign in** for Claude and for Gemini.
+
+## Build from source
+
+Needs only a JDK 17. `bundledTools` downloads the programs listed in
+[`tools-lock.json`](tools-lock.json) for the system you build on and checks their
+SHA-256 hashes.
+
+```sh
+./gradlew -p desktop installer   # msi (needs WiX 3 on PATH), dmg or deb, in desktop/build/installer
+./gradlew -p desktop appImage    # a runnable folder (.app on macOS) instead of an installer
+```
+
+To run from the plain jar instead, with programs already on your `PATH`
+(`codex`, `git`, `node`, `python3`/`python`, `curl`, and `bash` or PowerShell):
 
 ```sh
 ./gradlew -p desktop fatJar
 java -jar desktop/build/libs/ensemble-desktop.jar
-```
-
-Or build a native app with its own Java runtime, for the system you build on:
-
-```sh
-./gradlew -p desktop appImage    # desktop/build/appImage/Ensemble (.app on macOS)
-./gradlew -p desktop installer   # msi (needs WiX), dmg or deb
 ```
 
 The app opens in its own window. Closing the window ends the app a few seconds
@@ -45,7 +64,7 @@ window on the same session.
 | `--data-dir <dir>` | Where settings, sign-in and chats are kept (also `ENSEMBLE_HOME`) |
 
 `ENSEMBLE_CLI` names a specific `codex` executable; `ENSEMBLE_BROWSER`
-names a specific browser.
+names a specific browser. Bundled programs are used before those on `PATH`.
 
 Data is kept in `%LOCALAPPDATA%\Ensemble`, `~/Library/Application Support/Ensemble`
 or `~/.local/share/ensemble`. The app keeps its own Codex home there, so it
@@ -55,7 +74,7 @@ does not share sign-in or sessions with `codex` run from a terminal.
 
 Open **Connect agents**, then for each agent choose **Install / update CLI** and
 **Sign in**, exactly as on the phone. The official Claude Code and Antigravity
-installers run on your computer, and each agent gets a private home inside the
+installers run on your computer (the PowerShell ones on Windows), and each agent gets a private home inside the
 app's data folder (`files/linux/rootfs/root/mobile-codex/<agent>`), so its CLI,
 sign-in and settings stay separate from any `claude` or `agy` you use in a
 terminal. Agents reach your project only through the app's own tools and

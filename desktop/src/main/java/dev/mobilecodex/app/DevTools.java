@@ -39,7 +39,7 @@ final class DevTools {
             return file;
         }
         File found = HostPrograms.find("codex");
-        if (found == null) throw new IOException("Codex CLI was not found on this computer. Install it with `npm install -g @openai/codex`, then start again.");
+        if (found == null) throw new IOException("Codex CLI was not found. Reinstall Ensemble, or install Codex with `npm install -g @openai/codex` and start again.");
         return found;
     }
     File aliases() throws IOException {
@@ -63,7 +63,7 @@ final class DevTools {
     /** The PTY helper needs Unix terminals; without Python, or on Windows, the command runs on plain pipes. */
     void attachTerminal(ProcessBuilder builder, File helper) {
         if (HostPrograms.WINDOWS) return;
-        File python = HostPrograms.find("python3");
+        File python = python();
         if (python == null) return;
         List<String> argv = new ArrayList<>(List.of(python.getAbsolutePath(), helper.getAbsolutePath()));
         argv.addAll(builder.command()); builder.command(argv);
@@ -72,19 +72,24 @@ final class DevTools {
     File providerHomes() { return new File(context.getFilesDir(), "linux/rootfs/root/mobile-codex"); }
     /** What the provider runtime needs on this computer, or the reason it cannot run. */
     static String providerBlocker() {
-        if (HostPrograms.WINDOWS) return "Claude and Gemini need macOS or Linux in this version. On Windows, run Ensemble inside WSL.";
         List<String> missing = new ArrayList<>();
         if (HostPrograms.find("node") == null) missing.add("Node.js");
-        if (HostPrograms.find("python3") == null) missing.add("Python 3");
+        if (python() == null) missing.add("Python 3");
         if (HostPrograms.find("curl") == null) missing.add("curl");
-        if (HostPrograms.find("bash") == null) missing.add("bash");
-        return missing.isEmpty() ? "" : "Install " + String.join(", ", missing) + " to use Claude and Gemini, then start Ensemble again.";
+        if (HostPrograms.find(HostPrograms.WINDOWS ? "powershell" : "bash") == null) missing.add(HostPrograms.WINDOWS ? "PowerShell" : "bash");
+        return missing.isEmpty() ? "" : "Claude and Gemini need " + String.join(", ", missing) + ". Reinstall Ensemble, or install " + (missing.size() == 1 ? "it" : "them") + " and start Ensemble again.";
     }
     /** The provider runtime runs directly on this computer, from the turn's private work folder. */
     List<String> providerCommand(String provider, String action, File directory) throws IOException {
         String blocker = providerBlocker();
         if (!blocker.isEmpty()) throw new IOException(blocker);
-        return List.of(HostPrograms.find("python3").getAbsolutePath(), new File(directory, "provider-runtime.py").getAbsolutePath(), provider, action);
+        return List.of(python().getAbsolutePath(), new File(directory, "provider-runtime.py").getAbsolutePath(), provider, action);
+    }
+    /** Windows names the interpreter `python`; its `python3` is often a Store placeholder that only opens the Store. */
+    static File python() {
+        File found = HostPrograms.find(HostPrograms.WINDOWS ? "python" : "python3");
+        if (found == null && !HostPrograms.WINDOWS) found = HostPrograms.find("python");
+        return found != null && found.getPath().toLowerCase(java.util.Locale.ROOT).contains("\\windowsapps\\") ? null : found;
     }
     /** Children keep the user's environment; only Codex's home is the app's own. */
     void configure(ProcessBuilder builder, File codexHome, File aliases) {
@@ -95,9 +100,10 @@ final class DevTools {
         StringBuilder path = new StringBuilder();
         for (File directory : HostPrograms.searchPath(env)) if (directory.isDirectory()) { if (path.length() > 0) path.append(File.pathSeparator); path.append(directory.getAbsolutePath()); }
         env.put(key, path.toString());
-        File python = HostPrograms.find("python3", env);
-        if (python == null && HostPrograms.WINDOWS) python = HostPrograms.find("python", env);
+        File python = python();
         if (python != null) env.put("MC_PYTHON", python.getAbsolutePath());
+        File bash = HostPrograms.gitBash();
+        if (bash != null) env.put("MC_GIT_BASH", bash.getAbsolutePath());
         File node = HostPrograms.find("node", env);
         if (node != null) env.put("MC_NODE", node.getAbsolutePath());
         File homes = providerHomes();
@@ -106,10 +112,10 @@ final class DevTools {
     }
     JSONObject check(File codexHome, File aliases) {
         JSONArray checks = new JSONArray(), found = new JSONArray(); boolean ok = true;
-        String[][] commands = {{"Codex", "codex", "--version"}, {"Git", "git", "--version"}, {"Node.js", "node", "--version"}, {"Python", HostPrograms.WINDOWS ? "python" : "python3", "--version"}};
+        String[][] commands = {{"Codex", "codex", "--version"}, {"Git", "git", "--version"}, {"Node.js", "node", "--version"}, {"Python", "python", "--version"}};
         for (String[] command : commands) {
             File program = null;
-            try { program = command[1].equals("codex") ? codexBinary() : HostPrograms.find(command[1]); } catch (IOException missing) { }
+            try { program = command[1].equals("codex") ? codexBinary() : command[1].equals("python") ? python() : HostPrograms.find(command[1]); } catch (IOException missing) { }
             JSONObject result;
             if (program == null) result = obj("name", command[0], "ok", false, "output", "Not installed.");
             else {

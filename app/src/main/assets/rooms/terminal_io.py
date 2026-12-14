@@ -247,7 +247,138 @@ def flush_pending(fd, pending):
         pending.clear()
 
 
+def run_terminal_windows(argv, env, output, json_input=True, columns=80, input_result=None, screen_output=None, login_link=None):
+    """The same contract on a Windows PC, where a pseudo console replaces the pty."""
+    import queue
+    import threading
+    try:
+        from winpty import PtyProcess
+    except ImportError:
+        PtyProcess = None
+    env = {**env, 'TERM': 'xterm-256color', 'COLUMNS': str(columns), 'LINES': '24'}
+    events = queue.Queue()
+    if PtyProcess is not None:
+        process = PtyProcess.spawn(subprocess.list2cmdline(argv), env=env, dimensions=(24, columns))
+        def read_output():
+            try:
+                while True:
+                    text = process.read(8192)
+                    if not text:
+                        break
+                    events.put(('output', text))
+            except (EOFError, OSError):
+                pass
+            events.put(('closed', None))
+        def send(data):
+            process.write(data.decode('utf-8', 'replace'))
+        alive = process.isalive
+        def finish(force):
+            try:
+                process.terminate(force=force)
+            except Exception:
+                pass
+        def code():
+            process.wait() if hasattr(process, 'wait') else None
+            return process.exitstatus or 0
+    else:
+        # Without a pseudo console, line-oriented programs still work over plain pipes.
+        plain = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x08000000)
+        decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        def read_output():
+            while True:
+                data = plain.stdout.read1(8192)
+                if not data:
+                    break
+                events.put(('output', decoder.decode(data)))
+            events.put(('closed', None))
+        def send(data):
+            plain.stdin.write(data.replace(b'\r', b'\r\n'))
+            plain.stdin.flush()
+        alive = lambda: plain.poll() is None
+        def finish(force):
+            try:
+                subprocess.run(['taskkill', '/pid', str(plain.pid), '/T', '/F'], capture_output=True, creationflags=0x08000000)
+            except OSError:
+                plain.kill()
+        def code():
+            return plain.wait()
+    def read_input():
+        try:
+            while True:
+                data = sys.stdin.buffer.readline() if json_input else sys.stdin.buffer.read1(8192)
+                if not data:
+                    break
+                events.put(('input', data))
+        except (OSError, ValueError):
+            pass
+        events.put(('eof', None))
+    threading.Thread(target=read_output, daemon=True).start()
+    threading.Thread(target=read_input, daemon=True).start()
+    screen = OnboardingScreen(columns) if screen_output else None
+    stopping_at = None
+    def write(data):
+        if stopping_at is not None:
+            return False
+        try:
+            send(bytes(data))
+            return True
+        except Exception:
+            return False
+    protocol = TerminalProtocol(write, screen=screen, login_link=login_link)
+    last_screen = ''
+    output_open = True
+    exited_at = None
+    forced = False
+    try:
+        while True:
+            now = time.monotonic()
+            if stopping_at is not None and not forced and now - stopping_at >= 2:
+                finish(True)
+                forced = True
+            if not alive():
+                if exited_at is None:
+                    exited_at = now
+                if not output_open or now - exited_at >= 0.5:
+                    break
+            try:
+                kind, data = events.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if kind == 'output':
+                text = protocol.feed(data)
+                if screen is not None:
+                    snapshot = screen.snapshot()
+                    if snapshot != last_screen:
+                        screen_output(snapshot)
+                        last_screen = snapshot
+                elif text:
+                    output(text)
+            elif kind == 'closed':
+                output_open = False
+            elif kind == 'eof':
+                if stopping_at is None:
+                    stopping_at = now
+                    finish(False)
+            elif not json_input:
+                write(protocol.input_bytes(data))
+            else:
+                if len(data) > 131072:
+                    raise ValueError('The input is too long.')
+                request = json.loads(data)
+                accepted = write(protocol.input_bytes(str(request.get('text', '')).encode('utf-8')))
+                result = dict(ok=accepted, reason='queued' if accepted else 'input_queue_full')
+                if input_result:
+                    input_result(result)
+                elif not accepted:
+                    output('\nTerminal input queue is full.\n')
+    finally:
+        finish(True)
+    return code()
+
+
 def run_terminal(argv, env, output, json_input=True, columns=80, input_result=None, screen_output=None, login_link=None):
+    if os.name == 'nt':
+        return run_terminal_windows(argv, env, output, json_input, columns, input_result, screen_output, login_link)
     import fcntl
     import pty
     import struct

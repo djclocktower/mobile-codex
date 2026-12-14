@@ -1,0 +1,30 @@
+{
+  "node": {
+    "version": "26.15.0",
+    "windows-x64": {"url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip", "sha256": "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"},
+    "macos-arm64": {"url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz", "sha256": "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"},
+    "macos-x64": {"url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-x64.tar.gz", "sha256": "4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"},
+    "linux-x64": {"url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz", "sha256": "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"},
+    "linux-arm64": {"url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz", "sha256": "7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"}
+  },
+  "codex": {
+    "version": "0.177.4",
+    "windows-x64": {"url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-win32-x64.tgz", "sha256": "1974a4c0f4d21b92f01a957c4f98b638abf82c98232c66830743048e4dcbffb1"},
+    "macos-arm64": {"url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-darwin-arm64.tgz", "sha256": "38ebfe0d774a57c9daa20db059291349f08ed8ef703497140551bd125da59131"},
+    "macos-x64": {"url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-darwin-x64.tgz", "sha256": "611796f783b8c66ed467ad425b8afc4829b2fdd41be8f9e08d2f5ba1ca7c707a"},
+    "linux-x64": {"url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-x64.tgz", "sha256": "59e1a39c26fefa79dc757aaaa0bdcb5416d68b0cb27f0f810b63f653c3709182"},
+    "linux-arm64": {"url": "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-arm64.tgz", "sha256": "bdc7e9f5645badfaac5af26f147e7c885bab95e98662c4d4d49fccffb0f90b1c"}
+  },
+  "python": {
+    "version": "3.14.11",
+    "windows-x64": {"url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip", "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"}
+  },
+  "pywinpty": {
+    "version": "3.1.2",
+    "windows-x64": {"url": "https://files.pythonhosted.org/packages/0d/c6/c6c174b6ef198de4057ea6ec5a653ae42e7f1505d84f34dad824e833b066/pywinpty-3.1.2-cp314-cp314-win_amd64.whl", "sha256": "980af688956fe78c87882682732e6eea45aa0b8d10a9628812e95878264d5204"}
+  },
+  "git": {
+    "version": "2.56.1.2",
+    "windows-x64": {"url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip", "sha256": ""}
+  }
+}

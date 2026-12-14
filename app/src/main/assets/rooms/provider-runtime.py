@@ -34,6 +34,14 @@ WORKSPACE = Path(__file__).resolve().parent if NATIVE else Path('/workspace')
 PYTHON = sys.executable if NATIVE else '/usr/bin/python3'
 CURL = (shutil.which('curl') if NATIVE else None) or '/usr/bin/curl'
 BASH = (shutil.which('bash') if NATIVE else None) or '/bin/bash'
+# A Windows PC is only ever a direct host: its CLIs are .exe files installed by PowerShell.
+WINDOWS = NATIVE and os.name == 'nt'
+EXE = '.exe' if WINDOWS else ''
+# No console window may flash up for a child of this windowless process.
+HIDDEN = {'creationflags': 0x08000000} if WINDOWS else {}
+if NATIVE:
+    # An embedded Python does not put the script's own folder on its import path.
+    sys.path.insert(0, str(WORKSPACE))
 INSTALL_HINT = 'Choose Install CLI to install it for this app.' if NATIVE else 'Tap Install CLI to install it in the app\'s Linux environment.'
 
 def emit(**value):
@@ -54,16 +62,25 @@ def environment(provider):
            'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'NO_COLOR': '1'}
     # Ask the CLI for its documented manual browser flow; no authentication
     # credentials are fabricated or copied from a desktop account.
-    opener = WORKSPACE / 'open-browser'
+    opener = WORKSPACE / ('open-browser.cmd' if WINDOWS else 'open-browser')
     env['BROWSER'] = str(opener)
     env['SSH_CONNECTION'] = '127.0.0.1 1 127.0.0.1 1'
-    opener.write_text('#!/bin/sh\nprintf "\\n%s\\n" "$1"\n', encoding='utf-8')
-    opener.chmod(0o700)
+    if WINDOWS:
+        opener.write_text('@echo off\r\necho.\r\necho %~1\r\n', encoding='utf-8')
+        # Windows programs find the user's folder through USERPROFILE, not HOME.
+        env['USERPROFILE'] = str(home)
+        env['PATH'] = str(home / '.local' / 'bin') + os.pathsep + system
+        if os.environ.get('MC_GIT_BASH'):
+            env['CLAUDE_CODE_GIT_BASH_PATH'] = os.environ['MC_GIT_BASH']
+    else:
+        opener.write_text('#!/bin/sh\nprintf "\\n%s\\n" "$1"\n', encoding='utf-8')
+        opener.chmod(0o700)
     return env
 
 def capture(argv, env, timeout=20):
     try:
-        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                           **({'encoding': 'utf-8', 'errors': 'replace', **HIDDEN} if WINDOWS else {}))
         return p.returncode, p.stdout[:LIMIT], p.stderr[:LIMIT]
     except subprocess.TimeoutExpired:
         return 124, '', 'Timed out'
@@ -152,7 +169,8 @@ def claude_models(binary, env, timeout=45):
     process = subprocess.Popen([binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
         '--verbose', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
         '--setting-sources', '', '--settings', '{"disableAllHooks":true}'],
-        env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        **({'encoding': 'utf-8', 'errors': 'replace', **HIDDEN} if WINDOWS else {}))
     import queue
     import threading
     lines = queue.Queue()
@@ -339,12 +357,14 @@ def download_installer(url, installer, env):
     # HTTP 403 by claude.ai even when curl follows the same HTTPS URL successfully.
     result = subprocess.run([CURL, '--fail', '--show-error', '--silent', '--location',
         '--proto', '=https', '--proto-redir', '=https', '--max-time', '60', '--max-filesize', str(LIMIT),
-        '--output', str(installer), url], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=65)
+        '--output', str(installer), url], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=65, **HIDDEN)
     if result.returncode:
         installer.unlink(missing_ok=True)
         raise RuntimeError('Could not download the official CLI installer: ' + result.stderr.strip()[:600])
     script = installer.read_bytes()
-    if not script or len(script) > LIMIT or not script.startswith(b'#!/'):
+    # A shell installer starts with its interpreter line; a PowerShell one must at least not be a web page.
+    valid = not script.lstrip().startswith(b'<') and b'\x00' not in script if WINDOWS else script.startswith(b'#!/')
+    if not script or len(script) > LIMIT or not valid:
         installer.unlink(missing_ok=True)
         raise ValueError('The installer content or size is invalid.')
 
@@ -358,6 +378,11 @@ def usable_agy(binary, env):
         raise RuntimeError('Gemini did not finish starting. Check the connection and try again.')
     return all(flag in out + err for flag in ('--input-format', '--output-format', '--conversation'))
 
+def installer_command(installer, *options):
+    if WINDOWS:
+        return ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(installer), *options]
+    return [BASH, str(installer), *options]
+
 def install_existing_agy(binary, installer, url, env):
     if usable_agy(binary, env):
         emit(kind='output', text='Gemini is already installed. Checking your account.\n')
@@ -366,10 +391,10 @@ def install_existing_agy(binary, installer, url, env):
     # original executable in place until the replacement passes the same check.
     download_installer(url, installer, env)
     with tempfile.TemporaryDirectory(dir=binary.parent) as stage:
-        code = terminal([BASH, str(installer), '--dir', stage], env)
+        code = terminal(installer_command(installer, '--dir', stage), env)
         if code:
             return code
-        candidate = Path(stage) / 'agy'
+        candidate = Path(stage) / ('agy' + EXE)
         if candidate.is_symlink() or not candidate.is_file() or not usable_agy(candidate, env):
             raise RuntimeError('Could not verify the new Gemini installation. The original was kept.')
         candidate.replace(binary)
@@ -381,19 +406,23 @@ def main():
     parser.add_argument('action', choices=['probe', 'install', 'login', 'run'])
     args = parser.parse_args()
     env = environment(args.provider)
-    binary = str(Path(env['HOME']) / '.local/bin' / ('claude' if args.provider == 'claude' else 'agy'))
+    binary = str(Path(env['HOME']) / '.local/bin' / (('claude' if args.provider == 'claude' else 'agy') + EXE))
     if args.action == 'probe':
         emit(kind='probe', **probe(args.provider, binary, env))
     elif args.action == 'install':
-        url = 'https://claude.ai/install.sh' if args.provider == 'claude' else 'https://antigravity.google/cli/install.sh'
-        installer = WORKSPACE / 'official-install.sh'
+        script = 'install.ps1' if WINDOWS else 'install.sh'
+        url = ('https://claude.ai/' if args.provider == 'claude' else 'https://antigravity.google/cli/') + script
+        installer = WORKSPACE / ('official-' + script)
         if args.provider == 'agy' and Path(binary).is_file():
             sys.exit(install_existing_agy(Path(binary), installer, url, env))
         download_installer(url, installer, env)
         # The agy shell bootstrapper accepts --dir/--help only; its native
         # installer handles interactive shell setup through the same terminal.
         options = ['stable'] if args.provider == 'claude' else []
-        sys.exit(terminal([BASH, str(installer), *options], env))
+        if WINDOWS and args.provider == 'agy':
+            # The Windows installer's default is a per-user folder outside this integration's home.
+            options = ['--dir', str(Path(binary).parent)]
+        sys.exit(terminal(installer_command(installer, *options), env))
     elif args.action == 'login':
         if not Path(binary).is_file():
             emit(kind='runtime-error', message=INSTALL_HINT)
@@ -407,6 +436,9 @@ def main():
             sys.exit(1)
         config = json.loads((WORKSPACE / 'run.json').read_text(encoding='utf-8'))
         configure(args.provider, config, env)
+        if WINDOWS:
+            # Windows cannot replace this process; the CLI inherits the pipes and its exit is passed on.
+            sys.exit(subprocess.call(arguments(args.provider, binary, config), env=env, **HIDDEN))
         os.execve(binary, arguments(args.provider, binary, config), env)
 
 if __name__ == '__main__':

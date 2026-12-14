@@ -51,6 +51,8 @@ function choice(member,cap) {
 const groups=process.platform!=='win32';
 function signalGroup(child,signal) {
   try{if(groups&&child.pid){process.kill(-child.pid,signal);return;}}catch{}
+  // Windows has no process groups: end the whole tree, or the CLI outlives its runner.
+  if(!groups&&child.pid&&!exited(child)){try{spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true}).on('error',()=>{});return;}catch{}}
   try{child.kill(signal);}catch{}
 }
 function exited(child){return child.exitCode!==null||child.signalCode!==null;}

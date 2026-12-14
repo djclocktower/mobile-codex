@@ -17,8 +17,8 @@ public final class LinuxRuntime {
     public JSONObject status() {
         String blocker = DevTools.providerBlocker();
         boolean ready = blocker.isEmpty();
-        return obj("native", true, "separateAgents", false, "supported", !HostPrograms.WINDOWS, "installed", ready, "hasFiles", false, "enabled", ready,
-            "voiceEnabled", false, "busy", false, "state", ready ? "ready" : HostPrograms.WINDOWS ? "unsupported" : "error",
+        return obj("native", true, "separateAgents", false, "supported", true, "installed", ready, "hasFiles", false, "enabled", ready,
+            "voiceEnabled", false, "busy", false, "state", ready ? "ready" : "error",
             "downloadedBytes", 0, "totalBytes", 0, "downloadBytes", 0, "requiredFreeBytes", 0, "availableBytes", 0,
             "label", "This computer", "error", ready ? "" : blocker);
     }

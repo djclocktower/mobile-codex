@@ -7,11 +7,44 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Finds programs installed on this computer. A PC brings its own Codex, Git and shell. */
+/** Finds programs: first the ones shipped inside the app, then the ones installed on this computer. */
 final class HostPrograms {
     private HostPrograms() {}
     static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
     static final boolean MAC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac");
+
+    /** The folder of programs shipped with the app, or null when it runs as a bare jar. */
+    static File bundled() {
+        String chosen = System.getProperty("ensemble.tools");
+        if (chosen != null && !chosen.isBlank()) { File folder = new File(chosen); return folder.isDirectory() ? folder : null; }
+        try {
+            File jar = new File(HostPrograms.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            File beside = new File(jar.getParentFile(), "tools");
+            return jar.isFile() && beside.isDirectory() ? beside : null;
+        } catch (Exception unknown) { return null; }
+    }
+    /** Folders of the shipped programs, in the order they belong on PATH. */
+    static List<File> bundledPath() {
+        List<File> folders = new ArrayList<>();
+        File tools = bundled();
+        if (tools == null) return folders;
+        for (String entry : WINDOWS ? new String[]{"node", "python", "git/cmd", "codex/bin", "codex/codex-path"} : new String[]{"node/bin", "codex/bin", "codex/codex-path"}) {
+            File folder = new File(tools, entry);
+            if (folder.isDirectory()) folders.add(folder);
+        }
+        return folders;
+    }
+    /** Git for Windows' bash, which Claude Code uses on Windows. Never WSL's bash.exe, which is a different thing. */
+    static File gitBash() {
+        if (!WINDOWS) return null;
+        List<File> candidates = new ArrayList<>();
+        File tools = bundled();
+        if (tools != null) { candidates.add(new File(tools, "git/bin/bash.exe")); candidates.add(new File(tools, "git/usr/bin/bash.exe")); }
+        for (String root : new String[]{System.getenv("ProgramFiles"), System.getenv("LOCALAPPDATA") == null ? null : System.getenv("LOCALAPPDATA") + "\\Programs"})
+            if (root != null) candidates.add(new File(root, "Git\\bin\\bash.exe"));
+        for (File candidate : candidates) if (candidate.isFile()) return candidate;
+        return null;
+    }
 
     /** The first match on PATH, then in the places package managers install to when a GUI launch has a short PATH. */
     static File find(String name) { return find(name, System.getenv()); }
@@ -37,7 +70,7 @@ final class HostPrograms {
         return null;
     }
     static List<File> searchPath(Map<String, String> environment) {
-        Set<File> directories = new LinkedHashSet<>();
+        Set<File> directories = new LinkedHashSet<>(bundledPath());
         String path = environment.get(WINDOWS ? pathKey(environment) : "PATH");
         if (path != null) for (String entry : path.split(File.pathSeparator)) if (!entry.isBlank()) directories.add(new File(entry));
         String home = System.getProperty("user.home", "");
