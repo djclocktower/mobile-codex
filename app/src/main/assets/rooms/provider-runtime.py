@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shutil
 import subprocess
 import sys
 import time
@@ -24,6 +25,17 @@ SLOW_REASON = 'Could not check the account status. You may still be signed in; t
 SIGNED_OUT = re.compile(r'authentication required|unauthenticated|not (?:logged|signed)[- ]?in|\bplease (?:sign|log)[- ]?in\b|\b(?:sign|log)[- ]?in (?:first|required)\b', re.I)
 NETWORK_FAILURE = re.compile(r'network|timed? ?out|unreachable|ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT', re.I)
 
+# The Android app runs this inside its Linux guest at fixed paths. A PC host runs it
+# directly: it names the folder that holds the private provider homes, and the folder
+# this script was copied to is the workspace.
+NATIVE = bool(os.environ.get('MC_PROVIDER_HOMES'))
+HOMES = Path(os.environ['MC_PROVIDER_HOMES']) if NATIVE else Path('/root/mobile-codex')
+WORKSPACE = Path(__file__).resolve().parent if NATIVE else Path('/workspace')
+PYTHON = sys.executable if NATIVE else '/usr/bin/python3'
+CURL = (shutil.which('curl') if NATIVE else None) or '/usr/bin/curl'
+BASH = (shutil.which('bash') if NATIVE else None) or '/bin/bash'
+INSTALL_HINT = 'Choose Install CLI to install it for this app.' if NATIVE else 'Tap Install CLI to install it in the app\'s Linux environment.'
+
 def emit(**value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -35,16 +47,18 @@ def write_json(file, value):
     temp.replace(file)
 
 def environment(provider):
-    home = Path('/root/mobile-codex') / provider
+    home = HOMES / provider
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
-    env = {**os.environ, 'HOME': str(home), 'PATH': str(home / '.local/bin') + ':/usr/local/bin:/usr/bin:/bin',
+    system = os.environ.get('PATH') or os.defpath if NATIVE else '/usr/local/bin:/usr/bin:/bin'
+    env = {**os.environ, 'HOME': str(home), 'PATH': str(home / '.local/bin') + os.pathsep + system,
            'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'NO_COLOR': '1'}
     # Ask the CLI for its documented manual browser flow; no authentication
     # credentials are fabricated or copied from a desktop account.
-    env['BROWSER'] = '/workspace/open-browser'
+    opener = WORKSPACE / 'open-browser'
+    env['BROWSER'] = str(opener)
     env['SSH_CONNECTION'] = '127.0.0.1 1 127.0.0.1 1'
-    Path('/workspace/open-browser').write_text('#!/bin/sh\nprintf "\\n%s\\n" "$1"\n', encoding='utf-8')
-    Path('/workspace/open-browser').chmod(0o700)
+    opener.write_text('#!/bin/sh\nprintf "\\n%s\\n" "$1"\n', encoding='utf-8')
+    opener.chmod(0o700)
     return env
 
 def capture(argv, env, timeout=20):
@@ -72,7 +86,7 @@ def claude_authenticated(code, text):
 
 def probe(provider, binary, env):
     if not Path(binary).is_file():
-        return {'state': 'missing', 'auth': 'signed_out', 'reason': 'Tap Install CLI to install it in the app\'s Linux environment.', 'models': []}
+        return {'state': 'missing', 'auth': 'signed_out', 'reason': INSTALL_HINT, 'models': []}
     deadline = time.monotonic() + PROBE_SECONDS
     steps = []
     def remaining(limit):
@@ -202,7 +216,7 @@ def arguments(provider, binary, config):
     if provider == 'claude':
         web = 'WebSearch,WebFetch' if approval == 'allow-all' and config.get('mode') == 'write' else 'WebSearch'
         args = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--include-partial-messages', '--tools', web, '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
+                '--include-partial-messages', '--tools', web, '--strict-mcp-config', '--mcp-config', str(WORKSPACE / 'mcp.json'),
                 '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--permission-mode',
                 'auto' if approval == 'auto-review' else 'dontAsk']
         # Pre-allowing the MCP wildcard skips Claude's classifier. Only manual/all
@@ -226,9 +240,9 @@ def arguments(provider, binary, config):
     return args
 
 def configure(provider, config, env):
-    server = {'command': '/usr/bin/python3', 'args': ['/workspace/mobile-mcp.py', '/workspace/run.json']}
+    server = {'command': PYTHON, 'args': [str(WORKSPACE / 'mobile-mcp.py'), str(WORKSPACE / 'run.json')]}
     mcp = {'mcpServers': {} if config.get('mode') == 'chat' else {'mobile': server}}
-    write_json(Path('/workspace/mcp.json'), mcp)
+    write_json(WORKSPACE / 'mcp.json', mcp)
     if provider == 'agy':
         mcp['mcpServers']['attachments'] = {**server, 'args': [*server['args'], 'attachments']}
         # This HOME belongs only to this integration; never rewrite a user's
@@ -243,8 +257,8 @@ def configure(provider, config, env):
                             'allow': ['mcp(attachments/read_attached_images)'] + (['read_url(*)'] if full else []) +
                                      ([] if config.get('mode') == 'chat' else ['mcp(mobile/*)'])}})
         write_json(settings_path, settings)
-        write_json(Path('/workspace/.agents/mcp_config.json'), mcp)
-        agent = Path('/workspace/.agents/agents/mobile-room.md')
+        write_json(WORKSPACE / '.agents/mcp_config.json', mcp)
+        agent = WORKSPACE / '.agents/agents/mobile-room.md'
         agent.parent.mkdir(parents=True, exist_ok=True)
         web_tools = '[search_web, read_url_content]' if full else '[search_web]'
         agent.write_text('---\nname: mobile-room\ndescription: Mobile Codex room participant\nmainAgent: true\nsubagent: false\n'
@@ -323,7 +337,7 @@ def terminal(argv, env, onboarding=False):
 def download_installer(url, installer, env):
     # Match the official curl-based installer. Python urllib is rejected with
     # HTTP 403 by claude.ai even when curl follows the same HTTPS URL successfully.
-    result = subprocess.run(['/usr/bin/curl', '--fail', '--show-error', '--silent', '--location',
+    result = subprocess.run([CURL, '--fail', '--show-error', '--silent', '--location',
         '--proto', '=https', '--proto-redir', '=https', '--max-time', '60', '--max-filesize', str(LIMIT),
         '--output', str(installer), url], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=65)
     if result.returncode:
@@ -352,7 +366,7 @@ def install_existing_agy(binary, installer, url, env):
     # original executable in place until the replacement passes the same check.
     download_installer(url, installer, env)
     with tempfile.TemporaryDirectory(dir=binary.parent) as stage:
-        code = terminal(['/bin/bash', str(installer), '--dir', stage], env)
+        code = terminal([BASH, str(installer), '--dir', stage], env)
         if code:
             return code
         candidate = Path(stage) / 'agy'
@@ -372,26 +386,26 @@ def main():
         emit(kind='probe', **probe(args.provider, binary, env))
     elif args.action == 'install':
         url = 'https://claude.ai/install.sh' if args.provider == 'claude' else 'https://antigravity.google/cli/install.sh'
-        installer = Path('/workspace/official-install.sh')
+        installer = WORKSPACE / 'official-install.sh'
         if args.provider == 'agy' and Path(binary).is_file():
             sys.exit(install_existing_agy(Path(binary), installer, url, env))
         download_installer(url, installer, env)
         # The agy shell bootstrapper accepts --dir/--help only; its native
         # installer handles interactive shell setup through the same terminal.
         options = ['stable'] if args.provider == 'claude' else []
-        sys.exit(terminal(['/bin/bash', str(installer), *options], env))
+        sys.exit(terminal([BASH, str(installer), *options], env))
     elif args.action == 'login':
         if not Path(binary).is_file():
-            emit(kind='runtime-error', message='Tap Install CLI to install it in the app\'s Linux environment.')
+            emit(kind='runtime-error', message=INSTALL_HINT)
             sys.exit(1)
         # agy has no login command: after signing in it stays open as an agent, so the
         # user ends it with the app's finish button. Never run a second agy alongside it.
         sys.exit(terminal([binary, 'auth', 'login'] if args.provider == 'claude' else [binary], env, onboarding=args.provider == 'agy'))
     else:
         if not Path(binary).is_file():
-            emit(kind='runtime-error', message='Tap Install CLI to install it in the app\'s Linux environment.')
+            emit(kind='runtime-error', message=INSTALL_HINT)
             sys.exit(1)
-        config = json.loads(Path('/workspace/run.json').read_text(encoding='utf-8'))
+        config = json.loads((WORKSPACE / 'run.json').read_text(encoding='utf-8'))
         configure(args.provider, config, env)
         os.execve(binary, arguments(args.provider, binary, config), env)
 

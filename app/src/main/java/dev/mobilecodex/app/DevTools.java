@@ -131,6 +131,8 @@ final class DevTools {
         return bin;
     }
     File git() throws Exception { return new File(prepare(), "bin/git"); }
+    /** An argv that runs the provider runtime outside the Linux guest, or null to run it inside. */
+    List<String> providerCommand(String provider, String action, File directory) { return null; }
     /** The argv that runs one line of terminal input. */
     List<String> shell(String command) { return List.of("/system/bin/sh", "-c", command); }
     /** Runs the configured command under the PTY helper so interactive programs see a terminal. */

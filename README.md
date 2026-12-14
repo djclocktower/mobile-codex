@@ -101,7 +101,7 @@ For a signed release, configure MOBILE_CODEX_KEYSTORE, MOBILE_CODEX_STORE_PASSWO
 
 ## PC version (Windows, macOS, Linux)
 
-`desktop/` builds the same app for a computer. It reuses this app's screen and engine and works with the Codex CLI, Git and shell installed on the PC. Claude and Gemini agents, Live voice, phone control and in-app updates are Android-only. Requirements, build commands and differences are in [desktop/README.md](desktop/README.md).
+`desktop/` builds the same app for a computer. It reuses this app's screen and engine and works with the Codex CLI, Git and shell installed on the PC. Claude and Gemini run directly on the computer (macOS and Linux); Live voice, phone control and in-app updates are Android-only. Requirements, build commands and differences are in [desktop/README.md](desktop/README.md).
 
 ```sh
 npm install -g @openai/codex

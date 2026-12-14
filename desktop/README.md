@@ -15,8 +15,9 @@ Codex session on a computer.
 - **Chrome, Edge, Chromium, Brave or Vivaldi** for the app window (without one, the
   app opens in a tab of your default browser)
 - **Java 17 or newer**, only when running the `.jar`; the packaged app brings its own
-- Optional: Python 3 gives the terminal screen a real terminal (macOS/Linux);
-  Node.js and Python are offered to tasks when present
+- **For Claude and Gemini** (macOS and Linux): Node.js, Python 3, `curl` and `bash`.
+  Windows does not run them yet, except by running Ensemble inside WSL.
+- Optional: Python 3 also gives the terminal screen a real terminal (macOS/Linux)
 
 ## Run
 
@@ -50,12 +51,21 @@ Data is kept in `%LOCALAPPDATA%\Ensemble`, `~/Library/Application Support/Ensemb
 or `~/.local/share/ensemble`. The app keeps its own Codex home there, so it
 does not share sign-in or sessions with `codex` run from a terminal.
 
+## Claude and Gemini
+
+Open **Connect agents**, then for each agent choose **Install / update CLI** and
+**Sign in**, exactly as on the phone. The official Claude Code and Antigravity
+installers run on your computer, and each agent gets a private home inside the
+app's data folder (`files/linux/rootfs/root/mobile-codex/<agent>`), so its CLI,
+sign-in and settings stay separate from any `claude` or `agy` you use in a
+terminal. Agents reach your project only through the app's own tools and
+approvals, as on Android.
+
 ## Differences from the Android app
 
-- **Claude and Gemini agents are not available.** Ensemble runs them inside the
-  phone's Linux environment, which the PC version does not have; they show as
-  unavailable. Codex chats, Code mode, Desk (tasks, memory, files), project
-  export and the other Codex features work.
+- **No Linux guest.** On the phone, Claude and Gemini run inside a downloaded
+  Linux environment; on a PC they run directly on your computer, so there is
+  nothing to download or repair.
 - **Approvals are on by default.** A new PC installation starts with "Full tool
   access" off (workspace-write, ask before acting), because commands run as your
   user account on your real files. On Android the default is on. Turn it on from
@@ -69,6 +79,8 @@ does not share sign-in or sessions with `codex` run from a terminal.
 
 - `src/main/java/android/…` — the small part of the Android API the shared code
   uses, implemented for the JVM. A "document tree" is a plain folder.
+- `app/src/main/assets/rooms/provider-runtime.py` runs in its direct mode when the
+  host sets `MC_PROVIDER_HOMES`; without it the script keeps the phone's guest paths.
 - `src/main/java/dev/mobilecodex/app/` — PC stand-ins for Android-only classes
   (`DevTools`, …) and the host: `DesktopMain`, `DesktopServer`, `DesktopApp`.
 - `src/main/resources/desktop/shim.js` — defines the `window.Native` bridge the

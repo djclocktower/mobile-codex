@@ -2164,6 +2164,8 @@ public final class Engine {
             + linuxInstructions(linux.status(), processRelease != null) + WidgetInstructions.forEnabled(providerSettings.widgets());
     }
     static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
+        // A host that is itself the development environment has no guest to describe.
+        if (state.optBoolean("native")) return "";
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
             return " Optional Linux development environment is disabled. Do not download or enable it automatically. The user can install and enable it in Settings > Tools.";
         String shell = officialLinuxRuntime
@@ -3854,6 +3856,9 @@ public final class Engine {
                         File directory=new File(p.getString("directory")).getCanonicalFile();
                         File allowed=new File(context.getFilesDir(),"rooms/work").getCanonicalFile();
                         if(!directory.toPath().startsWith(allowed.toPath()))throw new IOException("Invalid provider directory");
+                        // A PC host runs the provider runtime itself; the phone runs it in its Linux guest below.
+                        List<String> direct=devTools.providerCommand(provider,action,directory);
+                        if(direct!=null){reply.complete(obj("argv",new JSONArray(direct)),null);return;}
                         // Rootfs snapshots can retain sync databases whose timestamps make -Sy
                         // skip a download. Force fresh metadata before the full upgrade; old
                         // package versions may already have disappeared from rolling mirrors.

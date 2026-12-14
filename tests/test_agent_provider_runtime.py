@@ -163,7 +163,7 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
             with patch.object(sys, 'argv', ['provider-runtime.py', 'agy', 'install']), \
                  patch.object(runtime, 'environment', return_value={'HOME': directory}), \
                  patch.object(runtime, 'download_installer') as download, \
-                 patch.object(runtime, 'Path', return_value=installer), \
+                 patch.object(runtime, 'WORKSPACE', Path(directory)), \
                  patch.object(runtime, 'terminal', return_value=0) as terminal:
                 with self.assertRaises(SystemExit) as result:
                     runtime.main()

@@ -15,15 +15,14 @@
 .desktop-offline .desktop-offline-banner { display: block; }
 
 /* Features that depend on Android itself: dictation, Live voice, phone control, the Linux
-   guest (and the invited agents that run inside it), APK updates and the report relay. */
+   guest (Claude and Gemini run directly on a PC), APK updates and the report relay. */
 .desktop #voice-input, .desktop #live-start, .desktop #dictation,
-.desktop #agents-toggle, .desktop #composer-invite,
 .desktop #phone-stop-banner, .desktop #storage-access, .desktop #storage-status,
-.desktop #delegation-card, .desktop #linux-environment-card, .desktop .linux-enable-row,
+.desktop #linux-environment-card, .desktop .linux-enable-row,
 .desktop .devtools-card:has(#phone-settings), .desktop .devtools-card:has(#linux-voice-row),
-.desktop #provider-accounts, .desktop .quota-delegation-settings,
 .desktop .devtools-card:has(#devtools-check) > p.muted:last-child,
 .desktop #report-open, .desktop #report-open + p,
+.desktop .provider-account-prerequisite,
 .desktop .text-size-row, .desktop .notification-permission-row,
 .desktop .settings-row:has(#notification-vibration-toggle),
 .desktop [data-settings-tab="updates"], .desktop [data-settings-panel="updates"] { display: none !important; }

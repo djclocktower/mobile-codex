@@ -68,6 +68,24 @@ final class DevTools {
         List<String> argv = new ArrayList<>(List.of(python.getAbsolutePath(), helper.getAbsolutePath()));
         argv.addAll(builder.command()); builder.command(argv);
     }
+    /** Claude and Gemini keep their own installs and sign-ins here, apart from the user's own CLI setup. */
+    File providerHomes() { return new File(context.getFilesDir(), "linux/rootfs/root/mobile-codex"); }
+    /** What the provider runtime needs on this computer, or the reason it cannot run. */
+    static String providerBlocker() {
+        if (HostPrograms.WINDOWS) return "Claude and Gemini need macOS or Linux in this version. On Windows, run Ensemble inside WSL.";
+        List<String> missing = new ArrayList<>();
+        if (HostPrograms.find("node") == null) missing.add("Node.js");
+        if (HostPrograms.find("python3") == null) missing.add("Python 3");
+        if (HostPrograms.find("curl") == null) missing.add("curl");
+        if (HostPrograms.find("bash") == null) missing.add("bash");
+        return missing.isEmpty() ? "" : "Install " + String.join(", ", missing) + " to use Claude and Gemini, then start Ensemble again.";
+    }
+    /** The provider runtime runs directly on this computer, from the turn's private work folder. */
+    List<String> providerCommand(String provider, String action, File directory) throws IOException {
+        String blocker = providerBlocker();
+        if (!blocker.isEmpty()) throw new IOException(blocker);
+        return List.of(HostPrograms.find("python3").getAbsolutePath(), new File(directory, "provider-runtime.py").getAbsolutePath(), provider, action);
+    }
     /** Children keep the user's environment; only Codex's home is the app's own. */
     void configure(ProcessBuilder builder, File codexHome, File aliases) {
         Map<String, String> env = builder.environment();
@@ -82,6 +100,9 @@ final class DevTools {
         if (python != null) env.put("MC_PYTHON", python.getAbsolutePath());
         File node = HostPrograms.find("node", env);
         if (node != null) env.put("MC_NODE", node.getAbsolutePath());
+        File homes = providerHomes();
+        homes.mkdirs();
+        env.put("MC_PROVIDER_HOMES", homes.getAbsolutePath());
     }
     JSONObject check(File codexHome, File aliases) {
         JSONArray checks = new JSONArray(), found = new JSONArray(); boolean ok = true;
