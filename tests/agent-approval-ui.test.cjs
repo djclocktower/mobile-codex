@@ -36,3 +36,20 @@ test('participants show only their actual approval modes and independent running
  state.agents[1].mode='read';ui.render();
  assert.equal(d.querySelector('select[aria-label="Gemini 승인 방식"]').disabled,true);
 });
+
+test('a refused participant model change is reported instead of silently snapping back',async t=>{
+ const dom=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8'),{runScripts:'outside-only'});
+ t.after(()=>dom.window.close());const w=dom.window,d=w.document,toasts=[];
+ const state={agents:[{id:'gemini',provider:'agy',name:'Gemini',model:'gemini-4-helium',mode:'chat',approvalMode:'ask'}],
+  agentProviders:[{id:'agy',state:'ready',models:[{id:'gemini-4-helium',efforts:[]},{id:'gemini-4-neon',efforts:[]}]}]};
+ w.eval(fs.readFileSync(path.join(root,'agents-ui.js'),'utf8'));
+ w.MobileCodexAgents.init({getState:()=>state,toast:message=>toasts.push(message),
+  call:async()=>{throw new Error('에이전트가 답하는 중에는 참가자를 바꿀 수 없습니다. 먼저 중지해 주세요.');},
+  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},getCharacters:()=>({packs:[]}),closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
+ d.querySelector('#agents-toggle').click();
+ d.querySelector('.agent-card[data-agent=gemini] .agent-row').click();
+ const model=d.querySelector('select[aria-label="Gemini 모델"]');
+ model.value='gemini-4-neon';model.dispatchEvent(new w.Event('change'));await tick();await tick();
+ assert.deepEqual(toasts,['에이전트가 답하는 중에는 참가자를 바꿀 수 없습니다. 먼저 중지해 주세요.']);
+ assert.equal(d.querySelector('select[aria-label="Gemini 모델"]').value,'gemini-4-helium','the select shows the model that is really saved');
+});
