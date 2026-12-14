@@ -170,7 +170,8 @@ def jpackageTask = { String taskName, List<String> extra ->
     }
 }
 jpackageTask('appImage', ['--type', 'app-image'])
-jpackageTask('installer', os.windows ? ['--verbose', '--type', 'msi', '--win-menu', '--win-shortcut', '--win-per-user-install', '--install-dir', 'Programs\\Ensemble', '--win-upgrade-uuid', '6f0d6c3e-7a1b-4f0e-9b52-3c1f5a2d8e41']
+// Installed for the current user without an administrator prompt, beside (not inside) the app's data folder.
+jpackageTask('installer', os.windows ? ['--verbose', '--type', 'msi', '--win-menu', '--win-shortcut', '--win-per-user-install', '--install-dir', 'EnsembleApp', '--win-upgrade-uuid', '6f0d6c3e-7a1b-4f0e-9b52-3c1f5a2d8e41']
     : os.macOsX ? ['--type', 'dmg'] : ['--type', 'deb', '--linux-shortcut', '--linux-package-name', 'ensemble'])
 // Tests exercise the same bundled programs the package ships, when they have been fetched.
 tasks.named('test') {
