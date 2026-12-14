@@ -69,6 +69,10 @@ def environment(provider):
         opener.write_text('@echo off\r\necho.\r\necho %~1\r\n', encoding='utf-8')
         # Windows programs find the user's folder through USERPROFILE, not HOME.
         env['USERPROFILE'] = str(home)
+        # Each CLI keeps its program data inside this private home too, apart from the user's own installation.
+        for name, folder in (('LOCALAPPDATA', 'Local'), ('APPDATA', 'Roaming')):
+            env[name] = str(home / 'AppData' / folder)
+            (home / 'AppData' / folder).mkdir(parents=True, exist_ok=True)
         env['PATH'] = str(home / '.local' / 'bin') + os.pathsep + system
         if os.environ.get('MC_GIT_BASH'):
             env['CLAUDE_CODE_GIT_BASH_PATH'] = os.environ['MC_GIT_BASH']
