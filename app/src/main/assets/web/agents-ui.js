@@ -277,6 +277,7 @@
       ui.login.textContent = t(progress.running ? 'View progress' : info.state === 'ready' ? 'Sign in again' : 'Sign in');
       ui.login.setAttribute('aria-label', name + ' ' + ui.login.textContent);
       ui.install.setAttribute('aria-label', name + ' ' + t('Install / update CLI'));
+      if(id==='agy')ui.install.hidden=!progress.running&&['ready','login_required'].includes(info.state);
       ui.login.disabled = !progress.running && info.state === 'missing'; ui.install.disabled = progress.running;
       ui.refresh.disabled = !!providerCheck || progress.running;
       ui.usage.replaceChildren(...usageRows(info).map(usageGauge)); ui.usage.hidden = !ui.usage.childElementCount;
@@ -316,6 +317,13 @@
         output.scrollTop = progress.screen === null || !progress.running ? output.scrollHeight : scroll;
       }
       summary.textContent = t(progress.running ? (progress.action === 'install' ? 'Respond below when the installer asks a question.' : 'Sign in through your browser and enter the code if requested. After the first-run setup, tap \'Finish sign-in\'.') : 'Finished. Check the connection status in Accounts.');
+      if(setupView.guided&&progress.nextLogin){
+        summary.textContent=progress.nextLogin;
+        links.replaceChildren();
+        for(const el of [setupView.inputField,setupView.sendInput,codeHint,stop,retry,finish,setupView.dialog.querySelector('details'),setupView.meter])el.hidden=true;
+        setupView.google.hidden=false;
+        return;
+      }
       if(setupView.guided&&progress.verifying){
         summary.textContent='Checking your connection…';
         links.replaceChildren();
@@ -410,11 +418,18 @@
     }
     async function startSetup(id, action) {
       const progress = setupState(id); if (progress.running||progress.verifying) return;
-      Object.assign(progress, {action, running:true, screen:null, loginLink:null, text:t(action === 'install' ? 'Starting CLI installation.' : 'Starting sign-in.') + '\n'}); renderAccounts(); drawSetup();
+      Object.assign(progress, {action, nextLogin:null, running:true, screen:null, loginLink:null, text:t(action === 'install' ? 'Starting CLI installation.' : 'Starting sign-in.') + '\n'}); renderAccounts(); drawSetup();
       try { await call('agents.provider.' + action, {provider:id}); }
       catch (error) { progress.running = false; progress.text += '\n' + error.message; renderAccounts(); drawSetup(); }
     }
     async function setup(id, action, guided=false) {
+      if(id==='agy'&&action==='install'){
+        guided=true;
+        if(cap(id).state==='login_required')action='login';
+        else if(cap(id).state==='ready'&&cap(id).auth==='signed_in'){
+          toast('Gemini is already connected.');return;
+        }
+      }
       if (setupView) setupView.dialog.close();
       const progress = setupState(id), activeAction = progress.running ? progress.action : action, name = accountName(id);
       const d = setupDialog(t(activeAction === 'install' ? 'Install {provider}' : 'Sign in to {provider}', {provider:name}));
@@ -467,7 +482,10 @@
       }
       const meter=el('progress');meter.hidden=true;meter.setAttribute('aria-label','Setup progress');
       if(guided)summary.after(meter);
-      const view = {id, meter, guided, inputField, sendInput, dialog:d, output, links, entry, inputButtons:[sendInput, enter, yes, no, up, down, tab, escape, pageUp, pageDown], pageButtons:[pageUp, pageDown], codeHint, stop, retry, summary, finish}; setupView = view;
+      const google=btn('Sign in with Google',()=>setup('agy','login',true),'primary-button');
+      google.hidden=true;
+      if(guided&&id==='agy'&&activeAction==='install')d.append(google);
+      const view = {id, google, meter, guided, inputField, sendInput, dialog:d, output, links, entry, inputButtons:[sendInput, enter, yes, no, up, down, tab, escape, pageUp, pageDown], pageButtons:[pageUp, pageDown], codeHint, stop, retry, summary, finish}; setupView = view;
       d.addEventListener('close', () => { entry.value = ''; if (setupView === view) setupView = null; });
       if(progress.running||progress.verifying)drawSetup();else await startSetup(id, action);
       updateGuide?.();
@@ -498,16 +516,22 @@
         if (data.kind === 'exit') {
           progress.running=false;progress.loginLink=null;
           const view=setupView?.id===data.provider&&setupView.guided?setupView:null;
+          const installed=data.provider==='agy'&&progress.action==='install'&&
+            (data.code===0||/already installed/i.test(progress.text));
           if(view){view.entry.value='';progress.verifying=true;}
           const verify=async()=>{
             if(providerCheck)await providerCheck;
             const failure=await refreshProviders(true,data.provider);
             progress.verifying=false;
-            if(setupView?.id===data.provider&&setupView.guided){
-              const view=setupView;
-              const state=catalog.find(c=>c.id===data.provider)?.state;
+            if(view&&setupView===view){
+              const info=cap(data.provider);
+              const state=info.state;
               const packageError=/could not fully load metadata|invalid or corrupted package|failed to prepare transaction/i.test(progress.text);
-              if(!failure&&!packageError&&(state==='ready'||(progress.action==='install'&&state==='login_required'))){
+              if(!packageError&&data.provider==='agy'&&progress.action==='install'&&
+                 (state==='login_required'||(installed&&!['missing','unsupported','unavailable'].includes(state)&&(failure||state!=='ready'||info.auth!=='signed_in')))){
+                progress.nextLogin=state==='login_required'?'Gemini is installed. Sign in with your Google account.':'Gemini is installed. We couldn’t verify your account. Sign in with Google to continue.';
+                progress.text='';progress.screen=null;drawSetup();
+              }else if(!failure&&!packageError&&((state==='ready'&&info.auth==='signed_in')||(progress.action==='install'&&state==='login_required'))){
                 progress.text='';progress.screen=null;
                 view.dialog.close();
               }else{

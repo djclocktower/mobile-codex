@@ -2,7 +2,7 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.9** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.10** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
 
@@ -16,7 +16,7 @@ To restore individual settings, stop active work and turn off **⋯ → Full too
 
 ## Team replies and files
 
-In Chat, each participant gets at most one turn per message. Ordinary conversation runs in parallel. Common English creation requests and Code mode use a shared workflow when Codex and teammates are addressed together. Teammates give read-only input and Codex creates the result. To apply this to every group message, enable **⋯ → Workflow → Always work together in Chat**. Mention one agent to ask it directly. Explicit review and debate workflows retain their own rounds.
+In Chat, each participant gets at most one turn per message. Ordinary conversation runs in parallel. Common English creation requests and Code mode use a shared workflow when multiple teammates are addressed together. Claude leads by default when included. Choose **⋯ → Workflow → Team lead** to change the lead for just this conversation. Teammates give read-only input and the lead creates the result. Codex is the fallback when Claude is absent. To apply this to every group message, enable **⋯ → Workflow → Always work together in Chat**. Mention one agent to ask it directly. Explicit review and debate workflows retain their own rounds.
 
 Open a drawing in chat to preview it or tap a download link to save the original through Android. The viewer can resolve existing Linux output paths, but temporary files may disappear. Ask for project files with relative links for lasting access.
 
@@ -25,7 +25,7 @@ Open a drawing in chat to preview it or tap a download link to save the original
 1. Install the signed Ensemble APK over the previous beta. Keep the previous installation and its data in place.
 2. Tap **⋯ → Agents** or **Connect your accounts** on the welcome screen. Begin with **Sign in with ChatGPT**. Tap **Copy code and open ChatGPT**, paste the code on the verification page and return to Ensemble. Skip this step if ChatGPT already shows **In chat**.
 3. For Claude or Gemini, choose **Download and enable tools** once. The shared Linux environment runs on your phone. Enabling it also makes Linux available to Codex and the terminal.
-4. Install **Claude Code** for Claude or **Google Antigravity** for Gemini. The screen checks the installation and switches to sign-in. For Gemini, use the arrows and Enter under **Setup details** if the provider asks you to choose a login method.
+4. Install **Claude Code** for Claude or **Google Antigravity** for Gemini. The screen checks the installation and switches to sign-in. An existing working Gemini installation is reused. Tap **Sign in with Google** to connect the account. For Gemini, use the arrows and Enter under **Setup details** if the provider asks you to choose a login method.
 5. Use the provider’s browser page to sign in. If the page supplies a one-time code, paste it in Ensemble and tap **Submit code**. Complete any remaining prompts, then tap **Finish and check sign-in** if the window stays open. Enter passwords only on the provider’s own page.
 6. New chats automatically include Codex and each verified Claude or Gemini account. Messages go to the team by default. Mention one agent for a targeted reply. Tap the avatars to remove an agent or change project permissions. In an existing conversation, adding an agent shares chat history with that provider.
 7. Use **Models & effort** to adjust the models offered by your accounts. Subscription eligibility and usage limits depend on each provider. Leave optional paid overages off for subscription-only use.

@@ -3005,7 +3005,8 @@ public final class Engine {
             }
         }
         if (plan.managed()) {
-            if(structured&&!plan.shared()&&!plan.batch().contains("codex"))throw new IOException("Choose Codex as lead to include structured inputs.");
+            if(plan.shared()&&!targets.contains("codex")&&((skills!=null&&skills.length()>0)||(mentions!=null&&mentions.length()>0)))
+                throw new IOException("Include Codex to read the selected skills or file mentions.");
             targets = plan.batch();
         }
         if(team!=null&&team.has("budget")&&targets.size()>team.optInt("budget"))throw new IOException("Raise the call budget or mention fewer agents.");
@@ -3016,7 +3017,9 @@ public final class Engine {
         boolean quotaEnabled=!plan.managed()&&plan.settings.optBoolean("fallback",quotaPolicy.optBoolean("enabled"))&&AgentGroup.grouped(owner)&&!consultPro
             &&(attachmentIds==null||attachmentIds.length()==0)&&(skills==null||skills.length()==0)&&(mentions==null||mentions.length()==0);
         if ((plan.settings.has("budget")&&!consultPro)||plan.fixed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
-            JSONArray initialInput=(plan.shared()||targets.contains(AgentGroup.CODEX))?
+            // Keep native file and skill inputs until Codex's first scheduled turn, even
+            // when another provider leads the first stage of a managed workflow.
+            JSONArray initialInput=(plan.shared()||targets.contains(AgentGroup.CODEX)||(structured&&plan.managed()))?
                 (AgentGroup.grouped(owner)?prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):input):null;
             if(initialInput!=null&&!AgentGroup.grouped(owner)&&owner.optBoolean("forkContextPending")){
                 JSONArray past=owner.getJSONArray("messages");
@@ -3054,6 +3057,7 @@ public final class Engine {
         try {
             String turnApproval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
             JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", turnApproval, "approvalsReviewer", approvalsReviewer());
+            if(policy==null&&owner.optBoolean("codexReviewSandbox"))params.put("sandboxPolicy",linuxLiveSandboxPolicy());
             if (!actualModel.isEmpty()) params.put("model", actualModel);
             if (!effort.isEmpty()) params.put("effort", effort);
             if (serviceTierForTurn != null) params.put("serviceTierForTurn", serviceTierForTurn);
@@ -3064,6 +3068,7 @@ public final class Engine {
                 if (activeCodexThreadId().isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
             }
             if (fastMode != null) active.put("fastMode", fastMode);
+            if(policy==null)active.remove("codexReviewSandbox");
             active.remove("forkContextPending");
             active.put("effort",effort);
             JSONObject message = userMessage(text, attachmentIds, skills, mentions);
@@ -3579,6 +3584,8 @@ public final class Engine {
             if (requestSession == null) throw new IOException(t("Could not find the task for this conversation."));
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
             String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
+            if(requestSession.optBoolean("codexReviewSandbox")&&(ToolCatalog.WRITE.contains(tool)||tool.equals("mobile_phone_action")))
+                throw new IOException("Only the team lead can make changes during a shared request.");
             CodexInvocation currentCall = codexInvocations.get(requestThreadId);
             if (currentCall != null) recordTool(requestSession,currentCall.id(),tool);
             event("tool", obj("threadId", requestThreadId, "name", tool, "path", args.optString("path", args.optString("query", ""))));
@@ -4411,7 +4418,7 @@ public final class Engine {
             String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\nAnother participant called Codex. Continue the chat above and reply.";
             JSONArray initial=run.initialCodexInput;run.initialCodexInput=null;
             JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
-            if(run.plan.shared()&&initial!=null){
+            if(run.plan.managed()&&initial!=null){
                 int from=run.context.length();
                 while(from>0&&!"user".equals(run.context.optJSONObject(from-1).optString("role")))from--;
                 String notes=AgentGroup.transcript(run.context,from,run.context.length(),Set.of(),32000);
@@ -4423,6 +4430,11 @@ public final class Engine {
             if(!notes.isEmpty())turnInput=prepend(turnInput,notes);
             JSONObject params = obj("threadId", activeCodexThreadId(), "input",turnInput,
                 "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer());
+            // Codex turn overrides persist on the server. Restore the user's sandbox after a review.
+            if(run.plan.advising()){
+                params.put("sandboxPolicy",obj("type","readOnly","networkAccess",false)).put("approvalPolicy","never");
+                session.put("codexReviewSandbox",true);
+            }else if(session.optBoolean("codexReviewSandbox"))params.put("sandboxPolicy",linuxLiveSandboxPolicy());
             if(initial!=null&&run.initialServiceTier!=null)params.put("serviceTierForTurn",run.initialServiceTier);
             if (!model.isBlank()) params.put("model", model);
             String effort=profiledEffort(run.plan,"codex",model,run.effort);
@@ -4431,6 +4443,7 @@ public final class Engine {
             JSONObject turn = call("turn/start", params).optJSONObject("turn");
             String started = turn == null ? "" : turn.optString("id");
             if (started.isBlank()) throw new IOException("Codex did not confirm the turn. Check the chat before retrying.");
+            if(!run.plan.advising())session.remove("codexReviewSandbox");
             runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers);
             run.codexRunning = true; active.remove("forkContextPending");
         } catch (Exception e) {

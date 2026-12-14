@@ -241,14 +241,36 @@ public class AgentEngineTest {
     void agentEvent(String id,String kind,JSONObject data)throws Exception{
         data.put("runId",launch(id).getString("runId")).put("kind",kind);event(data);
     }
-    void ensembleChat(String text)throws Exception{
+    void ensembleChat(String text,String... leader)throws Exception{
         field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("team.access.set",obj("enabled",true));
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
-        call("chat.send",obj("text",text,"model","gpt-test","team",obj("mode","chat","budget",6)));
+        call("chat.send",obj("text",text,"model","gpt-test","team",obj("mode","chat","budget",6,"leader",leader.length>0?leader[0]:null)));
+    }
+    @Test public void claudeIsDefaultMaker()throws Exception{checkMaker("claude","gemini");}
+    @Test public void geminiCanLead()throws Exception{checkMaker("gemini","claude","gemini");}
+    void checkMaker(String lead,String peer,String... choice)throws Exception{
+        ensembleChat("Design a wrench blueprint",choice);
+        assertEquals("readOnly",turns().get(0).getJSONObject("sandboxPolicy").getString("type"));
+        assertEquals("read",launch(peer).getString("mode"));
+        assertEquals(1,launches().size());
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","review","text","dimension check")));
+        completeCodex("completed");
+        agentEvent(peer,"final",obj("text","jaw note","sessionId","reviewer"));
+        assertEquals("write",launch(lead).getString("mode"));
+        String prompt=launch(lead).getString("prompt");
+        assertTrue(prompt.contains("dimension check")&&prompt.contains("jaw note")&&prompt.contains("sole maker"));
+        agentEvent(lead,"final",obj("text","Done","sessionId","maker"));
+        JSONObject result=call("state",obj()).getJSONObject("teamPlan");
+        assertEquals(lead,result.getString("leader"));
+        assertFalse(result.getString("reportId").isBlank());
+        call("chat.send",obj("text","@codex hi","model","gpt-test","team",obj("mode","chat","budget",6)));
+        assertEquals("dangerFullAccess",turns().get(1).getJSONObject("sandboxPolicy").getString("type"));
+        completeCodex("completed");
     }
     @Test public void blueprintHasOneMakerWhoReceivesBothReviews()throws Exception{
-        ensembleChat("Design a simple wrench blueprint");
+        ensembleChat("Design a simple wrench blueprint","codex");
         assertEquals(0,turns().size());
         assertEquals("read",launch("claude").getString("mode"));
         assertEquals("read",launch("gemini").getString("mode"));
@@ -276,7 +298,24 @@ public class AgentEngineTest {
     void managed(String mode)throws Exception{
         field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
-        call("chat.send",obj("text","review @claude","model","gpt-test","team",obj("mode",mode,"code",true)));
+        call("chat.send",obj("text","review @claude","model","gpt-test","team",obj("mode",mode,"code",true,"leader","codex")));
+    }
+    @Test public void claudeManagerKeepsSkillForCodexReview()throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"))));
+        call("chat.send",obj("text","Review this","model","gpt-test",
+            "skills",array(obj("name","drawing","path","drawing/SKILL.md")),
+            "team",obj("mode","manager","budget",4)));
+        assertEquals(0,turns().size());
+        agentEvent("claude","final",obj("text","Check the drawing","sessionId","manager"));
+        String input=turns().get(0).getJSONArray("input").toString();
+        assertTrue(input.contains("Check the drawing")&&input.contains("SKILL.md"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","result","text","All dimensions checked")));
+        completeCodex("completed");
+        assertTrue(launch("claude").getString("prompt").contains("All dimensions checked"));
+        agentEvent("claude","final",obj("text","Verified","sessionId","manager"));
+        assertEquals("completed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
     }
     @Test public void managerWaitsForBothAndSynthesizesOnce()throws Exception{
         managed("manager");

@@ -13,6 +13,7 @@ import selectors
 import subprocess
 import sys
 import time
+import tempfile
 
 LIMIT = 2 * 1024 * 1024
 SAFE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
@@ -333,6 +334,33 @@ def download_installer(url, installer, env):
         installer.unlink(missing_ok=True)
         raise ValueError('The installer content or size is invalid.')
 
+def usable_agy(binary, env):
+    """Only check local functionality. Account verification is a separate probe."""
+    try:
+        code, out, err = capture([str(binary), '--help'], env, timeout=STEP_SECONDS)
+    except OSError:
+        return False
+    if interrupted(code) or (code and NETWORK_FAILURE.search(err)):
+        raise RuntimeError('Gemini did not finish starting. Check the connection and try again.')
+    return all(flag in out + err for flag in ('--input-format', '--output-format', '--conversation'))
+
+def install_existing_agy(binary, installer, url, env):
+    if usable_agy(binary, env):
+        emit(kind='output', text='Gemini is already installed. Checking your account.\n')
+        return 0
+    # Stage a repair beside the existing executable. Leave account data and the
+    # original executable in place until the replacement passes the same check.
+    download_installer(url, installer, env)
+    with tempfile.TemporaryDirectory(dir=binary.parent) as stage:
+        code = terminal(['/bin/bash', str(installer), '--dir', stage], env)
+        if code:
+            return code
+        candidate = Path(stage) / 'agy'
+        if candidate.is_symlink() or not candidate.is_file() or not usable_agy(candidate, env):
+            raise RuntimeError('Could not verify the new Gemini installation. The original was kept.')
+        candidate.replace(binary)
+    return 0
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('provider', choices=['claude', 'agy'])
@@ -345,6 +373,8 @@ def main():
     elif args.action == 'install':
         url = 'https://claude.ai/install.sh' if args.provider == 'claude' else 'https://antigravity.google/cli/install.sh'
         installer = Path('/workspace/official-install.sh')
+        if args.provider == 'agy' and Path(binary).is_file():
+            sys.exit(install_existing_agy(Path(binary), installer, url, env))
         download_installer(url, installer, env)
         # The agy shell bootstrapper accepts --dir/--help only; its native
         # installer handles interactive shell setup through the same terminal.

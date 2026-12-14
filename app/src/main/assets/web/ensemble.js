@@ -15,7 +15,7 @@
   const statusLabels={draft:'Draft',queued:'Scheduled',running:'Running',paused:'Paused',failed:'Failed',stopped:'Stopped',interrupted:'Interrupted',limited:'Stopped at a limit',completed:'Completed'};
   const repeatLabels={60:'Every hour',1440:'Every day',10080:'Every week'};
   const modes={
-    chat:['Chat','One reply per agent. For creation requests the team advises and Codex delivers one result. Mention a single agent to work solo.'],
+    chat:['Chat','One reply per agent. For creation requests the team advises and your lead delivers one result. Mention a single agent to work solo.'],
     auto:['Auto','Route one plain request at a time using the split above, access and reported limits.'],
     hierarchy:['Hierarchy','A lead delegates, one teammate breaks work into subtasks, then peers execute in parallel.'],
     blind:['Blind review','Independent answers use the same starting context before the lead compares them.'],
@@ -39,7 +39,11 @@
     };
     const dismiss=()=>{ if (dialog.open) close(dialog.id); };
     function go(id){dismiss(); $(id).click();}
-    const options=()=>({...prefs,leader:roster().some(a=>a.id===prefs.leader)?prefs.leader:"codex"});
+    const leaders=()=>roster().filter(a=>a.id!=='local');
+    const options=()=>{
+      const ids=leaders().map(a=>a.id);
+      return {...prefs,leader:ids.includes(prefs.leader)?prefs.leader:ids.includes('claude')?'claude':'codex'};
+    };
     function set(next) {
       prefs={...prefs,...next};
       try { localStorage.setItem(scope,JSON.stringify({...prefs,explicitMode:true})); } catch { toast('Could not save chat preferences.'); }
@@ -152,7 +156,10 @@
       return box;
     }
     function configure(){
-      sheet.append(heading('Auto workload'),mixer());
+      sheet.append(heading('This conversation'),
+        select('Team lead',leaders().map(a=>[a.id,a.name]),options().leader,v=>set({leader:v,leadChosen:true})),
+        hint('The lead creates the shared result. Claude leads by default when in the chat. Auto uses the workload split.'),
+        heading('Auto workload'),mixer());
       if(roster().length<3)sheet.append(hint('Invite Claude and Gemini to use all three shares. Missing shares are redistributed.'));
       const shortcuts=make('div',null,'ens-controls');
       shortcuts.append(action(prefs.mode==='auto'?'Auto selected':'Use Auto',()=>{set({mode:'auto'});dismiss();}),
@@ -162,7 +169,6 @@
         toggle('Always work together in Chat',prefs.together,v=>set({together:v})),
         toggle('Allow one quota fallback in Chat or Auto',prefs.fallback,v=>set({fallback:v})),
         select('Effort profile',[['balanced','Manual'],['economy','Economy'],['speed','Performance'],['deep','Max intelligence']],prefs.profile,v=>set({profile:v})),
-        select('Workflow lead',roster().filter(a=>a.id!=='local').map(a=>[a.id,a.name]),prefs.leader,v=>set({leader:v})),
         range('Debate rounds','rounds',1,4,''),heading('Team workflows'));
       for(const [id,[name,description]] of Object.entries(modes)){
         const row=button('',()=>{set({mode:id});dismiss();},'ens-row');
@@ -579,8 +585,8 @@
           }else{
             row.append(hint('Sign-in unconfirmed. Check the connection or sign in below.'));
             if(cap.reason)row.append(hint(cap.reason));
-            add(row,'Sign in again',()=>launch('login'),false,busy||pending);
-            add(row,'Repair installation',()=>launch('install'),false,busy||pending);
+            add(row,id==='gemini'?'Sign in with Google':'Sign in again',()=>launch('login'),id==='gemini',busy||pending);
+            if(id!=='gemini'||cap.state==='unavailable')add(row,'Repair installation',()=>launch('install'),false,busy||pending);
           }
         }
         if(info.error)sheet.append(hint(info.error));
@@ -799,7 +805,8 @@
         // Beta 6 left the Code toggle sticky. Require an explicit selection in this UI.
         if(!v.explicitMode)v={...v,code:firstTurn?prefs?.code===true:false};
         prefs={...(v.together?{together:true}:{}),mode:modes[v.mode]?v.mode:'chat',budget:v.budget||v.limit||6,warn:v.warn||80,ceiling:v.ceiling||85,code:v.code===true,
-          weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',leader:v.leader||'codex',rounds:v.rounds||2,fallback:v.fallback===true};
+          weights:v.weights||{claude:60,codex:20,gemini:20},profile:v.profile||'balanced',...(v.leadChosen?{leadChosen:true}:{}),
+          leader:v.leadChosen||v.leader==='gemini'||(v.mode&&v.mode!=='chat'&&v.mode!=='auto'&&v.leader)?v.leader:'claude',rounds:v.rounds||2,fallback:v.fallback===true};
         if(firstTurn&&prefs.code)try{localStorage.setItem(scope,JSON.stringify({...prefs,explicitMode:true}));}catch{}
       }
       if(dialog.open&&page==='tasks'&&refreshTasks&&revision!==s.taskRevision){revision=s.taskRevision;refreshTasks();}

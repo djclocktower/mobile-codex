@@ -23,7 +23,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       await page.evaluate(()=>{
         const s=window.UiReview.state;
         Object.assign(s,{messages:[],threadId:'',agents:[],account:{},accounts:[],agentProviders:[],authState:'signed_out'});
-        window.tokens={claude:'missing',agy:'login_required'};
+        window.tokens={claude:'missing',agy:innerWidth===320?'login_required':'missing'};
         window.actions=[];
         const native=window.Native.postMessage.bind(window.Native);
         window.Native.postMessage=raw=>{
@@ -101,7 +101,20 @@ const {createReviewServer}=require('./ui_review_server.cjs');
         window.mobileCodexEvent('agents.setup',{provider:'claude',kind:'exit',code:0});
       });
       await click('Add Claude to chat');
-      await click('Sign in with Google');
+      if(width===320)await click('Sign in with Google');
+      else{
+        await click('Install Google Antigravity');
+        await page.waitForSelector('.ens-provider');
+        await page.evaluate(()=>{
+          window.tokens.agy=innerWidth===393?'login_required':'unverified';
+          window.mobileCodexEvent('agents.setup',{provider:'agy',kind:'output',text:"Notice: 'agy' is already installed at /root/mobile-codex/agy/.local/bin/agy."});
+          window.mobileCodexEvent('agents.setup',{provider:'agy',kind:'exit',code:1});
+        });
+        const setup=page.locator('.ens-provider');
+        await setup.getByRole('button',{name:'Sign in with Google'}).waitFor();
+        assert.equal(await setup.getByText('Try again').isVisible(),false);
+        await setup.getByRole('button',{name:'Sign in with Google'}).click();
+      }
       await page.evaluate(()=>{
         const emit=window.mobileCodexEvent;
         emit('agents.setup',{provider:'agy',kind:'screen',text:'Select sign-in method\n> Google'});
@@ -128,7 +141,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       assert.equal(calls.filter(c=>c.action==='linux.install').length,1);
       assert.equal(calls.filter(c=>c.action==='linux.enable').length,1);
       assert.equal(calls.filter(c=>c.action==='agents.provider.login').length,2);
-      assert.equal(calls.filter(c=>c.action==='agents.provider.install').length,width===393?2:1);
+      assert.equal(calls.filter(c=>c.action==='agents.provider.install').length,(width===393?2:1)+(width===320?0:1));
       assert.equal(calls.filter(c=>c.action==='chat.send').length,0);
       assert.deepEqual(calls.filter(c=>c.action==='chat.agents.set').map(c=>c.args.agents[0].mode),['chat','chat']);
       assert.ok(await page.evaluate(()=>!Object.values(localStorage).includes('test-code')));

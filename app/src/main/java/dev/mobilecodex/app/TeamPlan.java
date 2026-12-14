@@ -13,20 +13,21 @@ final class TeamPlan {
     final JSONObject settings;
     final int ceiling;
     private final boolean code;
-    private boolean shared;
+    private String maker;
     private static final java.util.regex.Pattern CREATION=java.util.regex.Pattern.compile(
         "(?iu)\\b(create|make|design|draft|draw|build|generate|render|export|produce|write|revise|redraw|redesign|implement|develop|illustrate|update|edit|fix|save|convert|sketch|model a|send me|give me a file|put it in|turn it into|change it|refine|improve it|blueprints?|drawings?|pdf|svg|png|spreadsheet|slides|diagram|cad|deliverable|work together)\\b");
-    boolean shared(){return shared;}
-    boolean advising(){return shared && at==0;}
+    boolean shared(){return maker!=null;}
+    boolean advising(){return shared() && at==0;}
     // Keep the user's actual request and attachments intact for a single final maker.
     void coordinate(String text,List<String> targets) {
-        if(!mode.equals("chat")||!settings.has("budget")||targets.size()<2||!targets.contains("codex"))return;
+        if(!mode.equals("chat")||!settings.has("budget")||targets.size()<2)return;
         if(!code&&!settings.optBoolean("together")&&!CREATION.matcher(text).find())return;
         if(targets.size()>limit)throw new IllegalArgumentException("Raise the call budget or mention fewer agents.");
-        List<String> peers=new ArrayList<>(targets); peers.remove("codex");
-        shared=true;
-        phases.add(new Phase("Team input",peers,"Codex will produce the shared result after this round. Give only short, concrete input for Codex. Do not produce an alternative, create files, publish links or claim delivery."));
-        phases.add(new Phase("Delivery",List.of("codex"),"You are the sole maker. Incorporate useful teammate input into a single shared result. Make only the requested versions. Verify the actual output, then provide one final answer with working file links."));
+        maker=targets.contains(lead)?lead:targets.stream().filter(id->!id.equals("local")).findFirst().orElse(null);
+        if(maker==null)return;
+        List<String> peers=new ArrayList<>(targets); peers.remove(maker);
+        phases.add(new Phase("Team input",peers,AgentGroup.name(maker)+" will produce the shared result after this round. Give only short, concrete input for the lead. Do not produce an alternative, create files, publish links or claim delivery."));
+        phases.add(new Phase("Delivery",List.of(maker),"You are the sole maker. Incorporate useful teammate input into a single shared result. Make only the requested versions. Verify the actual output, then provide one final answer with working file links."));
     }
     private int at, calls;
     private final int limit;
@@ -48,8 +49,8 @@ final class TeamPlan {
         code=settings.optBoolean("code");
         profile=settings.optString("profile","balanced");
         ceiling=Math.min(100,Math.max(1,settings.optInt("ceiling",100)));
-        lead=settings.optString("leader","codex");
-        if(!team.contains(lead))throw new IllegalArgumentException("Invite the selected lead first.");
+        lead=settings.isNull("leader")?(team.contains("claude")?"claude":"codex"):settings.optString("leader");
+        if("local".equals(lead)||!team.contains(lead))throw new IllegalArgumentException("Invite the selected lead first.");
         List<String> peers=new ArrayList<>(team);peers.remove(lead);
         List<String> primary=List.of(lead);
         Phase independent=new Phase("Independent answers",team,"Work independently on the original request. State assumptions and evidence. Do not edit files.");
@@ -90,7 +91,7 @@ final class TeamPlan {
     }
     List<String> batch(){return phases.get(at).members;}
     void answer(String id,String message,String messageId){
-        if(reporting() && (shared?"codex":lead).equals(id) && !message.isBlank()) reportId=messageId;
+        if(reporting() && (shared()?maker:lead).equals(id) && !message.isBlank()) reportId=messageId;
         String first=signal(message);
         if(mode.equals("gate") && at==1 && first.equals("PASS"))passed.add(id);
         if(mode.equals("debate") && at>0 && first.equals("AGREED"))passed.add(id);
@@ -122,7 +123,7 @@ final class TeamPlan {
     String instruction(String id){
         String result=code?"\n[Code Mode] Inspect the project and follow its conventions. Use minimal changes, run relevant checks if permitted and report the diff and test outcome. Never raise permissions.":"";
         if(managed())result+="\n[Ensemble • "+phases.get(at).name+" • "+id+"] "+phases.get(at).instruction+" The app schedules turns. Do not summon agents. Respond in the user's language.";
-        if(advising())result+=id.equals("claude")?" Focus on design decisions and constraints.":" Focus on independent checks and likely mistakes.";
+        if(advising())result+=id.equals("codex")?" Check feasibility and supply relevant details from attached inputs. Do not modify anything.":id.equals("claude")?" Focus on design decisions and constraints.":" Focus on independent checks and likely mistakes.";
         if(auto())result+="\n[Auto] You own this request. Answer directly without summoning other agents.";
         if(profile.equals("economy"))result+="\nPrefer a concise answer and avoid unnecessary tools.";
         if(profile.equals("speed"))result+="\nPrioritize the quickest verifiable solution.";
@@ -133,6 +134,6 @@ final class TeamPlan {
     JSONObject view(String status){
         return obj("mode",mode,"code",code,"status",status,"stage",managed()?phases.get(at).name:auto()?"Automatic routing":"Discussion",
             "step",at+1,"steps",phases.size(),"calls",calls,"limit",limit,"truncated",truncated,"reportId",reportId,"reason",reason,
-            "leader",shared?"codex":lead,"paused",new JSONArray(paused),"redirected",new JSONArray(direction.keySet()));
+            "leader",shared()?maker:lead,"paused",new JSONArray(paused),"redirected",new JSONArray(direction.keySet()));
     }
 }
