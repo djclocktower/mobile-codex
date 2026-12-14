@@ -412,7 +412,7 @@ def run_terminal(argv, env, output, json_input=True, columns=80, input_result=No
     except BaseException:
         if process is not None:
             try: os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError: pass
+            except (ProcessLookupError, PermissionError): pass  # macOS reports a finished group as not permitted
             process.wait()
         if master is not None: os.close(master)
         if slave is not None: os.close(slave)
@@ -446,7 +446,7 @@ def run_terminal(argv, env, output, json_input=True, columns=80, input_result=No
         # Its PID cannot be recycled into an unrelated process group.
         try:
             os.killpg(process.pid, value)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
     def exited():
