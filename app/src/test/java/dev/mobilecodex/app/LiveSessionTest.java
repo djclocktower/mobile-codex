@@ -24,7 +24,7 @@ public class LiveSessionTest {
     @Before public void setup() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         new File(context.getFilesDir(), "sessions.json").delete();
-        context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("settings",0).edit().clear().putBoolean("fullTeamAccess",false).putString("approvalMode","auto-review").commit();
         engine = new Engine(context);
         field("account",obj("type","chatgpt"));
         voiceCatalog = obj("v1",array("cove","sol"),"defaultV1","cove");

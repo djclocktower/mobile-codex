@@ -11,6 +11,7 @@ import android.os.Environment;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -119,6 +120,19 @@ public final class Engine {
     }
     private String toolRequestThread = "";
     private String permissionMode, approvalMode;
+    private boolean fullTeamAccess;
+    // Overlay the user's normal settings so disabling team access restores them.
+    private void loadTeamAccess() {
+        var prefs = context.getSharedPreferences("settings", 0);
+        fullTeamAccess = prefs.getBoolean("fullTeamAccess", true);
+        permissionMode = fullTeamAccess ? "danger-full-access" : prefs.getString("permissions", "workspace-write");
+        approvalMode = fullTeamAccess ? "allow-all" : prefs.getString("approvalMode", "ask");
+    }
+    private JSONObject effectiveMember(JSONObject member) {
+        if (!fullTeamAccess || member == null || !Set.of("claude","gemini").contains(member.optString("id"))) return member;
+        try { return new JSONObject(member.toString()).put("mode","write").put("approvalMode","allow-all"); }
+        catch (JSONException e) { throw new IllegalStateException(e); }
+    }
     private final Map<String, PendingRequest> requests = new LinkedHashMap<>();
     private final TerminalSession terminal = new TerminalSession((name, data) -> {
         event(name, data);
@@ -485,8 +499,7 @@ public final class Engine {
         notebook=new Notebook(context);
         this.context = context;
         usageWidgets = new UsageWidgetStore(context);
-        permissionMode = context.getSharedPreferences("settings", 0).getString("permissions", "workspace-write");
-        approvalMode = context.getSharedPreferences("settings", 0).getString("approvalMode", "auto-review");
+        loadTeamAccess();
         documents = new DocumentStore(context);
         images = new ImageStore(context);
         attachments = new AttachmentStore(context, images);
@@ -621,7 +634,7 @@ public final class Engine {
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1, "delegation", delegationView(),
-            "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
+            "fullTeamAccess", fullTeamAccess, "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
     }
     /** Return the most recent messages in their original chronological order. */
@@ -1455,10 +1468,20 @@ public final class Engine {
                         account = new JSONObject(); rateLimits = new JSONObject(); authState = "signed_out"; authError = "";
                         autoRestorePaused = true; publish(); reply.complete(obj("ok", true), null);
                     }
+                    case "team.access.set" -> {
+                        ensureEngineIdle();
+                        boolean enabled = args.getBoolean("enabled");
+                        context.getSharedPreferences("settings",0).edit().putBoolean("fullTeamAccess",enabled).apply();
+                        loadTeamAccess();
+                        // Rebind the Codex sandbox before the next turn, even if currently offline.
+                        serverThreadId = "";
+                        publish(); reply.complete(snapshot(),null);
+                    }
                     case "permissions.set" -> {
                         ensureEngineIdle();
                         String mode = args.getString("mode");
                         if (!Set.of("read-only", "workspace-write", "danger-full-access").contains(mode)) throw new IOException(t("Invalid permission mode."));
+                        if(fullTeamAccess)throw new IOException("Turn off Full tool access in the chat menu first.");
                         permissionMode = mode;
                         context.getSharedPreferences("settings", 0).edit().putString("permissions", mode).apply();
                         if (active != null && ready) resumeRemote(true);
@@ -1467,6 +1490,7 @@ public final class Engine {
                     case "approvals.set" -> {
                         ensureEngineIdle(); String mode = args.getString("mode");
                         if (!Set.of("ask", "auto-review", "allow-all").contains(mode)) throw new IOException(t("Invalid approval handling mode."));
+                        if(fullTeamAccess)throw new IOException("Turn off Full tool access in the chat menu first.");
                         approvalMode = mode; context.getSharedPreferences("settings", 0).edit().putString("approvalMode", mode).apply();
                         if (active != null && ready) resumeRemote(true);
                         publish(); reply.complete(obj("ok", true), null);
@@ -2130,7 +2154,7 @@ public final class Engine {
     }
     private String workspaceInstructions(String model) {
         JSONObject workspace = documents.workspace();
-        return ToolCatalog.INSTRUCTIONS + " Selected Android folder: " + workspace.optString("name", "none")
+        return ToolCatalog.INSTRUCTIONS + " In everyday conversation answer naturally. Keep setup details, team mechanics and tool permissions out of replies unless relevant. Selected Android folder: " + workspace.optString("name", "none")
             + ". Folder available: " + workspace.optBoolean("available") + ". Direct shell access to that folder: "
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
@@ -3551,6 +3575,8 @@ public final class Engine {
             if (requestSession == null) throw new IOException(t("Could not find the task for this conversation."));
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
             String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
+            CodexInvocation currentCall = codexInvocations.get(requestThreadId);
+            if (currentCall != null) recordTool(requestSession,currentCall.id(),tool);
             event("tool", obj("threadId", requestThreadId, "name", tool, "path", args.optString("path", args.optString("query", ""))));
             if (tool.equals("mobile_consult_pro")) {
                 if (connection != rpc) throw new IOException(t("The Codex connection has changed."));
@@ -3912,6 +3938,8 @@ public final class Engine {
                     ||!args.toString().equals(new JSONObject(grant.optString("detail","{}")).toString()))
                 throw new IOException(t("This action is not approved or the project write slot has changed."));
         }
+        if (group != null && roomId.equals(group.local))
+            recordTool(session(roomId),lease.optString("runId"),tool);
         if(tool.equals("mobile_exec")){
             String command=args.getString("command");if(command.isBlank()||command.length()>8000)throw new IOException("Invalid command");
             withWorkspace(key,()->{
@@ -3967,7 +3995,7 @@ public final class Engine {
     private JSONArray agentsView() {
         JSONArray source = active == null ? draftAgents : active.optJSONArray("agents"), out = new JSONArray();
         if (source != null) for (int i = 0; i < source.length(); i++) {
-            JSONObject agent = source.optJSONObject(i); if (agent == null) continue;
+            JSONObject agent = effectiveMember(source.optJSONObject(i)); if (agent == null) continue;
             out.put(obj("id", agent.optString("id"), "provider", agent.optString("provider"), "name", agent.optString("name"),"alias",agent.optString("alias"),
                 "model", agent.optString("model"), "effort", agent.optString("effort"), "mode", agent.optString("mode", "chat"),
                 "approvalMode", agent.optString("approvalMode", "ask"), "enabled", agent.optBoolean("enabled", true)));
@@ -3978,6 +4006,16 @@ public final class Engine {
         JSONArray rows=owner==null?null:owner.optJSONArray("invocations");
         if(rows!=null)for(int i=rows.length()-1;i>=0;i--){JSONObject row=rows.optJSONObject(i);if(row!=null&&id.equals(row.optString("id")))return row;}
         return null;
+    }
+    // Keep a bounded history of requested tool names without arguments or output.
+    private void recordTool(JSONObject owner,String invocation,String name) throws JSONException {
+        if(owner==null||!name.matches("mobile_[a-z_]{1,50}"))return;
+        JSONObject row=invocationRecord(owner,invocation);
+        if(row==null)return;
+        JSONArray calls=row.optJSONArray("tools");
+        if(calls==null){calls=new JSONArray();row.put("tools",calls);}
+        if(calls.length()>=32)calls.remove(0);
+        calls.put(name);
     }
     private void recordInvocation(JSONObject owner,String id,String agent,JSONArray callers) {
         if(owner==null||invocationRecord(owner,id)!=null)return;
@@ -4141,7 +4179,7 @@ public final class Engine {
                 QuotaDelegation.remaining(UsageWidgetData.codex(rateLimits,codexQuotaObservedAt),now):Double.NaN;
             return new QuotaDelegation.Peer(id,"codex",accountProfiles.activeKey(),quotaAccess(null,id),quotaApproval(approvalMode),remaining,available);
         }
-        JSONObject member=AgentGroup.member(owner,id);
+        JSONObject member=effectiveMember(AgentGroup.member(owner,id));
         if(member==null)return null;
         String[] spec=AgentGroup.agent(id);if(spec==null||!Set.of("claude","agy").contains(spec[1]))return null;
         JSONObject cap=null;
@@ -4405,7 +4443,8 @@ public final class Engine {
         if (testAgentTransport != null) testAgentTransport.handle("agents.stop", obj("runId", runId), (r, e) -> {});
         else if (agentBridge != null) agentBridge.stop(runId);
     }
-    private void startAgent(GroupRun run, JSONObject owner, JSONObject member, JSONArray callers) {
+    private void startAgent(GroupRun run, JSONObject owner, JSONObject storedMember, JSONArray callers) {
+        JSONObject member = effectiveMember(storedMember);
         String id = member.optString("id"), mode = member.optString("mode", "chat"), key = owner.optString("workspaceKey");
         JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(owner,id),
             "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);
@@ -4426,7 +4465,7 @@ public final class Engine {
                 return;
             }
             if (!mode.equals("chat")) {
-                if (key.isBlank()) throw new IOException(t("This chat has no work folder. Change the agent's permission to 'Chat only'."));
+                // An empty project key selects the app-private general workspace.
                 if (terminal.busy()) throw new IOException(t("Stop the running terminal command first."));
                 withWorkspace(key, () -> { documents.requireWorkspaceAvailable(); return null; });
             }

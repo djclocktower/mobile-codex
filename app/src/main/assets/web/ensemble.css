@@ -205,3 +205,11 @@ body .topbar,.topbar.scrolled {box-shadow:none;background:var(--bg);border:0}
 #chat-menu #ens-workflow svg {stroke:none;fill:currentColor}
 @media(max-width:355px){#composer:has(#stop:not([hidden])):has(#send:not([hidden])) #agents-avatars{display:none}
 #composer:has(#stop:not([hidden])):has(#send:not([hidden])) #ens-members{display:block;font-size:12px}}
+
+#chat-menu .ens-access {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 8px;border-bottom:1px solid var(--divider);font-size:16px;cursor:pointer}
+#ens-access-note {display:block;color:var(--text-2);font-size:13px;line-height:1.4;margin-top:3px}
+#ens-access {appearance:none;flex:none;display:block;width:46px;height:28px;padding:3px;margin:0;border:0;border-radius:20px;background:var(--text-3);cursor:pointer}
+#ens-access:checked {background:var(--solid)}
+#ens-access:before {content:'';display:block;background:white;width:22px;height:22px;border-radius:50%}
+#ens-access:checked:before {transform:translateX(18px)}
+#ens-access:disabled {opacity:.6}

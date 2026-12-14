@@ -754,7 +754,27 @@
         }).catch(e=>toast(e.message)).finally(finish);
       }
     }
+    let changingAccess=false;
+    function syncAccess(){
+      const control=$('ens-access'),s=getState();
+      control.disabled=changingAccess||!!s.busy||!!s.proBusy||!!s.agentRun||typeof s.fullTeamAccess!=='boolean';
+      if(!changingAccess)control.checked=s.fullTeamAccess===true;
+      $('ens-access-note').textContent=changingAccess?'Saving…':control.disabled?'Available when the team is idle.':
+        control.checked?'All chats · Agents can change files, run commands and use permitted phone controls without asking.':'Using individual permissions and approvals in all chats.';
+    }
+    $('ens-access').onchange=async e=>{
+      if(changingAccess)return;
+      const enabled=e.target.checked;
+      changingAccess=true;syncAccess();
+      try{
+        const result=await call('team.access.set',{enabled});
+        if(result?.fullTeamAccess!==enabled)throw new Error('Could not confirm access. Check permissions.');
+        renderState(result);
+      }catch(error){toast(error.message);}
+      finally{changingAccess=false;syncAccess();}
+    };
     function render(){
+      syncAccess();
       const s=getState(), keys=[s.accounts?.find(a=>a.active)?.key||'',s.workspace?.key||''];
       const next='ensemble:v2:'+JSON.stringify([...keys,s.threadId||'']);
       if (next!==scope){
@@ -817,6 +837,7 @@
     for (const [id,key] of Object.entries({desk:'tasks',board:'board',progress:'board',warning:'board',model:'models',projects:'projects'})) $('ens-'+id).onclick=()=>open(key);
     const menu=$('chat-menu');
     $('ens-menu').onclick=()=>{
+      syncAccess();
       $('ens-advanced').open=prefs.code;
       const fast=menu.querySelector('[data-tool="fast-mode"]');
       fast.disabled=$('fast-mode').disabled;

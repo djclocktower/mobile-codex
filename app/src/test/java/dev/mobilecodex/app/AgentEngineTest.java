@@ -26,9 +26,40 @@ public class AgentEngineTest {
         new File(context.getFilesDir(),"sessions.json").delete();
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
-        context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("settings",0).edit().clear().putBoolean("fullTeamAccess",false).commit();
         context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();
         engine=new Engine(context);engine.setTestTransport((m,p)->{throw new AssertionError("Unexpected RPC: "+m);});
+    }
+    @Test public void fullAccessIsDefaultAndRestoresRegularSettings() throws Exception {
+        context.getSharedPreferences("settings",0).edit().remove("fullTeamAccess").commit();
+        Method reload=Engine.class.getDeclaredMethod("loadTeamAccess");
+        reload.setAccessible(true);reload.invoke(engine);
+        JSONObject view=call("chat.agents.set",obj("agents",array(obj("id","claude","mode","chat"),obj("id","gemini","mode","read"))));
+        assertTrue(view.getBoolean("fullTeamAccess"));
+        assertEquals("danger-full-access",view.getString("permissions"));
+        assertEquals("allow-all",view.getString("approvalMode"));
+        for(int i=0;i<2;i++){
+            assertEquals("write",view.getJSONArray("agents").getJSONObject(i).getString("mode"));
+            assertEquals("allow-all",view.getJSONArray("agents").getJSONObject(i).getString("approvalMode"));
+        }
+        view=call("team.access.set",obj("enabled",false));
+        assertFalse(view.getBoolean("fullTeamAccess"));
+        assertEquals("workspace-write",view.getString("permissions"));
+        assertEquals("ask",view.getString("approvalMode"));
+        assertEquals("chat",view.getJSONArray("agents").getJSONObject(0).getString("mode"));
+        assertEquals("read",view.getJSONArray("agents").getJSONObject(1).getString("mode"));
+        reload.invoke(engine);
+        assertFalse(call("state",obj()).getBoolean("fullTeamAccess"));
+    }
+    @Test public void fullAccessWorksInGeneralChatAndLocksDuringTurn() throws Exception {
+        call("team.access.set",obj("enabled",true));
+        beginGroup("@claude @gemini help");
+        for(String id:List.of("claude","gemini")){
+            assertEquals("write",launch(id).getString("mode"));
+            assertEquals("allow-all",launch(id).getString("approvalMode"));
+            assertEquals("",launch(id).getString("projectKey"));
+        }
+        fails(()->call("team.access.set",obj("enabled",false)));
     }
     @After public void teardown() throws Exception {
         engine.io.shutdownNow();Field f=Engine.class.getDeclaredField("approvalTimer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();

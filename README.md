@@ -2,13 +2,17 @@
 
 A personal Android fork of [Mobile Codex](https://github.com/nokryong/mobile-codex/tree/c79d93ad823adf907ea037a072e5b6d723cf9a1d). Ensemble runs the agent clients and coordinates work on your phone. Model inference uses the providers' online services. No desktop host is needed.
 
-**Beta 0.5.3-beta.7** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
+**Beta 0.5.3-beta.8** requires ARM64, Android 10 or newer, a current Android System WebView and internet access. Its separate application ID is `dev.djclocktower.ensemble`. It has its own sign-ins and storage. The upstream application remains separate.
 
 The app is English-only. Beta 5 removes the Korean interface and language setting, the bundled character artwork, chat emotes and custom character packs. Codex shows the app logo and other agents show a letter avatar.
 
 ## Chat menu
 
-Open **⋯** to switch between General chat and Code mode, start a new chat, connect agents, select models, change workflow or check usage. **More tools** contains the terminal, files, changes, access, Codex settings, fast mode, tools, settings and prompt suggestions. Tap the participants beside the attachment button for individual permissions. General chat skips code-specific instructions and keeps existing permissions. Claude can use WebSearch for public queries where supported. This does not grant local file, phone or command access.
+Open **⋯** to switch between General chat and Code mode, start a new chat, connect agents, select models, change workflow or check usage. **More tools** contains the terminal, files, changes, access, Codex settings, fast mode, tools, settings and prompt suggestions. General chat skips code-specific instructions. Code mode adds project guidance.
+
+**Full tool access is on by default in all chats.** Codex, Claude and Gemini can change or delete files, run commands and use phone controls you have enabled without asking for each action. Commands can reach beyond the project within Android’s app permissions. General chat uses the app’s own workspace. File and phone tools use the existing Android bridge. Claude and Gemini can search and retrieve web pages when their providers support it. Local models stay chat-only.
+
+To restore individual settings, stop active work and turn off **⋯ → Full tool access**. Check existing approvals under **More tools → Access** and tap the avatars for each participant’s settings. Any previously selected individual permissions still apply. The switch persists across restarts. Changes to the team or its permissions may pause scheduled tasks until reviewed. The participant history lists recent mobile tool requests by name without arguments or results.
 
 ## First run
 

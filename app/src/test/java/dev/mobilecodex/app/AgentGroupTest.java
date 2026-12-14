@@ -46,8 +46,8 @@ public class AgentGroupTest {
         assertTrue(first.contains("[User] first question")); assertTrue(first.contains("[@codex (Codex)] Codex answer"));
         claude.put("cursorId", "3");
         String next = AgentGroup.agentPrompt(s, claude, messages);
-        assertFalse(next.contains("first question")); assertTrue(next.contains("[User] second question"));
-        assertTrue(next.contains("You are @claude (Claude) in a Mobile Codex group chat"));
+        assertFalse(next.contains("Reply now.")); assertFalse(next.contains("first question")); assertTrue(next.contains("[User] second question"));
+        assertTrue(next.contains("You are @claude (Claude)"));
     }
     @Test public void imageScopeFollowsLatestUserMessageIncludingAfterAssistantReplies() throws Exception {
         JSONArray files = array(obj("id", "image", "path", "/private/original", "image", obj()));

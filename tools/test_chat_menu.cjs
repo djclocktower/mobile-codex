@@ -22,6 +22,11 @@ const {createReviewServer}=require('./ui_review_server.cjs');
         window.joins=[];
         window.Native.postMessage=raw=>{
           const m=JSON.parse(raw);
+          if(m.action==='team.access.set'){
+            s.fullTeamAccess=m.args.enabled;
+            setTimeout(()=>window.mobileCodexEvent('response',{id:m.id,result:s}),10);
+            return;
+          }
           if(m.action!=='chat.agents.set'&&m.action!=='agents.providers.check')return base(raw);
           let result;
           if(m.action==='agents.providers.check'){
@@ -33,12 +38,24 @@ const {createReviewServer}=require('./ui_review_server.cjs');
           }
           setTimeout(()=>window.mobileCodexEvent('response',{id:m.id,result}),5);
         };
-        Object.assign(s,{workspace:{selected:false},agents:[],agentProviders:[],linux:{enabled:true,installed:true},messages:[],threadId:''});
+        Object.assign(s,{fullTeamAccess:true,workspace:{selected:false},agents:[],agentProviders:[],linux:{enabled:true,installed:true},messages:[],threadId:''});
         window.mobileCodexEvent('state',s);
       });
       await page.waitForFunction(()=>document.querySelector('#ens-members').textContent==='3 agents');
       assert.deepEqual(await page.evaluate(()=>window.joins[0].map(a=>[a.id,a.mode])),[['claude','chat'],['gemini','chat']]);
       await snap('welcome');
+      await page.click('#ens-menu');
+      const access=page.getByRole('switch',{name:'Full tool access'});
+      assert.ok(await access.isChecked());
+      await snap('access');
+      for(const enabled of [false,true]){
+        await access.click();
+        await page.waitForFunction(value=>!document.querySelector('#ens-access').disabled&&window.UiReview.state.fullTeamAccess===value,enabled);
+        assert.equal(await access.isChecked(),enabled);
+        assert.ok(await page.isVisible('#chat-menu'));
+      }
+      await page.click('#chat-menu [data-close]');
+
       await page.evaluate(()=>{
         const s=window.UiReview.state;
         Object.assign(s,{threadId:'new-conversation',busy:true,turnId:'1',agentRun:{active:['codex'],states:{}},messages:[
@@ -61,6 +78,7 @@ const {createReviewServer}=require('./ui_review_server.cjs');
       await page.click('#ens-menu');
       assert.equal(await page.getAttribute('#ens-general','aria-pressed'),'true');
       await snap('menu');
+      assert.ok(await access.isDisabled());
       await page.click('#ens-code');
       await page.click('#ens-menu');
       await page.click('#ens-general');

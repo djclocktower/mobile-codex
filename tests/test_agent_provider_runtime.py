@@ -61,6 +61,20 @@ class RoomProviderRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.supports_auto_review('claude', help_text.replace(', auto', '')))
         self.assertFalse(runtime.supports_auto_review('claude', '--model auto'))
 
+    def test_full_access_adds_web_fetch_and_mobile_tools(self):
+        config = {'mode': 'write', 'approvalMode': 'allow-all'}
+        args = runtime.arguments('claude', '/bin/claude', config)
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch,WebFetch')
+        self.assertEqual(args[args.index('--allowedTools') + 1], 'WebSearch,WebFetch')
+        self.assertIn('mcp__mobile__*', args)
+        with tempfile.TemporaryDirectory() as root, patch.object(runtime, 'write_json') as write, patch.object(Path, 'mkdir'), patch.object(Path, 'write_text') as agent:
+            runtime.configure('agy', config, {'HOME': root})
+            self.assertIn('tools: [search_web, read_url_content]', agent.call_args.args[0])
+            settings = write.call_args_list[1].args[1]
+            self.assertIn('mcp(mobile/*)', settings['permissions']['allow'])
+            self.assertIn('read_url(*)', settings['permissions']['allow'])
+            self.assertNotIn('read_url(*)', settings['permissions']['deny'])
+
     def test_chat_allows_only_web_search(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'chat'})
         self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')

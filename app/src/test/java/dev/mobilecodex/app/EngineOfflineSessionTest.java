@@ -77,6 +77,7 @@ public class EngineOfflineSessionTest {
         engine.io.shutdownNow();
     }
     @Test public void approvalReviewModesStaySeparateFromFileAccess() throws Exception {
+        context.getSharedPreferences("settings",0).edit().putBoolean("fullTeamAccess",false).putString("approvalMode","auto-review").commit();
         Engine engine = new Engine(context);
         Method method = Engine.class.getDeclaredMethod("threadStartParams", String.class); method.setAccessible(true);
         JSONObject automatic = (JSONObject) method.invoke(engine, "");

@@ -391,7 +391,7 @@
     $('composer-options').title = model + ' · ' + effort;
     $('approval-mode').title = t('Codex approval mode') + ': ' + approval;
     $('approval-mode').setAttribute('aria-label', t('Codex approval mode'));
-    $('permission-help').textContent = state.busy ? t('You can change permissions when the task finishes.') : ({'read-only':t('Read and review files.'), 'workspace-write':t('Allow changes to files in the selected project.'), 'danger-full-access':t('Access device files and commands allowed by Android app permissions.')}[$('permissions').value] || '');
+    $('permission-help').textContent = state.fullTeamAccess ? t('Turn off Full tool access in the chat menu to adjust individual settings.') : state.busy ? t('You can change permissions when the task finishes.') : ({'read-only':t('Read and review files.'), 'workspace-write':t('Allow changes to files in the selected project.'), 'danger-full-access':t('Access device files and commands allowed by Android app permissions.')}[$('permissions').value] || '');
     const current = state.models.find(m => (m.model || m.id) === $('model').value) || state.models.find(m => m.isDefault);
     $('model-help').textContent = current?.description || (current ? t('A model available to the connected account.') : t('Refresh the model list.'));
     syncReasoningPicker();
@@ -452,10 +452,12 @@
   }
   function syncPermissionControls(mode, disabled = !!state.busy) {
     const value = ['read-only','workspace-write','danger-full-access'].includes(mode) ? mode : 'workspace-write';
+    disabled ||= !!state.fullTeamAccess;
     $('permissions').value = value; $('permissions').disabled = disabled;
     document.querySelectorAll('input[name="permission"]').forEach(r => { r.checked = r.value === value; r.disabled = disabled; });
   }
   function syncApprovalControl(disabled = !!state.busy) {
+    disabled ||= !!state.fullTeamAccess;
     const select = $('approval-mode'); select.value = state.approvalMode || 'auto-review'; select.disabled = disabled;
   }
   async function setApprovalMode(mode) {

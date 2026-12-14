@@ -199,15 +199,16 @@ def arguments(provider, binary, config):
         if config.get(key) and not SAFE.fullmatch(config[key]):
             raise ValueError('Invalid CLI option: ' + key)
     if provider == 'claude':
+        web = 'WebSearch,WebFetch' if approval == 'allow-all' and config.get('mode') == 'write' else 'WebSearch'
         args = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--include-partial-messages', '--tools', 'WebSearch', '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
+                '--include-partial-messages', '--tools', web, '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
                 '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--permission-mode',
                 'auto' if approval == 'auto-review' else 'dontAsk']
         # Pre-allowing the MCP wildcard skips Claude's classifier. Only manual/all
         # modes delegate approval entirely to Android; auto must pass the native gate.
         args += ['--append-system-prompt', 'WebSearch is available for public information in chat and project modes. Keep private context out of queries. Cite results and report search errors honestly.']
         if approval != 'auto-review':
-            args += ['--allowedTools', 'WebSearch']
+            args += ['--allowedTools', web]
             if config.get('mode') != 'chat':
                 args.append('mcp__mobile__*')
         if config.get('sessionId'):
@@ -234,17 +235,19 @@ def configure(provider, config, env):
         home = Path(env['HOME'])
         settings_path = home / '.gemini/antigravity-cli/settings.json'
         settings = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.exists() else {}
+        full = config.get('mode') == 'write' and config.get('approvalMode') == 'allow-all'
         settings.update({
             'toolPermission': 'request-review', 'artifactReviewPolicy': 'asks-for-review',
-            'permissions': {'deny': ['command(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)'],
-                            'allow': ['mcp(attachments/read_attached_images)'] +
+            'permissions': {'deny': ['command(*)', 'read_file(*)', 'write_file(*)'] + ([] if full else ['read_url(*)']),
+                            'allow': ['mcp(attachments/read_attached_images)'] + (['read_url(*)'] if full else []) +
                                      ([] if config.get('mode') == 'chat' else ['mcp(mobile/*)'])}})
         write_json(settings_path, settings)
         write_json(Path('/workspace/.agents/mcp_config.json'), mcp)
         agent = Path('/workspace/.agents/agents/mobile-room.md')
         agent.parent.mkdir(parents=True, exist_ok=True)
+        web_tools = '[search_web, read_url_content]' if full else '[search_web]'
         agent.write_text('---\nname: mobile-room\ndescription: Mobile Codex room participant\nmainAgent: true\nsubagent: false\n'
-                         'commandExecutionPolicy: off\ntools: []\n---\n'
+                         f'commandExecutionPolicy: off\ninheritMcp: true\ntools: {web_tools}\n---\n'
                          'Use only the provided mobile MCP tools for project and phone operations.\n', encoding='utf-8')
 
 CLAUDE_USAGE_LINE = re.compile(r'^\s*(\S.*?):\s*(\d{1,3}(?:\.\d+)?)%\s*used(?:\s*[·•|-]\s*resets\s+(.+?))?\s*$', re.I)

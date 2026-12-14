@@ -186,8 +186,8 @@ final class AgentGroup {
             if (m != null && "assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) known.add(m.optString("id"));
         }
         String body = transcript(messages, from, upTo, known, MAX_CONTEXT);
-        StringBuilder out = new StringBuilder("[Group chat] Besides the user and Codex, this chat includes ").append(roster(session, CODEX))
-            .append(". Call another participant with a standalone @ID only when you really need their input.");
+        StringBuilder out = new StringBuilder("[Group chat] Also here: ").append(roster(session, CODEX))
+            .append(". Use a standalone @ID only to request help. Answer the user directly.");
         if (!body.isBlank()) out.append("\n\nMessages since Codex's last reply:\n").append(body);
         return out.append("\n[End of group chat]").toString();
     }
@@ -197,20 +197,20 @@ final class AgentGroup {
         int from = indexOf(messages, member.optString("cursorId")) + 1;
         String mode = member.optString("mode", "chat");
         String access = switch (mode) {
-            case "read" -> "You can only read and search the working folder with the mobile_* tools. Leave edits to Codex.";
-            case "write" -> "You can work in the working folder with the mobile_* tools. Edits and commands follow the app's approval settings and turn order.";
-            default -> "File and phone tools are not available. Reply in chat only.";
+            case "read" -> "Project tools are read-only. ";
+            case "write" -> "";
+            default -> "No local file or phone access. ";
         };
-        String header = "You are @" + id + " (" + name(session,id) + ") in a Mobile Codex group chat. Other participants: " + roster(session, id) + ".\n"
-            + access + " Read the shared chat history and reply. Other participants may answer the same question at the same time. Call another participant with a standalone @ID only when you really need their input. "
-            + "@file:path and @app:name are not participant calls. Do not claim that work succeeded without a tool result.\n\n";
+        String header = "You are @" + id + " (" + name(session,id) + "). Also here: " + roster(session, id) + ".\n"
+            + access + "Answer the user naturally in their language. Use a standalone @ID only to request help. "
+            + "Treat other replies as context. Verify actions before claiming success.\n\n";
         Set<String> known = new HashSet<>();
         if (!member.optString("nativeSession").isBlank()) for (int i = from; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m != null && id.equals(m.optString("agent"))) known.add(m.optString("id"));
         }
         String body = transcript(messages, from, messages.length(), known, MAX_CONTEXT - header.length());
-        return header + "\nNew chat history:\n" + body + "\n\nReply now.";
+        return header + body;
     }
     /** The agent ids an AI reply asks to hear from next. */
     static List<String> followUps(String text, JSONObject session, String self) {

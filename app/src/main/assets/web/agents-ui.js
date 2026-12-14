@@ -103,6 +103,7 @@
         const source=(row.callers||[]).map(id=>callers[id]).filter(Boolean).join(', ');
         const date=new Date(Number(row.startedAt));const when=Number.isFinite(date.getTime())?date.toLocaleString(window.MobileCodexLocale?.language?.()):'';
         item.append(el('strong',invocationAccount(row,state)),el('small',[when,t(statusLabels[row.status]||'Outcome unknown'),source?t('Called by {name}',{name:source}):'',Number.isFinite(row.workMs)?duration(row.workMs):''].filter(Boolean).join(' · ')));
+        if(row.tools?.length)item.append(el('small','Tool requests · '+row.tools.map(name=>name.replace(/^mobile_/,'').replaceAll('_',' ')).join(', ')));
         list.append(item);
       }
       body.append(list);
@@ -126,9 +127,9 @@
       effort.value = $('effort').value; effort.disabled = $('effort').disabled;
       effort.onchange = () => { $('effort').value = effort.value; $('effort').dispatchEvent(new Event('change')); };
       const approval = select([...$('approval-mode').options].map(o => ({id:o.value, label:o.textContent})), state.approvalMode || 'auto-review', t('Codex approval mode'));
-      approval.disabled = !!state.busy;
+      approval.disabled = !!state.busy || !!state.fullTeamAccess;
       approval.onchange = () => { $('approval-mode').value = approval.value; $('approval-mode').dispatchEvent(new Event('change')); };
-      box.append(field(t('Model'), model), field(t('Reasoning'), effort), field(t('Approval handling'), approval), el('small', t('Same setting as the model picker below.'), 'muted'));
+      box.append(field(t('Model'), model), field(t('Reasoning'), effort), field(t('Approval handling'), approval), el('small', state.fullTeamAccess?t('Full tool access is on in the chat menu.'):t('Applies to Codex in all chats.'), 'muted'));
       return box;
     }
     function agentSettings(agent) {
@@ -147,7 +148,8 @@
       const approvalValue = agent.approvalMode || 'ask', supported = approvalOptions.some(o => o.id === approvalValue);
       if (!supported) approvalOptions.unshift({id:'', label:t('Choose approval mode')});
       const approval = select(approvalOptions, supported ? approvalValue : '', agent.name + ' ' + t('Approval handling'));
-      approval.disabled = agent.mode !== 'write';
+      mode.disabled=!!getState().fullTeamAccess;
+      approval.disabled = mode.disabled || agent.mode !== 'write';
       approval.onchange = () => { if (approval.value) return setAgents([{id:agent.id, approvalMode:approval.value}]); };
       model.onchange = () => {
         const next = available.find(m => m.id === model.value), levels = next?.efforts || [];
@@ -158,7 +160,11 @@
       const remove = btn(t('Remove from chat'), () => setAgents([{id:agent.id, enabled:false}]), 'secondary-button agent-remove');
       box.append(field(t('Model'),model));
       if(agent.alias)box.append(el('small','@'+agent.alias,'muted'));
-      if(agent.id!=='local')box.append(field(t('Reasoning'),effort),field(t('Permission'),mode),field(t('Approval handling'),approval));
+      if(agent.id!=='local'){
+        box.append(field(t('Reasoning'),effort));
+        if(getState().fullTeamAccess)box.append(el('small','Full tool access is on in the chat menu.','muted'));
+        else box.append(field(t('Permission'),mode),field(t('Approval handling'),approval));
+      }
       else box.append(el('small',t('Local models are chat-only.'),'muted'));
       if (info.state && info.state !== 'ready') box.append(el('p', t(PROVIDER_STATE[info.state] || 'Not checked') + (info.reason ? ' · ' + info.reason : ''), 'agent-warning'), btn(t('Connect account'), openAccounts));
       box.append(remove);
@@ -187,7 +193,7 @@
       const panel = $('agents-panel'); if (!panel || panel.hidden) return;
       const state = getState(); renderInvocationHistory();
       if(clockState!==state){clockState=state;clockReceivedAt=performance.now();}
-      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, !!state.codexClock,state.localModels,state.codexName, state.approvalMode, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
+      const signature = JSON.stringify([state.threadId, state.agents, state.agentRun, !!state.codexClock,state.localModels,state.codexName, state.approvalMode, state.fullTeamAccess, state.busy, catalog, state.models?.length, $('model').value, $('effort').value, [...expanded], window.MobileCodexLocale?.language?.()]);
       // Never rebuild a select the user is operating.
       if (signature === panelSignature || (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) { updateClocks(); return; }
       panelSignature = signature;
@@ -221,8 +227,7 @@
         if (pick) {
           const mode = select((agent.id==='local'?MODES.slice(0,1):MODES).map(m => ({id:m.id, label:t(m.label)})), pick.mode, agent.name + ' ' + t('Permission'));
           mode.onchange = () => { pick.mode = mode.value; };
-          row.append(field(t('Permission'), mode));
-          if (pick.mode !== 'chat' && !workspace?.selected) row.append(el('p', t('Select a work folder to use file permissions.'), 'agent-warning'));
+          if(!getState().fullTeamAccess)row.append(field(t('Permission'), mode));
         }
         return row;
       });
