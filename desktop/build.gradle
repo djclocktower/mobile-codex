@@ -1,0 +1,105 @@
+plugins { id 'application' }
+
+def androidApp = file('../app')
+def appVersion = (androidApp.toPath().resolve('build.gradle').toFile().text =~ /versionName '([^']+)'/)[0][1]
+version = appVersion
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 17 }
+
+// The engine and its portable collaborators are compiled from the Android
+// sources unchanged. Classes that are Android screens, services or bundled
+// phone runtimes have a PC stand-in with the same name under src/main/java.
+def androidOnly = [
+    'MainActivity', 'ChatWebActivity', 'ProWebTransport', 'MobileCodexApp', 'SafeWebViewLayout',
+    'PhoneUseService', 'PhoneScreen', 'FloatingChat', 'EngineService', 'CodexNotificationReceiver',
+    'UsageWidgetProvider', 'UsageWidgetRenderer', 'UsageWidgetJobService',
+    'LiveAudioService', 'LiveAudioRoute', 'LiveRtc', 'NativeLiveRtc', 'LivePlaybackWatchdog', 'DeviceLiveSpeech',
+    'InlineDictation', 'VoiceInput', 'VoiceInputActivity',
+    'AppUpdates', 'CharacterPacks', 'ChatIconStore', 'BuiltinIcons',
+    'DevTools', 'LinuxRuntime', 'ErrorReports',
+]
+sourceSets {
+    main {
+        java {
+            def shared = new File(androidApp, 'src/main/java')
+            srcDir shared
+            // Android's own org.json, so shared code parses exactly as it does on a phone.
+            srcDir 'third_party/android-json'
+            exclude { it.file.toPath().startsWith(shared.toPath()) && !it.isDirectory()
+                && it.file.parentFile.name == 'app' && androidOnly.contains(it.file.name - '.java') }
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+def packagedAssets = tasks.register('packagedAssets', Sync) {
+    from(new File(androidApp, 'src/main/assets')) {
+        include 'web/**', 'translations-en.json', 'rooms/terminal_io.py', 'pro-consult-mcp.py'
+        into 'assets'
+    }
+    from(file('..')) {
+        include 'LICENSE', 'THIRD_PARTY_NOTICES.md'
+        into 'assets/legal'
+    }
+    into layout.buildDirectory.dir('generated/assets')
+}
+def versionResource = tasks.register('versionResource') {
+    def output = layout.buildDirectory.file('generated/version/desktop/version.txt')
+    inputs.property('version', appVersion)
+    outputs.file(output)
+    doLast { output.get().asFile.text = appVersion }
+}
+sourceSets.main.resources.srcDir(packagedAssets)
+sourceSets.main.resources.srcDir(files(layout.buildDirectory.dir('generated/version')).builtBy(versionResource))
+
+application {
+    mainClass = 'dev.mobilecodex.app.DesktopMain'
+    applicationName = 'mobile-codex'
+}
+tasks.named('jar') {
+    manifest { attributes 'Main-Class': 'dev.mobilecodex.app.DesktopMain', 'Implementation-Version': appVersion }
+}
+// One self-contained jar: `java -jar mobile-codex-desktop.jar`.
+tasks.register('fatJar', Jar) {
+    archiveFileName = 'mobile-codex-desktop.jar'
+    manifest { attributes 'Main-Class': 'dev.mobilecodex.app.DesktopMain', 'Implementation-Version': appVersion }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from sourceSets.main.output
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}
+tasks.named('assemble') { dependsOn 'fatJar' }
+
+// Native package with its own Java runtime, built by the JDK's jpackage for the
+// operating system the build runs on. `appImage` makes a runnable folder (.app on
+// macOS); `installer` makes the platform's installer (msi, dmg or deb).
+def os = org.gradle.internal.os.OperatingSystem.current()
+def jpackageTask = { String taskName, List<String> extra ->
+    tasks.register(taskName, Exec) {
+        dependsOn 'fatJar'
+        def input = layout.buildDirectory.dir('jpackage-input')
+        def output = layout.buildDirectory.dir(taskName)
+        def launcher = javaToolchains.launcherFor(java.toolchain).get()
+        doFirst {
+            delete input, output
+            copy { from tasks.named('fatJar'); into input }
+        }
+        executable = new File(launcher.metadata.installationPath.asFile, os.windows ? 'bin/jpackage.exe' : 'bin/jpackage')
+        args = ['--name', 'Mobile Codex', '--app-version', appVersion.replaceAll(/[^0-9.].*$/, ''),
+            '--input', input.get().asFile.path, '--main-jar', 'mobile-codex-desktop.jar',
+            '--main-class', 'dev.mobilecodex.app.DesktopMain', '--dest', output.get().asFile.path,
+            '--add-modules', 'java.base,java.desktop,jdk.httpserver,jdk.crypto.ec,jdk.charsets',
+            '--java-options', '-Dfile.encoding=UTF-8', '--vendor', 'Mobile Codex', '--copyright', 'GNU General Public License v3'] + extra
+    }
+}
+jpackageTask('appImage', ['--type', 'app-image'])
+jpackageTask('installer', os.windows ? ['--type', 'msi', '--win-menu', '--win-shortcut', '--win-per-user-install', '--win-upgrade-uuid', '6f0d6c3e-7a1b-4f0e-9b52-3c1f5a2d8e41']
+    : os.macOsX ? ['--type', 'dmg'] : ['--type', 'deb', '--linux-shortcut', '--linux-package-name', 'mobile-codex'])
+tasks.named('test') { testLogging { events 'failed'; exceptionFormat 'full' } }

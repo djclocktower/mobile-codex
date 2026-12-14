@@ -231,6 +231,16 @@ Android 10은 화면 요소를 읽고, Android 11 이상은 스크린샷도 사�
 - **로컬 캐릭터 팩:** **설정 → 일반**에서 `character-packs` 루트 폴더를 한 번 선택합니다. `Documents/MobileCodex/character-packs`는 예시일 뿐 어느 일반 폴더든 연결할 수 있습니다. 루트 아래 팩 폴더에 32개 이미지를 복사하고 `mapping.json`을 둔 뒤 새로고침하고 목록에서 팩을 선택하세요. 파일을 바꾸거나 삭제한 뒤에도 새로고침하며, 접근 권한을 잃으면 루트 폴더를 다시 선택하세요. 각 팩은 `mapping.json`으로 32개 기본 상태 키를 연결하며 PNG·WebP는 파일당 4 MiB 이하, 가로·세로 각각 2048px 이하이어야 합니다. [32개 상태 전체 예제](docs/examples/character-pack-default/README.md)를 참고하세요.
 - **도구 진단:** 설정 → 도구 → **도구 실행 확인**에서 Python·Node.js·Git 등의 실행 상태를 로그인 없이 확인합니다.
 
+## PC 앱 (Windows, macOS, Linux)
+
+`desktop/`에서 같은 앱을 컴퓨터용으로 빌드할 수 있습니다. 이 앱의 화면과 엔진을 그대로 사용하며, PC에 설치된 Codex CLI, Git, 셸로 작업합니다. Live 음성, 휴대전화 제어, 선택형 Linux 환경, 초대 에이전트, 앱 내 업데이트는 Android 전용입니다. 요구 사항과 빌드 방법, 차이점은 [desktop/README.md](desktop/README.md)를 참고하세요.
+
+```sh
+npm install -g @openai/codex
+./gradlew -p desktop fatJar
+java -jar desktop/build/libs/mobile-codex-desktop.jar
+```
+
 ## Android에서 알아둘 점
 
 기기별 동작은 Android·WebView·권한 설정에 따라 달라질 수 있습니다. 자동 테스트와 실기기 확인 범위는 [검증 기록](docs/verification.md)과 [기기 검증 목록](docs/device-validation.md)을 참고하세요.

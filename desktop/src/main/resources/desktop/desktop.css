@@ -1,0 +1,29 @@
+/* PC-only presentation. Controls for phone-only features are hidden rather than left to fail. */
+.desktop-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); }
+.desktop-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.desktop-dialog-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.desktop-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.desktop-path { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line, #8884); background: transparent; color: inherit; }
+.desktop-places { display: flex; flex-wrap: wrap; gap: 6px; }
+.desktop-folders { display: flex; flex-direction: column; min-height: 180px; max-height: 44vh; overflow: auto; border: 1px solid var(--line, #8884); border-radius: 12px; padding: 4px; }
+.desktop-folder { all: unset; box-sizing: border-box; cursor: pointer; padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.desktop-folder:hover, .desktop-folder:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
+.desktop-folder:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.desktop-note:empty { display: none; }
+.desktop-approval { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
+.desktop-offline-banner { display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2147483647; padding: 10px 16px; border-radius: 12px; background: #b3261e; color: #fff; box-shadow: 0 6px 24px #0006; }
+.desktop-offline .desktop-offline-banner { display: block; }
+
+/* Features that depend on Android itself: dictation, Live voice, phone control, the Linux
+   guest (and the invited agents that run inside it), APK updates and the report relay. */
+.desktop #voice-input, .desktop #live-start, .desktop #dictation,
+.desktop #agents-toggle, .desktop #composer-invite,
+.desktop #phone-stop-banner, .desktop #storage-access, .desktop #storage-status,
+.desktop #delegation-card, .desktop #linux-environment-card, .desktop .linux-enable-row,
+.desktop .devtools-card:has(#phone-settings), .desktop .devtools-card:has(#linux-voice-row),
+.desktop #provider-accounts, .desktop .quota-delegation-settings,
+.desktop .devtools-card:has(#devtools-check) > p.muted:last-child,
+.desktop #report-open, .desktop #character-pack-folder,
+.desktop .text-size-row, .desktop .notification-permission-row,
+.desktop .settings-row:has(#notification-vibration-toggle),
+.desktop [data-settings-tab="updates"], .desktop [data-settings-panel="updates"] { display: none !important; }

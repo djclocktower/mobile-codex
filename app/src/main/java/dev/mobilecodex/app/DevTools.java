@@ -109,6 +109,35 @@ final class DevTools {
             for (Path child : files.sorted(Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList())) Files.deleteIfExists(child);
         }
     }
+    /** The bundled Codex executable. Android only ships an ARM64 build. */
+    File codexBinary() throws IOException {
+        if (!Arrays.asList(android.os.Build.SUPPORTED_ABIS).contains("arm64-v8a"))
+            throw new IOException(t("이 알파 버전은 ARM64 안드로이드 기기용입니다."));
+        File binary = new File(nativeDir, "libcodex.so");
+        if (!binary.isFile() || !binary.canExecute()) throw new IOException(t("실행 엔진이 포함되지 않았습니다. 전체 APK를 다시 설치해 주세요."));
+        return binary;
+    }
+    /** Command names for the native executables, which Android only installs under library names. */
+    File aliases() throws Exception {
+        File bin = new File(context.getFilesDir(), "runtime-bin");
+        if (!bin.isDirectory() && !bin.mkdirs()) throw new IOException(t("명령 경로를 만들 수 없습니다."));
+        for (String[] pair : new String[][]{{"codex", "libcodex.so"}, {"codex-code-mode-host", "libcodexmodehostx.so"}}) {
+            File alias = new File(bin, pair[0]);
+            String target = new File(nativeDir, pair[1]).getAbsolutePath();
+            try { if (Os.readlink(alias.getAbsolutePath()).equals(target)) continue; } catch (android.system.ErrnoException ignored) {}
+            Files.deleteIfExists(alias.toPath());
+            Os.symlink(target, alias.getAbsolutePath());
+        }
+        return bin;
+    }
+    File git() throws Exception { return new File(prepare(), "bin/git"); }
+    /** The argv that runs one line of terminal input. */
+    List<String> shell(String command) { return List.of("/system/bin/sh", "-c", command); }
+    /** Runs the configured command under the PTY helper so interactive programs see a terminal. */
+    void attachTerminal(ProcessBuilder builder, File helper) {
+        List<String> argv = new ArrayList<>(List.of(builder.environment().get("MC_PYTHON"), helper.getAbsolutePath()));
+        argv.addAll(builder.command()); builder.command(argv);
+    }
     void configure(ProcessBuilder builder, File codexHome, File aliases) throws Exception {
         File root = prepare();
         environment(builder.environment(), root, nativeDir, context.getFilesDir(), context.getCacheDir(), codexHome, aliases, manifest);

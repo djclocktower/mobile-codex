@@ -1,0 +1,7 @@
+// Standalone build: the PC app never needs the Android Gradle plugin or SDK.
+pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { mavenCentral() }
+}
+rootProject.name = 'mobile-codex-desktop'

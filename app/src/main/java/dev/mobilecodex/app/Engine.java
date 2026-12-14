@@ -1553,11 +1553,7 @@ public final class Engine {
             if (staleRpc != null) staleRpc.close();
             if (staleProcess != null && staleProcess.isAlive()) staleProcess.destroyForcibly();
             diagnostic.stage("runtime_check");
-            if (!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))
-                throw new IOException(t("이 알파 버전은 ARM64 안드로이드 기기용입니다."));
-            File libraryDir = new File(context.getApplicationInfo().nativeLibraryDir);
-            File binary = new File(libraryDir, "libcodex.so");
-            if (!binary.isFile() || !binary.canExecute()) throw new IOException(t("실행 엔진이 포함되지 않았습니다. 전체 APK를 다시 설치해 주세요."));
+            File binary = devTools.codexBinary();
             status = t("Codex를 시작하고 있습니다"); publish();
             // Keep upstream Codex tools/features available; preserve user configuration.
             diagnostic.stage("config_prepare");
@@ -2332,8 +2328,7 @@ public final class Engine {
         return projectDirectory();
     }
     private byte[] git(File directory, List<String> arguments) throws Exception {
-        File prefix = devTools.prepare();
-        List<String> argv = new ArrayList<>(); argv.add(new File(prefix, "bin/git").getAbsolutePath()); argv.add("--no-pager"); argv.add("--literal-pathspecs"); argv.addAll(arguments);
+        List<String> argv = new ArrayList<>(); argv.add(devTools.git().getAbsolutePath()); argv.add("--no-pager"); argv.add("--literal-pathspecs"); argv.addAll(arguments);
         ProcessBuilder builder = new ProcessBuilder(argv).directory(directory);
         devTools.configure(builder, codexHome.root(), runtimeAliases()); builder.environment().put("GIT_OPTIONAL_LOCKS", "0"); builder.environment().put("GIT_TERMINAL_PROMPT", "0");
         return ProcessOutput.run(builder, 16 * 1024 * 1024, 15);
@@ -4259,18 +4254,7 @@ public final class Engine {
             persist(); publish(); return;
         }
     }
-    private File runtimeAliases() throws Exception {
-        File bin = new File(context.getFilesDir(), "runtime-bin");
-        if (!bin.isDirectory() && !bin.mkdirs()) throw new IOException(t("명령 경로를 만들 수 없습니다."));
-        for (String[] pair : new String[][]{{"codex", "libcodex.so"}, {"codex-code-mode-host", "libcodexmodehostx.so"}}) {
-            File alias = new File(bin, pair[0]);
-            String target = new File(context.getApplicationInfo().nativeLibraryDir, pair[1]).getAbsolutePath();
-            try { if (android.system.Os.readlink(alias.getAbsolutePath()).equals(target)) continue; } catch (android.system.ErrnoException ignored) {}
-            Files.deleteIfExists(alias.toPath());
-            android.system.Os.symlink(target, alias.getAbsolutePath());
-        }
-        return bin;
-    }
+    private File runtimeAliases() throws Exception { return devTools.aliases(); }
     private JSONObject runTerminal(String command) throws Exception {
         if (terminal.busy()) throw new IOException(t("터미널 명령이 실행 중입니다."));
         if (command.isBlank()) throw new IOException(t("명령을 입력해 주세요."));
@@ -4281,7 +4265,7 @@ public final class Engine {
         boolean useLinux = linux.status().optBoolean("enabled");
         if (useLinux) builder = linux.command(command, projectDirectory(), codexHome.root(), runtimeAliases());
         else {
-            builder = new ProcessBuilder("/system/bin/sh", "-c", command).directory(projectDirectory());
+            builder = new ProcessBuilder(devTools.shell(command)).directory(projectDirectory());
             devTools.configure(builder, codexHome.root(), runtimeAliases());
             linux.configureEnvironment(builder.environment());
         }
@@ -4290,8 +4274,7 @@ public final class Engine {
         try (InputStream in = context.getAssets().open("rooms/terminal_io.py")) {
             Files.copy(in, helper.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
-        List<String> argv = new ArrayList<>(List.of(builder.environment().get("MC_PYTHON"), helper.getAbsolutePath()));
-        argv.addAll(builder.command()); builder.command(argv);
+        devTools.attachTerminal(builder, helper);
         context.startForegroundService(new Intent(context, EngineService.class));
         try { return terminal.start(builder); }
         catch (Exception error) { stopServiceIfIdle(); throw error; }

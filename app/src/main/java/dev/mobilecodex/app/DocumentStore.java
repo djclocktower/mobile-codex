@@ -284,9 +284,13 @@ public final class DocumentStore {
             if (volume.equals("primary")) root = Environment.getExternalStorageDirectory().getCanonicalFile();
             else if (volume.equals("home")) root = new File(Environment.getExternalStorageDirectory(), "Documents").getCanonicalFile();
             else if (volume.matches("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}")) root = new File("/storage", volume).getCanonicalFile();
+            // PC build: a Windows drive letter is the volume. Android never uses '\\' as its separator.
+            else if (File.separatorChar == '\\' && volume.matches("[A-Za-z]")) root = new File(volume + ":\\").getCanonicalFile();
             else return null;
             File folder = new File(root, relative).getCanonicalFile();
-            if (!(folder.equals(root) || folder.getPath().startsWith(root.getPath() + File.separator))) return null;
+            // A filesystem or drive root already ends in the separator.
+            String inside = root.getPath().endsWith(File.separator) ? root.getPath() : root.getPath() + File.separator;
+            if (!(folder.equals(root) || folder.getPath().startsWith(inside))) return null;
             return folder.isDirectory() && folder.canRead() ? folder : null;
         } catch (Exception ignored) { return null; }
     }

@@ -233,6 +233,16 @@ Recognition uses the device’s configured speech service, which may use externa
 - **Local character packs:** In **Settings → General**, choose one `character-packs` root folder in the app. `Documents/MobileCodex/character-packs` is only an example; create a pack beneath the selected root, refresh the list, then select the pack. Refresh after file changes, and reselect the root if permission is lost. Each pack maps the 32 built-in state keys through `mapping.json`; PNG and WebP files must be at most 4 MiB and 2048 px on each side. See the [complete 32-state example](docs/examples/character-pack-default/README.md).
 - **Settings → Tools → Check tools** verifies bundled tool execution without requiring sign-in.
 
+## PC app (Windows, macOS, Linux)
+
+`desktop/` builds the same app for a computer. It reuses this app's screen and engine and works with the Codex CLI, Git and shell installed on the PC. Live voice, phone control, the optional Linux environment, invited agents and in-app updates are Android-only. Requirements, build commands and differences are in [desktop/README.md](desktop/README.md).
+
+```sh
+npm install -g @openai/codex
+./gradlew -p desktop fatJar
+java -jar desktop/build/libs/mobile-codex-desktop.jar
+```
+
 ## Android limitations
 
 Device-specific behavior depends on Android, WebView, and permissions. See [verification](docs/verification.md) and the [device checklist](docs/device-validation.md) for automated checks and physical-device coverage.
