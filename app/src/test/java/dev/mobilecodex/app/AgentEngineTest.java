@@ -26,9 +26,40 @@ public class AgentEngineTest {
         new File(context.getFilesDir(),"sessions.json").delete();
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
-        context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("settings",0).edit().clear().putBoolean("fullTeamAccess",false).commit();
         context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();
         engine=new Engine(context);engine.setTestTransport((m,p)->{throw new AssertionError("Unexpected RPC: "+m);});
+    }
+    @Test public void fullAccessIsDefaultAndRestoresRegularSettings() throws Exception {
+        context.getSharedPreferences("settings",0).edit().remove("fullTeamAccess").commit();
+        Method reload=Engine.class.getDeclaredMethod("loadTeamAccess");
+        reload.setAccessible(true);reload.invoke(engine);
+        JSONObject view=call("chat.agents.set",obj("agents",array(obj("id","claude","mode","chat"),obj("id","gemini","mode","read"))));
+        assertTrue(view.getBoolean("fullTeamAccess"));
+        assertEquals("danger-full-access",view.getString("permissions"));
+        assertEquals("allow-all",view.getString("approvalMode"));
+        for(int i=0;i<2;i++){
+            assertEquals("write",view.getJSONArray("agents").getJSONObject(i).getString("mode"));
+            assertEquals("allow-all",view.getJSONArray("agents").getJSONObject(i).getString("approvalMode"));
+        }
+        view=call("team.access.set",obj("enabled",false));
+        assertFalse(view.getBoolean("fullTeamAccess"));
+        assertEquals("workspace-write",view.getString("permissions"));
+        assertEquals("ask",view.getString("approvalMode"));
+        assertEquals("chat",view.getJSONArray("agents").getJSONObject(0).getString("mode"));
+        assertEquals("read",view.getJSONArray("agents").getJSONObject(1).getString("mode"));
+        reload.invoke(engine);
+        assertFalse(call("state",obj()).getBoolean("fullTeamAccess"));
+    }
+    @Test public void fullAccessWorksInGeneralChatAndLocksDuringTurn() throws Exception {
+        call("team.access.set",obj("enabled",true));
+        beginGroup("@claude @gemini help");
+        for(String id:List.of("claude","gemini")){
+            assertEquals("write",launch(id).getString("mode"));
+            assertEquals("allow-all",launch(id).getString("approvalMode"));
+            assertEquals("",launch(id).getString("projectKey"));
+        }
+        fails(()->call("team.access.set",obj("enabled",false)));
     }
     @After public void teardown() throws Exception {
         engine.io.shutdownNow();Field f=Engine.class.getDeclaredField("approvalTimer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
@@ -110,13 +141,13 @@ public class AgentEngineTest {
         fakeAgents();
         JSONObject draft=call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus","effort","high","mode","chat"))));
         assertEquals("claude",draft.getJSONArray("agents").getJSONObject(0).getString("id"));
-        call("chat.send",obj("text","안녕하세요","model","gpt-test","effort","medium"));JSONObject sent=call("state",obj());
+        call("chat.send",obj("text","Hello","model","gpt-test","effort","medium"));JSONObject sent=call("state",obj());
         JSONObject turn=turns().get(0);
         JSONArray input=turn.getJSONArray("input");
-        assertTrue(input.getJSONObject(0).getString("text").startsWith("[그룹 대화]"));
+        assertTrue(input.getJSONObject(0).getString("text").startsWith("[Group chat]"));
         assertTrue(input.getJSONObject(0).getString("text").contains("@claude (Claude)"));
-        assertEquals("안녕하세요",input.getJSONObject(1).getString("text"));
-        assertEquals("안녕하세요",sent.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("Hello",input.getJSONObject(1).getString("text"));
+        assertEquals("Hello",sent.getJSONArray("messages").getJSONObject(0).getString("text"));
         assertTrue(sent.getBoolean("busy"));
         assertEquals("codex",sent.getJSONObject("agentRun").getString("current"));
         assertEquals(0,sent.getJSONObject("agentRun").getJSONArray("queue").length());
@@ -125,7 +156,7 @@ public class AgentEngineTest {
         assertEquals(1,sent.getJSONArray("agents").length());
 
         // A provider failure leaves Codex running and finishes visibly.
-        notify("item/completed",obj("threadId","remote-1","turnId",turn.optString("id"),"item",obj("type","agentMessage","id","codex-reply","text","제 의견입니다.")));
+        notify("item/completed",obj("threadId","remote-1","turnId",turn.optString("id"),"item",obj("type","agentMessage","id","codex-reply","text","Here is my opinion.")));
         notify("turn/completed",obj("threadId","remote-1","turn",obj("id","turn-2","status","completed")));
         agentEvent("claude", "error", obj("message", "CLI unavailable"));
         JSONObject[] last=new JSONObject[1];
@@ -138,25 +169,25 @@ public class AgentEngineTest {
     }
     @Test public void mentionOnlyAgentSkipsCodexWhichReadsItOnItsNextTurn()throws Exception{
         field("account",obj("type","chatgpt"));codex();
-        call("chat.send",obj("text","시작","model","gpt-test"));
+        call("chat.send",obj("text","start","model","gpt-test"));
         notify("turn/completed",obj("threadId","remote-1","turn",obj("id","turn-2","status","completed")));
         call("chat.agents.set",obj("agents",array(obj("id","gemini","model","g","mode","chat"))));
         int before=turns().size();
-        call("chat.send",obj("text","@제미나이야 너만 답해줘","model","gpt-test"));
+        call("chat.send",obj("text","@gemini only you answer this","model","gpt-test"));
         assertEquals(before,turns().size());
         waitFor(()->{JSONObject m=agentMessage(call("state",obj()),"gemini");return m!=null&&!"streaming".equals(m.optString("status"))&&!call("state",obj()).getBoolean("busy");});
-        call("chat.send",obj("text","이제 모두","model","gpt-test"));
+        call("chat.send",obj("text","now everyone","model","gpt-test"));
         JSONObject next=turns().get(turns().size()-1);
         String context=next.getJSONArray("input").getJSONObject(0).getString("text");
-        assertTrue(context.contains("[사용자] @제미나이야 너만 답해줘"));
-        assertFalse(context.contains("[사용자] 시작"));
-        assertEquals("이제 모두",next.getJSONArray("input").getJSONObject(1).getString("text"));
+        assertTrue(context.contains("[User] @gemini only you answer this"));
+        assertFalse(context.contains("[User] start"));
+        assertEquals("now everyone",next.getJSONArray("input").getJSONObject(1).getString("text"));
     }
     @Test public void stopEndsTheAnsweringOrderAndRemovedAgentLeavesTheGroup()throws Exception{
         fakeAgents();
         field("account",obj("type","chatgpt"));codex();
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus","mode","chat"),obj("id","gemini","model","g","mode","chat"))));
-        call("chat.send",obj("text","의견 주세요","model","gpt-test"));JSONObject sent=call("state",obj());
+        call("chat.send",obj("text","Share your opinions","model","gpt-test"));JSONObject sent=call("state",obj());
         assertEquals(3,sent.getJSONObject("agentRun").getJSONArray("active").length());
         call("chat.stop",obj());
         JSONObject stopped=call("state",obj());
@@ -167,9 +198,9 @@ public class AgentEngineTest {
         assertNull(agentMessage(call("state",obj()),"claude"));
 
         call("chat.agents.set",obj("agents",array(obj("id","claude","enabled",false),obj("id","gemini","enabled",false))));
-        call("chat.send",obj("text","혼자","model","gpt-test"));JSONObject alone=call("state",obj());
+        call("chat.send",obj("text","alone","model","gpt-test"));JSONObject alone=call("state",obj());
         JSONArray input=turns().get(turns().size()-1).getJSONArray("input");
-        assertEquals("혼자",input.getJSONObject(0).getString("text"));
+        assertEquals("alone",input.getJSONObject(0).getString("text"));
         assertTrue(alone.isNull("agentRun"));
         assertFalse(alone.getJSONArray("agents").getJSONObject(0).getBoolean("enabled"));
     }
@@ -188,20 +219,6 @@ public class AgentEngineTest {
         }finally{config.delete();}
         assertFalse(Engine.retiredProBridgeConfigured(new File(context.getFilesDir(),"missing.toml")));
     }
-    @Test public void agentCharacterPackIsKeptPerAgentAndCanBeCleared()throws Exception{
-        JSONObject invited=call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus","mode","chat","character","gptchan"))));
-        assertEquals("gptchan",invited.getJSONArray("agents").getJSONObject(0).getString("character"));
-        JSONObject gemini=call("chat.agents.set",obj("agents",array(obj("id","gemini","model","g","mode","chat"))));
-        assertEquals("",gemini.getJSONArray("agents").getJSONObject(1).getString("character"));
-        JSONObject changed=call("chat.agents.set",obj("agents",array(obj("id","claude","character","astrachan"))));
-        assertEquals("astrachan",changed.getJSONArray("agents").getJSONObject(0).getString("character"));
-        assertEquals("opus",changed.getJSONArray("agents").getJSONObject(0).getString("model"));
-        JSONObject cleared=call("chat.agents.set",obj("agents",array(obj("id","claude","character",""))));
-        assertEquals("",cleared.getJSONArray("agents").getJSONObject(0).getString("character"));
-        JSONObject oversized=call("chat.agents.set",obj("agents",array(obj("id","claude","character","x".repeat(121)))));
-        assertEquals("",oversized.getJSONArray("agents").getJSONObject(0).getString("character"));
-    }
-
     final List<JSONObject> agentCalls = Collections.synchronizedList(new ArrayList<>());
     void fakeAgents() {
         engine.setTestAgentTransport((action,args,reply)->{
@@ -224,10 +241,136 @@ public class AgentEngineTest {
     void agentEvent(String id,String kind,JSONObject data)throws Exception{
         data.put("runId",launch(id).getString("runId")).put("kind",kind);event(data);
     }
-    void beginGroup(String text)throws Exception{
+    void ensembleChat(String text,String... leader)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("team.access.set",obj("enabled",true));
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+        call("chat.send",obj("text",text,"model","gpt-test","team",obj("mode","chat","budget",6,"leader",leader.length>0?leader[0]:null)));
+    }
+    @Test public void claudeIsDefaultMaker()throws Exception{checkMaker("claude","gemini");}
+    @Test public void geminiCanLead()throws Exception{checkMaker("gemini","claude","gemini");}
+    void checkMaker(String lead,String peer,String... choice)throws Exception{
+        ensembleChat("Design a wrench blueprint",choice);
+        assertEquals("readOnly",turns().get(0).getJSONObject("sandboxPolicy").getString("type"));
+        assertEquals("read",launch(peer).getString("mode"));
+        assertEquals(1,launches().size());
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","review","text","dimension check")));
+        completeCodex("completed");
+        agentEvent(peer,"final",obj("text","jaw note","sessionId","reviewer"));
+        assertEquals("write",launch(lead).getString("mode"));
+        String prompt=launch(lead).getString("prompt");
+        assertTrue(prompt.contains("dimension check")&&prompt.contains("jaw note")&&prompt.contains("sole maker"));
+        agentEvent(lead,"final",obj("text","Done","sessionId","maker"));
+        JSONObject result=call("state",obj()).getJSONObject("teamPlan");
+        assertEquals(lead,result.getString("leader"));
+        assertFalse(result.getString("reportId").isBlank());
+        call("chat.send",obj("text","@codex hi","model","gpt-test","team",obj("mode","chat","budget",6)));
+        assertEquals("dangerFullAccess",turns().get(1).getJSONObject("sandboxPolicy").getString("type"));
+        completeCodex("completed");
+    }
+    @Test public void blueprintHasOneMakerWhoReceivesBothReviews()throws Exception{
+        ensembleChat("Design a simple wrench blueprint","codex");
+        assertEquals(0,turns().size());
+        assertEquals("read",launch("claude").getString("mode"));
+        assertEquals("read",launch("gemini").getString("mode"));
+        agentEvent("claude","final",obj("text","jaw note","sessionId","c"));
+        assertEquals(0,turns().size());
+        agentEvent("gemini","final",obj("text","width note","sessionId","g"));
+        assertEquals(1,turns().size());
+        String input=turns().get(0).getJSONArray("input").toString();
+        assertTrue(input.contains("jaw note")&&input.contains("width note")&&input.contains("Design a simple wrench blueprint"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","result","text","Made one.")));
+        completeCodex("completed");
+        assertFalse(call("state",obj()).getBoolean("busy"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void mentionsCannotCallAnAlreadyScheduledTeammateAgain()throws Exception{
+        ensembleChat("Hello gentlemen");
+        assertEquals(1,turns().size());
+        completeCodex("completed");
+        agentEvent("claude","final",obj("text","Hi! Claude here, and @codex is with us too.","sessionId","c"));
+        agentEvent("gemini","final",obj("text","@codex please respond","sessionId","g"));
+        assertEquals(1,turns().size());
+        assertFalse(call("state",obj()).getBoolean("busy"));
+    }
+    void managed(String mode)throws Exception{
         field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
-        call("chat.send",obj("text",text,"model","gpt-test"));
+        call("chat.send",obj("text","review @claude","model","gpt-test","team",obj("mode",mode,"code",true,"leader","codex")));
+    }
+    @Test public void claudeManagerKeepsSkillForCodexReview()throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"))));
+        call("chat.send",obj("text","Review this","model","gpt-test",
+            "skills",array(obj("name","drawing","path","drawing/SKILL.md")),
+            "team",obj("mode","manager","budget",4)));
+        assertEquals(0,turns().size());
+        agentEvent("claude","final",obj("text","Check the drawing","sessionId","manager"));
+        String input=turns().get(0).getJSONArray("input").toString();
+        assertTrue(input.contains("Check the drawing")&&input.contains("SKILL.md"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","result","text","All dimensions checked")));
+        completeCodex("completed");
+        assertTrue(launch("claude").getString("prompt").contains("All dimensions checked"));
+        agentEvent("claude","final",obj("text","Verified","sessionId","manager"));
+        assertEquals("completed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    @Test public void managerWaitsForBothAndSynthesizesOnce()throws Exception{
+        managed("manager");
+        assertEquals(0, launches().size());
+        assertTrue(turns().get(0).toString().contains("Code Mode"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Claude check sizes, Gemini check fit")));
+        completeCodex("completed");
+        assertEquals(2,launches().size());
+        assertTrue(launch("claude").getString("prompt").contains("Claude check sizes"));
+        agentEvent("gemini","final",obj("text","fit passes @all","sessionId","g"));
+        assertEquals(1,turns().size());
+        agentEvent("claude","final",obj("text","sizes pass","sessionId","c"));
+        assertEquals(2,turns().size());
+        String input=turns().get(1).getJSONArray("input").toString();
+        assertTrue(input.contains("fit passes") && input.contains("sizes pass") && input.contains("Final report"));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","report","text","Final findings")));
+        completeCodex("completed");
+        JSONObject end=call("state",obj()).getJSONObject("teamPlan");
+        assertFalse(end.getString("reportId").isBlank());
+        assertEquals(4,end.getInt("calls")); assertEquals("completed",end.getString("status"));
+        assertEquals(2,launches().size());
+    }
+    @Test public void consensusIsBoundedEvenWhenEveryoneMentionsEveryone()throws Exception{
+        managed("consensus");
+        for(int round=0;round<2;round++){
+            completeCodex("completed");
+            agentEvent("claude","final",obj("text","@all","sessionId","c"));
+            agentEvent("gemini","final",obj("text","@all","sessionId","g"));
+        }
+        completeCodex("completed");
+        assertEquals(7,call("state",obj()).getJSONObject("teamPlan").getInt("calls"));
+        // A terminal event with no report text must never surface an earlier draft as final.
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(3,turns().size());assertEquals(4,launches().size());
+    }
+    @Test public void reviewFailureDoesNotClaimReport()throws Exception{
+        managed("review");completeCodex("completed");
+        agentEvent("claude","error",obj("message","offline"));
+        agentEvent("gemini","final",obj("text","@codex","sessionId","g"));
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void chatLimitBoundsChainedCalls()throws Exception{
+        beginGroup("@claude");
+        for(int i=0;i<6;i++)agentEvent(i%2==0?"claude":"gemini","final",obj("text",i%2==0?"@gemini":"@claude","sessionId","s"));
+        assertEquals(6,launches().size());
+        assertEquals("limited",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    void beginGroup(String text)throws Exception{ beginGroup(text,6); }
+    void beginGroup(String text,int limit)throws Exception{
+        field("account",obj("type","chatgpt"));codex();fakeAgents();
+        call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus"),obj("id","gemini","model","g"))));
+        call("chat.send",obj("text",text,"model","gpt-test","team",obj("limit",limit)));
     }
     void completeCodex(String status)throws Exception{
         Field f=Engine.class.getDeclaredField("runningTurns");f.setAccessible(true);
@@ -354,24 +497,24 @@ public class AgentEngineTest {
     }
 
     @Test public void steeringStopsOtherParticipantsAndPendingFollowUps()throws Exception{
-        beginGroup("질문");
-        agentEvent("gemini","final",obj("text","참고할 의견 @codex 이어서 검토","sessionId","g"));
+        beginGroup("question");
+        agentEvent("gemini","final",obj("text","Opinion for reference @codex continue the review","sessionId","g"));
         JSONObject state=call("state",obj());
         assertEquals("codex",state.getJSONObject("agentRun").getJSONArray("queue").getString(0));
-        call("chat.steer",obj("text","방향 변경","expectedThreadId",state.getString("threadId"),"expectedTurnId",state.getString("turnId"),"workspaceKey",""));
+        call("chat.steer",obj("text","change direction","expectedThreadId",state.getString("threadId"),"expectedTurnId",state.getString("turnId"),"workspaceKey",""));
         assertTrue(call("state",obj()).isNull("agentRun"));
         assertTrue(leases().isEmpty());
         assertEquals(1,agentCalls.stream().filter(c->c.optString("action").equals("agents.stop")).count());
         assertFalse(calls.stream().anyMatch(c->c.optString("method").equals("turn/interrupt")));
         JSONObject steering=calls.stream().filter(c->c.optString("method").equals("turn/steer")).findFirst().get().getJSONObject("params");
-        assertTrue(steering.getJSONArray("input").getJSONObject(0).getString("text").contains("참고할 의견"));
-        assertFalse(steering.getJSONArray("input").getJSONObject(0).getString("text").contains("[사용자] 질문"));
+        assertTrue(steering.getJSONArray("input").getJSONObject(0).getString("text").contains("Opinion for reference"));
+        assertFalse(steering.getJSONArray("input").getJSONObject(0).getString("text").contains("[User] question"));
         completeCodex("completed");
         assertEquals(2,launches().size());
     }
     @Test public void inputCursorNativeSessionAndPolicySurviveAppRestart()throws Exception{
-        beginGroup("@claude 첫 질문");
-        agentEvent("claude","final",obj("text","첫 답변","sessionId","native-persisted"));
+        beginGroup("@claude first question");
+        agentEvent("claude","final",obj("text","first answer","sessionId","native-persisted"));
         call("chat.agents.set",obj("agents",array(obj("id","claude","approvalMode","auto-review"))));
         String local=call("state",obj()).getString("threadId");
         engine.io.shutdownNow();Field timer=Engine.class.getDeclaredField("approvalTimer");timer.setAccessible(true);
@@ -379,26 +522,26 @@ public class AgentEngineTest {
         engine=new Engine(context);field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.resume",obj("id",local));
         assertEquals("auto-review",call("state",obj()).getJSONArray("agents").getJSONObject(0).getString("approvalMode"));
-        call("chat.send",obj("text","@claude 둘째 질문","model","gpt-test"));
+        call("chat.send",obj("text","@claude second question","model","gpt-test"));
         assertEquals("native-persisted",launch("claude").getString("nativeSession"));
-        assertFalse(launch("claude").getString("prompt").contains("첫 질문"));
-        assertFalse(launch("claude").getString("prompt").contains("첫 답변"));
-        assertTrue(launch("claude").getString("prompt").contains("둘째 질문"));
+        assertFalse(launch("claude").getString("prompt").contains("first question"));
+        assertFalse(launch("claude").getString("prompt").contains("first answer"));
+        assertTrue(launch("claude").getString("prompt").contains("second question"));
         call("chat.stop",obj());
     }
     @Test public void streamsAppearInArrivalOrderAndNextRoundIncludesAllPeers()throws Exception{
-        beginGroup("첫 질문");
+        beginGroup("first question");
         assertEquals(2,launches().size());
         assertEquals(1,call("state",obj()).getJSONArray("messages").length());
-        assertTrue(launch("claude").getString("prompt").contains("첫 질문"));
-        assertTrue(launch("gemini").getString("prompt").contains("첫 질문"));
-        assertTrue(launch("claude").getString("prompt").contains("[[icon:태그명]]"));
-        agentEvent("gemini","delta",obj("text","Gemini 먼저"));
-        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","c1","text","Codex 의견")));
-        agentEvent("claude","delta",obj("text","Claude 나중"));
-        agentEvent("claude","final",obj("text","Claude 나중","sessionId","claude-native"));
+        assertTrue(launch("claude").getString("prompt").contains("first question"));
+        assertTrue(launch("gemini").getString("prompt").contains("first question"));
+        assertFalse(launch("claude").getString("prompt").contains("[[icon:"));
+        agentEvent("gemini","delta",obj("text","Gemini goes first"));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","c1","text","Codex opinion")));
+        agentEvent("claude","delta",obj("text","Claude answers later"));
+        agentEvent("claude","final",obj("text","Claude answers later","sessionId","claude-native"));
         completeCodex("completed");
-        agentEvent("gemini","final",obj("text","Gemini 먼저","sessionId","gemini-native"));
+        agentEvent("gemini","final",obj("text","Gemini goes first","sessionId","gemini-native"));
         JSONObject done=call("state",obj());JSONArray messages=done.getJSONArray("messages");
         assertEquals("gemini",messages.getJSONObject(1).getString("agent"));
         assertEquals("c1",messages.getJSONObject(2).getString("id"));
@@ -408,121 +551,114 @@ public class AgentEngineTest {
         assertTrue(messages.getJSONObject(1).getLong("workMs") >= 0);
         assertTrue(messages.getJSONObject(3).getLong("workMs") >= 0);
         assertFalse(done.getBoolean("busy"));assertTrue(leases().isEmpty());
-        call("chat.send",obj("text","둘째 질문","model","gpt-test"));
+        call("chat.send",obj("text","second question","model","gpt-test"));
         String claude=launch("claude").getString("prompt"),gemini=launch("gemini").getString("prompt");
-        assertTrue(claude.contains("Gemini 먼저"));assertTrue(claude.contains("Codex 의견"));assertFalse(claude.contains("Claude 나중"));
-        assertTrue(gemini.contains("Claude 나중"));assertTrue(gemini.contains("Codex 의견"));assertFalse(gemini.contains("Gemini 먼저"));
-        assertFalse(claude.contains("첫 질문"));assertTrue(claude.contains("둘째 질문"));
+        assertTrue(claude.contains("Gemini goes first"));assertTrue(claude.contains("Codex opinion"));assertFalse(claude.contains("Claude answers later"));
+        assertTrue(gemini.contains("Claude answers later"));assertTrue(gemini.contains("Codex opinion"));assertFalse(gemini.contains("Gemini goes first"));
+        assertFalse(claude.contains("first question"));assertTrue(claude.contains("second question"));
         assertEquals("claude-native",launch("claude").getString("nativeSession"));
         String codex=turns().get(1).getJSONArray("input").getJSONObject(0).getString("text");
-        assertTrue(codex.contains("Claude 나중"));assertTrue(codex.contains("Gemini 먼저"));assertFalse(codex.contains("Codex 의견"));
-        call("chat.stop",obj());
-    }
-    @Test public void invitedAgentsDoNotReceiveIconGuidanceWhenIconsAreDisabled()throws Exception{
-        call("chat.icons.set",obj("enabled",false));
-        beginGroup("첫 질문");
-        assertFalse(launch("claude").getString("prompt").contains("[[icon:태그명]]"));
-        assertFalse(launch("gemini").getString("prompt").contains("[[icon:태그명]]"));
+        assertTrue(codex.contains("Claude answers later"));assertTrue(codex.contains("Gemini goes first"));assertFalse(codex.contains("Codex opinion"));
         call("chat.stop",obj());
     }
     @Test public void lastClaudeReplyCanRecallCodexAfterEveryoneHasAnswered()throws Exception{
-        beginGroup("서로 불러서 검토해 주세요");
-        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","initial-codex","text","Codex 첫 의견")));
+        beginGroup("Please call each other and review this");
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","initial-codex","text","Codex initial opinion")));
         completeCodex("completed");
-        agentEvent("gemini","final",obj("text","Gemini 검토 결과","sessionId","g-native"));
-        agentEvent("claude","final",obj("text","Claude 검토 결과. @codex 확인해 주세요","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","Gemini review result","sessionId","g-native"));
+        agentEvent("claude","final",obj("text","Claude review result. @codex please check","sessionId","c-native"));
         assertEquals("A completed initial reply must not suppress a later explicit handoff",2,turns().size());
         String prompt=turns().get(1).getJSONArray("input").getJSONObject(0).getString("text");
-        assertTrue(prompt.contains("Claude 검토 결과"));assertTrue(prompt.contains("Gemini 검토 결과"));
-        assertFalse(prompt.contains("Codex 첫 의견"));
+        assertTrue(prompt.contains("Claude review result"));assertTrue(prompt.contains("Gemini review result"));
+        assertFalse(prompt.contains("Codex initial opinion"));
         assertEquals("codex",call("state",obj()).getJSONObject("agentRun").getJSONArray("active").getString(0));
         completeCodex("completed");
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
     }
     @Test public void recalledCodexWaitsForCurrentTurnAndCoalescesRequests()throws Exception{
-        beginGroup("모두 검토해 주세요");
-        agentEvent("claude","final",obj("text","Claude 의견 @codex @codex 확인","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","Gemini 의견 @codex 확인","sessionId","g-native"));
+        beginGroup("Everyone please review this",8);
+        agentEvent("claude","final",obj("text","Claude opinion @codex @codex check","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","Gemini opinion @codex check","sessionId","g-native"));
         assertEquals(1,turns().size());
         assertEquals(1,call("state",obj()).getJSONObject("agentRun").getJSONArray("queue").length());
         completeCodex("completed");
         assertEquals(2,turns().size());
         String prompt=turns().get(1).getJSONArray("input").getJSONObject(0).getString("text");
-        assertTrue(prompt.contains("Claude 의견"));assertTrue(prompt.contains("Gemini 의견"));
+        assertTrue(prompt.contains("Claude opinion"));assertTrue(prompt.contains("Gemini opinion"));
         completeCodex("completed");
         assertEquals(2,turns().size());assertFalse(call("state",obj()).getBoolean("busy"));
     }
     @Test public void followUpsWaitForBatchAndAllowRepliesToEarlierParticipants()throws Exception{
-        beginGroup("@claude @gemini 의견");
+        beginGroup("@claude @gemini opinions",8);
         assertEquals(0,turns().size());
-        agentEvent("claude","final",obj("text","첫 의견 @codex 확인 @claude 자기호출","sessionId","c-native"));
+        agentEvent("claude","final",obj("text","first opinion @codex check @claude self-call","sessionId","c-native"));
         assertEquals(0,turns().size());
-        agentEvent("gemini","final",obj("text","둘째 의견 @codex 다시 호출","sessionId","g-native"));
+        agentEvent("gemini","final",obj("text","second opinion @codex call again","sessionId","g-native"));
         assertEquals(1,turns().size());
         String prompt=turns().get(0).getJSONArray("input").getJSONObject(0).getString("text");
-        assertTrue(prompt.contains("첫 의견"));assertTrue(prompt.contains("둘째 의견"));
-        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","chain","text","@claude @gemini 다시")));
+        assertTrue(prompt.contains("first opinion"));assertTrue(prompt.contains("second opinion"));
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","chain","text","@claude @gemini again")));
         completeCodex("completed");
         assertEquals(4,launches().size());
         assertEquals("c-native",launch("claude").getString("nativeSession"));
-        assertTrue(launch("claude").getString("prompt").contains("@claude @gemini 다시"));
-        assertTrue(launch("claude").getString("prompt").contains("둘째 의견"));
-        assertFalse(launch("claude").getString("prompt").contains("첫 의견"));
-        agentEvent("claude","final",obj("text","@gemini 더 검토","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","@claude 더 검토","sessionId","g-native"));
+        assertTrue(launch("claude").getString("prompt").contains("@claude @gemini again"));
+        assertTrue(launch("claude").getString("prompt").contains("second opinion"));
+        assertFalse(launch("claude").getString("prompt").contains("first opinion"));
+        agentEvent("claude","final",obj("text","@gemini review more","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","@claude review more","sessionId","g-native"));
         assertEquals(6,launches().size());assertEquals(1,turns().size());
-        agentEvent("claude","final",obj("text","검토 완료","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","검토 완료","sessionId","g-native"));
+        agentEvent("claude","final",obj("text","Review completed","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","Review completed","sessionId","g-native"));
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
     }
     @Test public void newRepliesCanRepeatHandoffsButCompletedEventsCannot()throws Exception{
-        beginGroup("모두 검토해 주세요");
-        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","calls","text","@claude @gemini 검토")));
+        beginGroup("Everyone please review this",8);
+        notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","calls","text","@claude @gemini review")));
         completeCodex("completed");
-        agentEvent("claude","final",obj("text","@gemini 검토","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","@claude 검토","sessionId","g-native"));
+        agentEvent("claude","final",obj("text","@gemini review","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","@claude review","sessionId","g-native"));
         assertEquals(4,launches().size());
         String previous=launch("claude").getString("runId");
-        agentEvent("claude","final",obj("text","@gemini 다시 검토","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","@claude 다시 검토","sessionId","g-native"));
+        agentEvent("claude","final",obj("text","@gemini review again","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","@claude review again","sessionId","g-native"));
         assertEquals(6,launches().size());
-        event(obj("runId",previous,"kind","final","text","@codex @gemini 중복 이벤트","sessionId","c-native"));
+        event(obj("runId",previous,"kind","final","text","@codex @gemini duplicate event","sessionId","c-native"));
         assertEquals(0,call("state",obj()).getJSONObject("agentRun").getJSONArray("queue").length());
-        agentEvent("claude","final",obj("text","완료","sessionId","c-native"));
-        agentEvent("gemini","final",obj("text","완료","sessionId","g-native"));
+        agentEvent("claude","final",obj("text","Done","sessionId","c-native"));
+        agentEvent("gemini","final",obj("text","Done","sessionId","g-native"));
         assertEquals(6,launches().size());assertEquals(1,turns().size());
         assertFalse(call("state",obj()).getBoolean("busy"));
     }
     @Test public void collaborationContinuesBeyondFormerDepthAndTurnCaps()throws Exception{
-        beginGroup("@claude 검토 시작");
+        beginGroup("@claude start review",16);
         for(int round=0;round<5;round++){
-            agentEvent("claude","final",obj("text","Claude 결과 "+round+" @gemini @gemini 검토","sessionId","c-native"));
-            assertTrue(launch("gemini").getString("prompt").contains("Claude 결과 "+round));
-            agentEvent("gemini","final",obj("text","Gemini 결과 "+round+" @codex 검토","sessionId","g-native"));
+            agentEvent("claude","final",obj("text","Claude result "+round+" @gemini @gemini review","sessionId","c-native"));
+            assertTrue(launch("gemini").getString("prompt").contains("Claude result "+round));
+            agentEvent("gemini","final",obj("text","Gemini result "+round+" @codex review","sessionId","g-native"));
             assertEquals(round+1,turns().size());
-            assertTrue(turns().get(round).getJSONArray("input").getJSONObject(0).getString("text").contains("Gemini 결과 "+round));
-            notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","round-"+round,"text","Codex 결과 "+round+" @claude 재검토")));
+            assertTrue(turns().get(round).getJSONArray("input").getJSONObject(0).getString("text").contains("Gemini result "+round));
+            notify("item/completed",obj("threadId","remote-1","item",obj("type","agentMessage","id","round-"+round,"text","Codex result "+round+" @claude re-review")));
             completeCodex("completed");
             assertEquals(3*(round+1)+1,turns().size()+launches().size());
-            assertTrue(launch("claude").getString("prompt").contains("Codex 결과 "+round));
+            assertTrue(launch("claude").getString("prompt").contains("Codex result "+round));
             assertEquals("c-native",launch("claude").getString("nativeSession"));
         }
-        agentEvent("claude","final",obj("text","검토 완료","sessionId","c-native"));
+        agentEvent("claude","final",obj("text","Review completed","sessionId","c-native"));
         assertEquals(16,turns().size()+launches().size());
         assertFalse(call("state",obj()).getBoolean("busy"));assertTrue(leases().isEmpty());
     }
     @Test public void providerFailureAndLateCancelledEventsCannotStopOrChangePeers()throws Exception{
-        beginGroup("질문");
+        beginGroup("question");
         String stale=launch("gemini").getString("runId");
         agentEvent("claude","error",obj("message","provider unavailable"));
         assertEquals(2,call("state",obj()).getJSONObject("agentRun").getJSONArray("active").length());
         completeCodex("failed");
         assertTrue(call("state",obj()).getBoolean("busy"));
-        agentEvent("gemini","delta",obj("text","살아있는 답"));
+        agentEvent("gemini","delta",obj("text","live answer"));
         call("chat.stop",obj());
-        event(obj("runId",stale,"kind","final","text","늦은 응답","sessionId","late"));
+        event(obj("runId",stale,"kind","final","text","late reply","sessionId","late"));
         JSONObject msg=agentMessage(call("state",obj()),"gemini");
-        assertEquals("살아있는 답",msg.getString("text"));assertEquals("interrupted",msg.getString("status"));
+        assertEquals("live answer",msg.getString("text"));assertEquals("interrupted",msg.getString("status"));
         assertTrue(leases().isEmpty());
     }
     CompletableFuture<JSONObject> requestHost(String action,JSONObject args)throws Exception{
@@ -540,7 +676,7 @@ public class AgentEngineTest {
         JSONObject lease=leases().get(launch(id).getString("runId"));lease.put("mode","write").put("approvalMode",policy);
     }
     @Test public void allAllowedStillSerializesProjectWritersAndRevokesQueuedWorkOnStop()throws Exception{
-        beginGroup("작업");writeLease("claude","allow-all");writeLease("gemini","allow-all");
+        beginGroup("task");writeLease("claude","allow-all");writeLease("gemini","allow-all");
         CompletableFuture<JSONObject> c=requestHost("approve",consent("claude")),g=requestHost("approve",consent("gemini"));
         assertFalse(c.isDone());assertFalse(g.isDone()); // Codex owns the project first.
         completeCodex("completed");
@@ -553,10 +689,10 @@ public class AgentEngineTest {
         assertFalse(host("approve",consent("claude")).getBoolean("allow"));
     }
     @Test public void writerSlotTransfersAfterCompletionAndReadOnlyOverridesAllAllowed()throws Exception{
-        beginGroup("@claude @gemini 작업");writeLease("claude","allow-all");writeLease("gemini","allow-all");
+        beginGroup("@claude @gemini task");writeLease("claude","allow-all");writeLease("gemini","allow-all");
         assertTrue(host("approve",consent("claude")).getBoolean("allow"));
         CompletableFuture<JSONObject> pending=requestHost("approve",consent("gemini"));assertFalse(pending.isDone());
-        agentEvent("claude","final",obj("text","끝","sessionId","c"));
+        agentEvent("claude","final",obj("text","finished","sessionId","c"));
         assertTrue(pending.get(2,TimeUnit.SECONDS).getBoolean("allow"));
         field("permissionMode","read-only");
         assertFalse(host("approve",consent("gemini")).getBoolean("allow"));
@@ -564,7 +700,7 @@ public class AgentEngineTest {
     }
     @Test public void automaticPoliciesGrantOnlyTheExactCallOnce()throws Exception{
         for(String policy:List.of("allow-all","auto-review")){
-            beginGroup("@claude 작업");writeLease("claude",policy);
+            beginGroup("@claude task");writeLease("claude",policy);
             String name="agent-"+UUID.randomUUID()+".txt";
             JSONObject args=obj("path",name,"content","approved contents");
             JSONObject approval=consent("claude").put("detail",args.toString(2));
@@ -581,7 +717,7 @@ public class AgentEngineTest {
         }
     }
     @Test public void manualApprovalIsDisplayedAndCanBeDeniedAndUnsupportedModesAreRejected()throws Exception{
-        beginGroup("@claude @gemini 작업");writeLease("claude","ask");writeLease("gemini","auto-review");
+        beginGroup("@claude @gemini task");writeLease("claude","ask");writeLease("gemini","auto-review");
         final List<Engine.Approval> prompts=new ArrayList<>();
         Engine.Ui observer=new Engine.Ui(){
             public void event(String name,JSONObject data){}
@@ -612,7 +748,7 @@ public class AgentEngineTest {
         setupQuotaGroup(5,80);
         call("chat.send",obj("text","@claude check this","model","gpt-test"));
         assertEquals(1,launches().size());assertEquals("gemini",launches().get(0).getString("memberId"));
-        assertTrue(launch("gemini").getString("prompt").contains("[자동 위임]"));
+        assertTrue(launch("gemini").getString("prompt").contains("[Automatic handoff]"));
         assertEquals(0,turns().size());
         agentEvent("gemini","final",obj("text","@codex continue","sessionId","g"));
         assertEquals(1,launches().size());assertEquals(0,turns().size());
@@ -658,4 +794,77 @@ public class AgentEngineTest {
         assertEquals("claude",launches().get(2).getString("memberId"));
     }
 
+    @Test public void autoUsesOnlySelectedEligibleProviderAndScopesMemory()throws Exception{
+        setupQuotaGroup(80,80);
+        call("ensemble.notes",obj("action","edit","scope","claude","text","Private project detail"));
+        JSONObject team=obj("mode","auto","budget",2,"ceiling",85,"fallback",false,"weights",obj("claude",60,"codex",20,"gemini",20));
+        call("chat.send",obj("text","Check this","model","gpt-test","team",team));
+        assertTrue(launch("claude").getString("prompt").contains("Private project detail"));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        agentEvent("claude","final",obj("text","Done @all","sessionId","c"));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        call("chat.send",obj("text","@gemini Have another look","model","gpt-test","team",team));
+        assertFalse(launch("gemini").getString("prompt").contains("Private project detail"));
+        agentEvent("gemini","final",obj("text","Reviewed","sessionId","g"));
+        assertEquals("completed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    @Test public void freshQuotaPreventsLaunchAndZeroWeightDoesNotReceiveWork()throws Exception{
+        setupQuotaGroup(10,75);
+        JSONObject team=obj("mode","auto","budget",2,"ceiling",85,"fallback",false,"weights",obj("claude",80,"codex",0,"gemini",20));
+        call("chat.send",obj("text","Check","model","gpt-test","team",team));
+        assertEquals("gemini",launches().get(0).getString("memberId"));
+        agentEvent("gemini","final",obj("text","Done","sessionId","g"));
+        call("chat.send",obj("text","@claude test","model","gpt-test","team",team));
+        assertEquals(1,launches().size());assertTrue(turns().isEmpty());
+        assertEquals("limited",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+    }
+    @Test public void gateHoldsAndRedirectsThenRequiresUnanimity()throws Exception{
+        managed("gate");
+        call("ensemble.agent",obj("id","claude","paused",true));
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Draft")));
+        completeCodex("completed");
+        assertEquals(1,launches().size());
+        agentEvent("gemini","final",obj("text","FAIL\nMissing length","sessionId","g"));
+        call("ensemble.agent",obj("id","claude","text","Verify the width"));
+        call("ensemble.agent",obj("id","claude","paused",false));
+        assertTrue(launch("claude").getString("prompt").contains("Verify the width"));
+        agentEvent("claude","final",obj("text","PASS\nWidth OK","sessionId","c"));
+        assertFalse(launch("claude").getString("prompt").contains("Missing length"));
+        assertEquals("failed",call("state",obj()).getJSONObject("teamPlan").getString("status"));
+        assertEquals(1,turns().size());
+    }
+    @Test public void boardCompletesOneQueuedCardInItsOwnChat()throws Exception{
+        setupQuotaGroup(80,80);
+        JSONObject team=obj("mode","chat","budget",2,"ceiling",85,"fallback",false);
+        call("chat.send",obj("text","@claude ready","model","gpt-test","team",team));
+        agentEvent("claude","final",obj("text","OK","sessionId","c"));
+        call("ensemble.tasks",obj("action","add","text","@gemini scheduled","team",team,"arm",true,"model","gpt-test"));
+        Method tick=Engine.class.getDeclaredMethod("tickBoard");tick.setAccessible(true);
+        engine.io.submit(()->{tick.invoke(engine);return null;}).get(5,TimeUnit.SECONDS);
+        assertEquals(2,launches().size());
+        agentEvent("gemini","final",obj("text","Scheduled reply","sessionId","g"));
+        JSONObject board=call("ensemble.tasks",obj("action","list"));
+        assertEquals(1,board.getInt("used"));
+        JSONObject task=board.getJSONArray("rows").getJSONObject(0);
+        assertEquals("completed",task.getString("status"));assertFalse(task.getString("checkpoint").isEmpty());
+        call("ensemble.tasks",obj("action","cap","value",1));
+        call("ensemble.tasks",obj("action","add","text","@gemini wait","team",team,"arm",true,"model","gpt-test"));
+        engine.io.submit(()->{tick.invoke(engine);return null;}).get(5,TimeUnit.SECONDS);
+        assertEquals(2,launches().size());
+        JSONObject waiting=call("ensemble.tasks",obj("action","list")).getJSONArray("rows").getJSONObject(1);
+        assertTrue(waiting.getLong("due")>System.currentTimeMillis());
+        assertTrue(waiting.getString("note").contains("Daily task budget"));
+    }
+    @Test public void soloBudgetedCodexCompletesAndPersistsSettings()throws Exception{
+        field("account",obj("type","chatgpt"));codex();
+        call("chat.send",obj("text","solo","model","gpt-test","team",obj("mode","chat","budget",2)));
+        assertEquals(1,turns().size());
+        notify("item/completed",obj("threadId","remote-1","turnId",call("state",obj()).getString("turnId"),
+            "item",obj("type","agentMessage","id","lead","text","Solo response")));
+        completeCodex("completed");
+        JSONObject state=call("state",obj());
+        assertEquals(2,state.getJSONObject("teamSettings").getInt("budget"));
+        assertEquals("completed",state.getJSONObject("teamPlan").getString("status"));
+    }
 }

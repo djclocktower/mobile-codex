@@ -16,25 +16,25 @@ test('participants show only their actual approval modes and independent running
   agentRun:{active:['codex','claude','gemini'],states:{codex:'responding',claude:'working',gemini:'waiting'},queue:[]}};
  w.eval(fs.readFileSync(path.join(root,'agents-ui.js'),'utf8'));
  const ui=w.MobileCodexAgents.init({getState:()=>state,call:async(action,args)=>{calls.push({action,args});return {};},
-  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},getCharacters:()=>({packs:[]}),closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
+  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
  d.querySelector('#agents-toggle').click();
  for(const id of ['codex','claude','gemini'])d.querySelector('.agent-card[data-agent='+id+'] .agent-row').click();
  const options=label=>[...d.querySelector('select[aria-label="'+label+'"]').options].map(o=>o.value);
- assert.deepEqual(options('Claude 승인 방식'),['ask','auto-review','allow-all']);
- assert.deepEqual(options('Gemini 승인 방식'),['ask','allow-all']);
- assert.deepEqual(options('Codex 승인 방식'),['ask','auto-review','allow-all']);
+ assert.deepEqual(options('Claude Approval handling'),['ask','auto-review','allow-all']);
+ assert.deepEqual(options('Gemini Approval handling'),['ask','allow-all']);
+ assert.deepEqual(options('Codex approval mode'),['ask','auto-review','allow-all']);
  assert.equal(d.querySelector('[data-agent=claude].agent-card').dataset.status,'working');
  assert.equal(d.querySelector('[data-agent=gemini].agent-card').dataset.status,'waiting');
- const approval=d.querySelector('select[aria-label="Claude 승인 방식"]');
+ const approval=d.querySelector('select[aria-label="Claude Approval handling"]');
  approval.value='auto-review';approval.dispatchEvent(new w.Event('change'));await tick();
  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),{action:'chat.agents.set',args:{agents:[{id:'claude',approvalMode:'auto-review'}]}});
  state.agents[0].approvalMode='auto-review';
  state.agentProviders[0].autoReviewUnavailableModels=['m'];ui.render();
- assert.deepEqual(options('Claude 승인 방식'),['','ask','allow-all']);
- assert.equal(d.querySelector('select[aria-label="Claude 승인 방식"]').value,'');
+ assert.deepEqual(options('Claude Approval handling'),['','ask','allow-all']);
+ assert.equal(d.querySelector('select[aria-label="Claude Approval handling"]').value,'');
  assert.equal(state.agents[0].approvalMode,'auto-review','do not silently save a manual fallback');
  state.agents[1].mode='read';ui.render();
- assert.equal(d.querySelector('select[aria-label="Gemini 승인 방식"]').disabled,true);
+ assert.equal(d.querySelector('select[aria-label="Gemini Approval handling"]').disabled,true);
 });
 
 test('a refused participant model change is reported instead of silently snapping back',async t=>{

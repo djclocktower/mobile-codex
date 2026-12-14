@@ -8,7 +8,7 @@ import static org.junit.Assert.*;
 
 public class ProContextBuilderConsultationTest {
     @Test public void consultationCarriesOnlyTheExactCodexPromptWithoutImplicitContextOrPluginRestrictions() throws Exception {
-        String prompt = "  다음 코드의 경합을 검토해 주세요.\n연결된 플러그인에서 필요한 자료도 찾아 주세요.\n"
+        String prompt = "  Review this code for race conditions → résumé.\nAlso find the material you need in the connected plugins.\n"
             + "API_KEY=example-source-line\n  ";
         JSONObject prepared = ProContextBuilder.buildConsultation(prompt);
         assertEquals(prompt, prepared.getString("prompt"));

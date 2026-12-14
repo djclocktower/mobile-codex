@@ -13,13 +13,14 @@ import selectors
 import subprocess
 import sys
 import time
+import tempfile
 
 LIMIT = 2 * 1024 * 1024
 SAFE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$')
 # Together under providers.cjs' probe limit, whatever each step costs on a slow phone.
 PROBE_SECONDS = 100
 STEP_SECONDS = 30
-SLOW_REASON = '계정 상태를 확인하지 못했습니다. 로그인이 끊긴 것은 아닐 수 있으니 잠시 뒤 상태 확인을 다시 눌러 주세요.'
+SLOW_REASON = 'Could not check the account status. You may still be signed in; tap Check status again in a moment.'
 SIGNED_OUT = re.compile(r'authentication required|unauthenticated|not (?:logged|signed)[- ]?in|\bplease (?:sign|log)[- ]?in\b|\b(?:sign|log)[- ]?in (?:first|required)\b', re.I)
 NETWORK_FAILURE = re.compile(r'network|timed? ?out|unreachable|ENOTFOUND|ECONN|EAI_AGAIN|ETIMEDOUT', re.I)
 
@@ -51,7 +52,7 @@ def capture(argv, env, timeout=20):
         p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
         return p.returncode, p.stdout[:LIMIT], p.stderr[:LIMIT]
     except subprocess.TimeoutExpired:
-        return 124, '', '시간 초과'
+        return 124, '', 'Timed out'
 
 def interrupted(code):
     """The command never finished: too slow under PRoot, or killed by a signal."""
@@ -71,7 +72,7 @@ def claude_authenticated(code, text):
 
 def probe(provider, binary, env):
     if not Path(binary).is_file():
-        return {'state': 'missing', 'auth': 'signed_out', 'reason': 'CLI 설치를 눌러 앱 내부 Linux에 설치해 주세요.', 'models': []}
+        return {'state': 'missing', 'auth': 'signed_out', 'reason': 'Tap Install CLI to install it in the app\'s Linux environment.', 'models': []}
     deadline = time.monotonic() + PROBE_SECONDS
     steps = []
     def remaining(limit):
@@ -86,14 +87,14 @@ def probe(provider, binary, env):
     if interrupted(code) or (code != 0 and NETWORK_FAILURE.search(error)):
         return {'state': 'unverified', 'auth': 'unknown', 'reason': SLOW_REASON, 'models': [], 'steps': steps}
     if code:
-        return {'state': 'unavailable', 'auth': 'unknown', 'reason': 'CLI 실행 실패. Linux 라이브러리와 설치 상태를 확인해 주세요.', 'models': [], 'steps': steps}
+        return {'state': 'unavailable', 'auth': 'unknown', 'reason': 'The CLI failed to run. Check the Linux libraries and the installation.', 'models': [], 'steps': steps}
     code, help_out, help_err = run('--help')
     help_text = help_out + '\n' + help_err  # agy prints its usage to stderr
     if interrupted(code) or (code != 0 and NETWORK_FAILURE.search(help_err)) or not help_text.strip():
         return {'state': 'unverified', 'auth': 'unknown', 'version': version.strip()[:150], 'reason': SLOW_REASON, 'models': [], 'steps': steps}
     required = ['--input-format', '--output-format', '--resume' if provider == 'claude' else '--conversation']
     if any(flag not in help_text for flag in required):
-        return {'state': 'unsupported', 'auth': 'unknown', 'version': version.strip(), 'reason': '세션 스트리밍을 지원하는 CLI로 업데이트해 주세요.', 'models': [], 'steps': steps}
+        return {'state': 'unsupported', 'auth': 'unknown', 'version': version.strip(), 'reason': 'Update to a CLI version that supports session streaming.', 'models': [], 'steps': steps}
     models, usage = [], []
     if provider == 'claude':
         code, auth, _ = run('auth', 'status')
@@ -120,7 +121,7 @@ def probe(provider, binary, env):
                     models.append({'id': match[1], 'label': match[2].strip(), 'efforts': []})
         authenticated, usage = agy_status(*run('-p', '/usage'))
     state, auth, reason = {True: ('ready', 'signed_in', ''),
-                           False: ('login_required', 'signed_out', '로그인을 눌러 CLI 계정 연결을 완료해 주세요.'),
+                           False: ('login_required', 'signed_out', 'Tap Sign in to finish connecting the CLI account.'),
                            None: ('unverified', 'unknown', SLOW_REASON)}[authenticated]
     return {'state': state, 'auth': auth,
             'version': version.strip()[:150], 'models': models, 'transport': 'app-linux',
@@ -194,19 +195,23 @@ def claude_models(binary, env, timeout=45):
 def arguments(provider, binary, config):
     approval = config.get('approvalMode', 'ask')
     if approval not in ('ask', 'allow-all', 'auto-review') or (approval == 'auto-review' and provider != 'claude'):
-        raise ValueError('이 공급자가 지원하지 않는 승인 방식입니다.')
+        raise ValueError('This provider does not support that approval mode.')
     for key in ('model', 'effort', 'sessionId'):
         if config.get(key) and not SAFE.fullmatch(config[key]):
-            raise ValueError('잘못된 CLI 옵션입니다: ' + key)
+            raise ValueError('Invalid CLI option: ' + key)
     if provider == 'claude':
+        web = 'WebSearch,WebFetch' if approval == 'allow-all' and config.get('mode') == 'write' else 'WebSearch'
         args = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--include-partial-messages', '--tools', '', '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
+                '--include-partial-messages', '--tools', web, '--strict-mcp-config', '--mcp-config', '/workspace/mcp.json',
                 '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--permission-mode',
                 'auto' if approval == 'auto-review' else 'dontAsk']
         # Pre-allowing the MCP wildcard skips Claude's classifier. Only manual/all
         # modes delegate approval entirely to Android; auto must pass the native gate.
-        if config.get('mode') != 'chat' and approval != 'auto-review':
-            args += ['--allowedTools', 'mcp__mobile__*']
+        args += ['--append-system-prompt', 'WebSearch is available for public information in chat and project modes. Keep private context out of queries. Cite results and report search errors honestly.']
+        if approval != 'auto-review':
+            args += ['--allowedTools', web]
+            if config.get('mode') != 'chat':
+                args.append('mcp__mobile__*')
         if config.get('sessionId'):
             args += ['--resume', config['sessionId']]
     else:
@@ -231,17 +236,19 @@ def configure(provider, config, env):
         home = Path(env['HOME'])
         settings_path = home / '.gemini/antigravity-cli/settings.json'
         settings = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.exists() else {}
+        full = config.get('mode') == 'write' and config.get('approvalMode') == 'allow-all'
         settings.update({
             'toolPermission': 'request-review', 'artifactReviewPolicy': 'asks-for-review',
-            'permissions': {'deny': ['command(*)', 'read_file(*)', 'write_file(*)', 'read_url(*)'],
-                            'allow': ['mcp(attachments/read_attached_images)'] +
+            'permissions': {'deny': ['command(*)', 'read_file(*)', 'write_file(*)'] + ([] if full else ['read_url(*)']),
+                            'allow': ['mcp(attachments/read_attached_images)'] + (['read_url(*)'] if full else []) +
                                      ([] if config.get('mode') == 'chat' else ['mcp(mobile/*)'])}})
         write_json(settings_path, settings)
         write_json(Path('/workspace/.agents/mcp_config.json'), mcp)
         agent = Path('/workspace/.agents/agents/mobile-room.md')
         agent.parent.mkdir(parents=True, exist_ok=True)
+        web_tools = '[search_web, read_url_content]' if full else '[search_web]'
         agent.write_text('---\nname: mobile-room\ndescription: Mobile Codex room participant\nmainAgent: true\nsubagent: false\n'
-                         'commandExecutionPolicy: off\ntools: []\n---\n'
+                         f'commandExecutionPolicy: off\ninheritMcp: true\ntools: {web_tools}\n---\n'
                          'Use only the provided mobile MCP tools for project and phone operations.\n', encoding='utf-8')
 
 CLAUDE_USAGE_LINE = re.compile(r'^\s*(\S.*?):\s*(\d{1,3}(?:\.\d+)?)%\s*used(?:\s*[·•|-]\s*resets\s+(.+?))?\s*$', re.I)
@@ -298,9 +305,10 @@ def agy_status(code, usage, error):
         return None, []
     if SIGNED_OUT.search(text):
         return False, []
-    if code or not usage.strip():
+    rows = parse_agy_usage(text)
+    if code or not rows:
         return None, []
-    return True, parse_agy_usage(usage)
+    return True, rows
 
 def terminal(argv, env, onboarding=False):
     from terminal_io import run_terminal
@@ -320,11 +328,38 @@ def download_installer(url, installer, env):
         '--output', str(installer), url], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=65)
     if result.returncode:
         installer.unlink(missing_ok=True)
-        raise RuntimeError('공식 CLI 설치 파일 다운로드 실패: ' + result.stderr.strip()[:600])
+        raise RuntimeError('Could not download the official CLI installer: ' + result.stderr.strip()[:600])
     script = installer.read_bytes()
     if not script or len(script) > LIMIT or not script.startswith(b'#!/'):
         installer.unlink(missing_ok=True)
-        raise ValueError('설치 파일 내용 또는 크기가 올바르지 않습니다.')
+        raise ValueError('The installer content or size is invalid.')
+
+def usable_agy(binary, env):
+    """Only check local functionality. Account verification is a separate probe."""
+    try:
+        code, out, err = capture([str(binary), '--help'], env, timeout=STEP_SECONDS)
+    except OSError:
+        return False
+    if interrupted(code) or (code and NETWORK_FAILURE.search(err)):
+        raise RuntimeError('Gemini did not finish starting. Check the connection and try again.')
+    return all(flag in out + err for flag in ('--input-format', '--output-format', '--conversation'))
+
+def install_existing_agy(binary, installer, url, env):
+    if usable_agy(binary, env):
+        emit(kind='output', text='Gemini is already installed. Checking your account.\n')
+        return 0
+    # Stage a repair beside the existing executable. Leave account data and the
+    # original executable in place until the replacement passes the same check.
+    download_installer(url, installer, env)
+    with tempfile.TemporaryDirectory(dir=binary.parent) as stage:
+        code = terminal(['/bin/bash', str(installer), '--dir', stage], env)
+        if code:
+            return code
+        candidate = Path(stage) / 'agy'
+        if candidate.is_symlink() or not candidate.is_file() or not usable_agy(candidate, env):
+            raise RuntimeError('Could not verify the new Gemini installation. The original was kept.')
+        candidate.replace(binary)
+    return 0
 
 def main():
     parser = argparse.ArgumentParser()
@@ -338,6 +373,8 @@ def main():
     elif args.action == 'install':
         url = 'https://claude.ai/install.sh' if args.provider == 'claude' else 'https://antigravity.google/cli/install.sh'
         installer = Path('/workspace/official-install.sh')
+        if args.provider == 'agy' and Path(binary).is_file():
+            sys.exit(install_existing_agy(Path(binary), installer, url, env))
         download_installer(url, installer, env)
         # The agy shell bootstrapper accepts --dir/--help only; its native
         # installer handles interactive shell setup through the same terminal.
@@ -345,14 +382,14 @@ def main():
         sys.exit(terminal(['/bin/bash', str(installer), *options], env))
     elif args.action == 'login':
         if not Path(binary).is_file():
-            emit(kind='runtime-error', message='CLI 설치를 눌러 앱 내부 Linux에 설치해 주세요.')
+            emit(kind='runtime-error', message='Tap Install CLI to install it in the app\'s Linux environment.')
             sys.exit(1)
         # agy has no login command: after signing in it stays open as an agent, so the
         # user ends it with the app's finish button. Never run a second agy alongside it.
         sys.exit(terminal([binary, 'auth', 'login'] if args.provider == 'claude' else [binary], env, onboarding=args.provider == 'agy'))
     else:
         if not Path(binary).is_file():
-            emit(kind='runtime-error', message='CLI 설치를 눌러 앱 내부 Linux에 설치해 주세요.')
+            emit(kind='runtime-error', message='Tap Install CLI to install it in the app\'s Linux environment.')
             sys.exit(1)
         config = json.loads(Path('/workspace/run.json').read_text(encoding='utf-8'))
         configure(args.provider, config, env)

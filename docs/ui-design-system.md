@@ -1,65 +1,158 @@
-# Mobile Codex UI 디자인 기준
+# Mobile Codex UI design guidelines
 
-2026-09-28 기준. 이 문서는 앱이 직접 소유하는 Codex 화면에 적용합니다. Chat 모드는 ChatGPT 웹 화면이므로 여기서 시각 스타일을 변경하지 않습니다.
+As of 2026-09-28. This document applies to the Codex screens the app owns directly. Chat mode is the ChatGPT web screen, so its visual style is not changed here.
 
-## 방향
+## Direction
 
-**ChatGPT와 닮은 Codex 화면.** 흰색 대화 공간, 연한 회색 사이드바, 상자 없는 응답, 옅은 사용자 말풍선, 떠 있는 입력창을 기준으로 합니다. 고유 기능인 프로젝트·파일·승인 방식·모델 선택은 그대로 제공하되, 별도의 녹색 브랜드 테마를 입히지 않습니다.
+**A Codex screen that resembles ChatGPT.** The baseline is a white chat area, a light gray sidebar, responses without boxes, faint user bubbles and a floating input field. The app's own features (projects, files, approval mode and model selection) are kept as they are, but no separate green brand theme is applied.
 
-설치된 공식 ChatGPT Android APK의 기본 패키지와 분할 패키지를 열어 Compose 리소스와 앱 전용 글꼴이 포함된 것을 확인했습니다. 앱 실행 상태의 최종 화면은 APK 안에 스크린샷으로 저장되지 않으므로 [공식 Google Play 화면](https://play.google.com/store/apps/details?id=com.openai.chatgpt)과 [ChatGPT 웹 화면](https://chatgpt.com/)을 시각 기준으로 함께 확인했습니다. 전용 글꼴 파일은 복사하지 않고 앱의 시스템 글꼴 대체 경로를 사용합니다.
+The base and split packages of the installed official ChatGPT Android APK were opened to confirm that they contain Compose resources and an app-specific font. The final screens of the running app are not stored as screenshots inside the APK, so the [official Google Play listing](https://play.google.com/store/apps/details?id=com.openai.chatgpt) and the [ChatGPT web screen](https://chatgpt.com/) were also checked as visual references. The dedicated font files are not copied; the app uses its system font fallback path.
 
-## 적용 원칙과 근거
+## Principles and sources
 
-| 공개 사례 | Mobile Codex에 적용할 원칙 |
+| Public example | Principle applied to Mobile Codex |
 | --- | --- |
-| [토스 디자인 시스템 가이드](https://toss.tech/article/toss-design-system-guide) | 화면/컴포넌트 문서를 구조 → 옵션 → 상태 → 접근성 순으로 읽히게 하고, 긴 이름·다크 모드·큰 글자 같은 어려운 상태를 함께 기록합니다. |
-| [토스 컴포넌트 제작 사례](https://toss.tech/article/tds-component-making) | 작은 선택 UI를 무조건 시트로 보내지 않고, 선택 위치와 결과의 거리를 검토합니다. 흐름 변경은 실제 사용성 검증 뒤 결정합니다. |
-| [토스 TDS 운영 사례](https://toss.tech/article/toss-design-system) | 반복되는 버튼·목록·설정 행을 공통 규칙으로 다뤄 화면 사이의 편차를 줄입니다. |
-| [LINE 디자인 시스템 개발 사례](https://engineering.linecorp.com/ja/blog/ldsg-figma-plugin/) | 색·타이포·아이콘·컴포넌트의 공통 기준을 코드와 디자인 양쪽에서 쓰고, 한국어·영어의 글자 길이와 시각적 크기를 각각 확인합니다. |
-| [토스 인터랙션 프로토타입 사례](https://toss.tech/article/deadend) | 움직임이 있는 UI는 정지 화면만 보지 않고 실제 기기에서 확인합니다. |
+| [Toss design system guide](https://toss.tech/article/toss-design-system-guide) | Make screen and component docs read in the order structure → options → states → accessibility, and record difficult states such as long names, dark mode and large text alongside them. |
+| [Toss component making case study](https://toss.tech/article/tds-component-making) | Do not automatically send small selection UI to a sheet; review the distance between where a choice is made and where its result appears. Decide flow changes after actual usability verification. |
+| [Toss TDS operations case study](https://toss.tech/article/toss-design-system) | Treat repeated buttons, lists and settings rows with common rules to reduce inconsistency between screens. |
+| [LINE design system development case study](https://engineering.linecorp.com/ja/blog/ldsg-figma-plugin/) | Use common standards for color, typography, icons and components on both the code and design sides, and check text length and visual size. |
+| [Toss interaction prototype case study](https://toss.tech/article/deadend) | Check UI with motion on a real device rather than only looking at still screens. |
 
-## 현재 화면 감사
+## Current screen audit
 
-| 화면/상태 | 소스에서 확인한 점 | 우선순위 |
+| Screen/state | Findings from the source | Priority |
 | --- | --- | --- |
-| 대화·입력창 | 중앙 메시지와 고정 입력창, 음성 입력·첨부·승인 방식·모델 설정이 공존합니다. 기존 미리보기에서 포커스를 잃으면 입력 도구가 사라져 주요 조작 영역이 작은 흰색 막대로 보였습니다. | 높음 |
-| 프로젝트·대화 목록 | 선택 상태는 있지만 기본 hover 배경과 비슷하고, 스타일 값이 CSS 여러 지점에 반복됩니다. | 높음 |
-| 설정·모델·권한 | 시트, 선택 카드, 계정·도구·업데이트가 있습니다. 선택 상태를 색과 접근성 속성으로 함께 드러낼 수 있습니다. | 높음 |
-| 파일 탐색 | 모바일에서는 전체 폭 패널, 큰 화면에서는 오른쪽 패널입니다. 열림 상태가 버튼에 전달되지 않았습니다. | 중간 |
-| 정상·빈 목록·작업 중·오류 | 기존 표시가 있습니다. 긴 번역과 큰 글자에서 모든 상태를 화면으로 다시 확인해야 합니다. | 중간 |
+| Chat and input field | Central messages and a fixed input field coexist with voice input, attachments, approval mode and model settings. In the earlier preview, losing focus made the input tools disappear, so the main control area looked like a small white bar. | High |
+| Project and chat list | There is a selected state, but it looks similar to the default hover background, and style values are repeated in several places in the CSS. | High |
+| Settings, model, permissions | There are sheets, selection cards, and account, tools and updates. The selected state can be shown with both color and accessibility attributes. | High |
+| File browser | A full-width panel on mobile and a right-side panel on large screens. The open state was not conveyed to the button. | Medium |
+| Normal, empty list, working, error | Existing displays are present. All states need to be checked on screen again with long text and large fonts. | Medium |
 
-## 시각 규칙
+## Visual rules
 
-값의 단일 출처는 `app/src/main/assets/web/visual-system.css`의 토큰입니다. 컴포넌트는 `app.css`, 화면 크기별 배치는 `spacing.css`에 둡니다. 자세한 역할은 [간격과 밀도](ui-design-system.ko.md)를 봅니다.
+The single source of values is the tokens in `app/src/main/assets/web/visual-system.css`. Components live in `app.css` and per-screen-size layout in `spacing.css`. See [Spacing and density](#spacing-and-density) for their detailed roles.
 
-| 역할 | 값/사용처 |
+| Role | Value/usage |
 | --- | --- |
-| 기본 글자 | 대화 본문 16px, 목록·버튼 14–15px, 보조 문구 12–13px, 다이얼로그 제목 18px, 시작 제목 28px(폰 24px) |
-| 간격 | 4px 격자: 4·8·12·16·20·24·32px. 같은 밀도의 요소는 같은 간격을 씁니다. |
-| 모서리 | 목록 행·입력칸 12px, 카드·코드 16px, 다이얼로그·시트 20px, 버튼·칩 완전한 원형 |
-| 색 | 밝은 모드는 흰색 대화 공간·#f9f9f9 사이드바, 어두운 모드는 #212121 대화 공간·#181818 사이드바. 강조색 없이 검정/흰색과 투명 배경 단계를 씁니다. |
-| 구분 | 테두리 대신 배경 단계. 선은 목록 구분선에만 씁니다. |
-| 터치 | 핵심 터치 영역은 최소 44×44px. 아이콘 그림 크기와 실제 터치 영역을 별도로 취급합니다. |
-| 움직임 | 상태 전환에만 120–240ms로 짧게 쓰고 `prefers-reduced-motion`에서 제거합니다. |
+| Base text | Chat body 16px, lists and buttons 14–15px, secondary text 12–13px, dialog titles 18px, start screen title 28px (24px on phones) |
+| Spacing | 4px grid: 4·8·12·16·20·24·32px. Elements of the same density use the same spacing. |
+| Corners | List rows and input fields 12px, cards and code 16px, dialogs and sheets 20px, buttons and chips fully rounded |
+| Color | Light mode uses a white chat area and #f9f9f9 sidebar; dark mode uses a #212121 chat area and #181818 sidebar. No accent color; use black/white and steps of transparent background. |
+| Separation | Background steps instead of borders. Lines are used only for list dividers. |
+| Touch | Key touch targets are at least 44×44px. Icon drawing size and actual touch area are treated separately. |
+| Motion | Used briefly, 120–240ms, only for state transitions, and removed under `prefers-reduced-motion`. |
 
-## 공통 컴포넌트 규칙
+## Common component rules
 
-1. **주요 동작:** 한 영역에 하나만 강조합니다. 전송·완료·저장은 밝은 모드에서 검은색, 어두운 모드에서 밝은색으로 표시합니다. 삭제는 기존 위험 색과 확인 절차를 유지합니다.
-2. **선택 항목:** 배경색뿐 아니라 글자 굵기·경계·`aria-current` 또는 선택 속성으로도 구분합니다. 비활성·선택 불가 상태를 선택 상태와 혼동시키지 않습니다.
-3. **입력창:** 대화의 핵심 조작부로 고정합니다. 기본 상태는 첨부·입력·음성이 한 줄에 있는 둥근 입력창이며, 포커스를 두면 프로젝트·승인·모델·전송 도구가 펼쳐집니다. 키보드가 열린 320–420px 폭에서도 도구 버튼이 겹치지 않아야 합니다.
-4. **시트·대화상자:** 제목, 설명, 선택지, 닫기/완료 순서로 읽힙니다. 모바일에서 손잡이와 닫기 버튼을 유지하며, 화면 밖으로 잘리지 않아야 합니다.
-5. **텍스트:** 설명은 한 문장으로 짧게 씁니다. 긴 프로젝트명·대화 제목은 목록에서는 말줄임을 허용하되 해당 항목의 조작 버튼은 항상 보여야 합니다.
+1. **Primary action:** emphasize only one per area. Send, done and save are shown in black in light mode and in a light color in dark mode. Delete keeps the existing danger color and confirmation step.
+2. **Selected items:** distinguish them not only by background color but also by font weight, border, and `aria-current` or a selected attribute. Do not let disabled or unselectable states be confused with the selected state.
+3. **Input field:** keep it fixed as the core control of the chat. The default state is a rounded input field with attachment, input and voice on one row; focusing it expands the project, approval, model and send tools. Tool buttons must not overlap even at 320–420px widths with the keyboard open.
+4. **Sheets and dialogs:** read in the order title, description, options, close/done. On mobile, keep the handle and close button, and never let them be cut off the screen.
+5. **Text:** keep descriptions short, in one sentence. Long project names and chat titles may be truncated with an ellipsis in lists, but the item's action buttons must always remain visible.
 
-## ChatGPT 기준 수정 범위
+## Changes made to match ChatGPT
 
-- 녹색 테마와 큰 추천 작업 카드, 응답 배경 카드를 제거했습니다.
-- 밝은/어두운 모드를 ChatGPT와 비슷한 무채색 구조로 정리했습니다.
-- 사용자 요청은 옅은 말풍선, Codex 응답은 배경 없는 본문으로 읽히게 했습니다.
-- 비어 있는 입력창에는 첨부·음성 버튼을 표시하고, 포커스를 두면 Codex 전용 작업 도구가 펼쳐지게 했습니다.
-- 기능 흐름, 계정·권한 처리, 파일 조작 동작은 유지했습니다.
+- Removed the green theme, large suggested task cards and response background cards.
+- Reworked light and dark modes into an achromatic structure similar to ChatGPT.
+- User requests read as faint bubbles, and Codex responses as body text without a background.
+- The empty input field shows the attachment and voice buttons, and focusing it expands the Codex-specific task tools.
+- Feature flows, account and permission handling, and file operation behavior were kept.
 
-## 이어서 확인할 것
+## Spacing and density
 
-- 320/393px 휴대폰, 800px 태블릿, 큰 화면에서 라이트·다크, 한국어·영어, 긴 프로젝트명, 빈 목록, 작업 중·오류, 키보드 표시 상태를 시각적으로 비교합니다.
-- 실제 기기에서 TalkBack, 큰 글꼴, 동작 줄이기, 시트 드래그, 파일 패널 열고 닫기를 확인합니다.
-- 이번 감사는 소스 기준입니다. 사용자 과업 성공률이나 불편 빈도는 측정하지 않았으므로, 탐색 구조 자체를 바꾸기 전에는 실제 사용 흐름을 확인합니다.
+### Baseline
+
+The baseline is an achromatic screen similar to the ChatGPT app. Spacing uses only the 4px grid (4/8/12/16/20/24/32px). Areas are separated with a faint background (fill) instead of borders, and lines are used only where lists are divided, such as dividers between settings rows. The 44×44 CSS px of [W3C Target Size (Enhanced)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html) remains the target for primary controls, but where density matters, such as the input field tools, only a 32px shape is drawn inside a 44px control area.
+
+### File roles
+
+The three files never override each other's declarations. Do not re-fix the same element at the end of a different file.
+
+- `visual-system.css`: design tokens only. Color (light/dark), font, font size, spacing, corners, shadows and motion values.
+- `app.css`: all components. Values only reference tokens.
+- `spacing.css`: per-screen-size layout. Tablet (≤1100px), phone (≤760px), narrow phone (≤420/360px), short screen (height ≤450px).
+- `chat-web-custom.js`: manages only the Chat/Codex switcher the app inserts. Do not rewrite the entire external ChatGPT layout wholesale.
+- Native views: spacing is specified in Android dp. Keyboard/system insets and floating window position calculations are kept separate from decorative margins.
+
+| Token | Value | Applies to |
+| --- | --- | --- |
+| `--s-1` | 4px | Between an icon and text on the same line, between buttons |
+| `--s-2` | 8px | Between list rows, small groups inside a card |
+| `--s-3` | 12px | Inside rows, left and right of input fields |
+| `--s-4` | 16px | Inside cards, left and right of phone screens, inside sheets |
+| `--s-5` | 20px | Inside dialogs, left and right of tablet screens |
+| `--s-6` | 24px | Between chat messages, left and right of wide screens |
+| `--r-md` / `--r-lg` / `--r-xl` | 12 / 16 / 20px | List rows, input fields / cards, code / dialogs, sheets |
+| `--r-full` | 999px | Buttons, chips, input field (collapsed) |
+
+### Problems fixed
+
+- The structure in which the three files overrode the same selectors many times (about 100KB) was rewritten, split into tokens, components and responsive layout.
+- Nested borders on settings cards, model and permission options, suggestion buttons and the input field were removed; areas are distinguished by background steps (`--fill-1/2/3`).
+- Buttons were unified into a single pill shape. Primary actions are black (a light color in dark mode), and secondary actions use a faint background.
+- Dialog title and close button alignment, sheet handles and focus indicators were made the same in every window.
+- The input field lays out its tools on one row on wide screens and on two rows on narrow screens (based on container width).
+
+## Full review checklist
+
+The following is the review scope. Static code review and executed tests are different from verification with actual screen captures. `Code review` does not mean rendering passed.
+
+| Screen/element | States and edge cases to check | Current evidence |
+| --- | --- | --- |
+| Sidebar and top bar | Open/collapsed, long names, running/approval indicators, project/general chats, limits | Code review, behavior tests |
+| Start screen | Not logged in/no folder connected, guidance/suggestions | Code review, behavior tests |
+| Chat body | User/answer, long text, dates, sources, errors, loading more history | Code review, behavior tests |
+| Markdown | Paragraphs, headings, lists, quotes, links, code, tables, dividers, copy | Code review, behavior tests |
+| Images and attachments | Loading/error/single/gallery, thumbnails, zoom/download | Code review, behavior tests |
+| Input field | Collapsed/expanded, empty/draft/running/Pro, model, Fast, approval, voice, stop | Code review, behavior tests |
+| Autocomplete | Files/skills/mentions, loading/none/error/results | Code review, behavior tests |
+| Inline voice | Permission/recording/recognizing/error/cancel/done | Code review, behavior tests |
+| File panel | Mobile/tablet/desktop, search, path, list, errors | Code review, behavior tests |
+| File/settings editor | Long content, closing after changes, save/failure, keyboard | Code review, behavior tests |
+| Model/approval options | Selected/unsupported/running, long model names, all permission options | Code review, behavior tests |
+| Project/session menu | Create, rename, move, merge, connect, default folder, import, export | Code review, behavior tests |
+| Login | Code, copy, browser, waiting, cancel, failure | Code review, behavior tests |
+| Settings: General | Theme, 75–150% text, notifications, vibration, icons | Code review, behavior tests |
+| Settings: Personal instructions | Read/edit/change/save/failure/close | Code review, behavior tests |
+| Settings: Account | None/multiple accounts/switch/remove/usage/reset credits | Code review, behavior tests |
+| Settings: Sync | Not configured/login/repository/selection/preview/conflict/failure/disconnect | Code review, behavior tests |
+| Settings: Tools | Accessibility, phone control, floating, storage, developer tools, all Linux states | Code review, behavior tests |
+| Settings: Advanced/Updates | Settings editing, check/download/verify/permission/install/error/cancel | Code review, behavior tests |
+| Change review/recovery | File list, diff, restorable/not restorable, failure, backups | Code review, behavior tests |
+| Terminal/activity log | Long output, running/exited/error, scrolling | Code review, behavior tests |
+| Plugins, skills, MCP | List, none, error, install/remove actions, server settings | Code review, behavior tests |
+| Approval and question requests | Long body, choices, booleans, arrays, input validation, requests from other chats | Code review, behavior tests |
+| Toasts, scrims, stop control | Long text, screen edges, occlusion, close | Code review, behavior tests |
+| Android approval dialogs/pickers | Long body, cancel, permissions, files/folders, install | Code review; awaiting physical device |
+| Chat WebView | Loading/failure/return, app-owned switcher, 75–150% text | Code review, injected script tests; awaiting physical device |
+| Separate voice screen | Small height, large text, cancel, no service, save failure | Code review; awaiting physical device |
+| Floating chat/control button | Collapsed/expanded, long errors, drag, keyboard, running, resume | Code review; awaiting physical device |
+
+The device's own file picker, permission dialogs, the GitHub authorization page and the external ChatGPT page body are not designed with the app's CSS. Entering, returning and usability are checked on a physical device.
+
+## Reproduction and visual verification
+
+Web reference sizes: 320×568, 393×852, 800×1100, 1280×900. Check small height/keyboard sizes, 75/100/150% text, and light/dark themes together. Do not record that every combination was checked based only on fixed-size screenshots.
+
+- Feature regressions: `npm test`
+- Existing browser checks: `npm run test:layout`
+- Local server for reviewing all screens: `node tools/ui_review_server.cjs`
+- Additional spacing/screen checks: `node tools/verify_spacing_browser.cjs`
+
+The Android work environment has no JDK or command-line Chromium executable. With phone control turned on by the user, open the loopback review screen in the device's Chrome to check it. This path is actual browser rendering, but it is not verification of the installed Android app build. 150% text is a stand-in check for WebSettings.textZoom that first stores the computed font size and then applies the scale, and is distinct from native textZoom itself. Do not mark browser or physical device checks that were not run as passed.
+
+## 2026-09-29 verification record
+
+- JS feature regressions: 226 passed (including the latest remote CI checks, sync and limit display, and voice input expansion). 49 of 53 Python tests passed, with 4 environment-conditional tests skipped.
+- Actual rendering in Chrome on an Android device: 36 review surfaces × 4 screen sizes × 2 themes × 2 text sizes = 576 combinations passed the checks for document horizontal overflow, open dialog boundaries and primary 44px control size. The fixture was in Korean, and 150% is the textZoom stand-in check described above.
+- Raw results: `artifacts/ui-review/report.json` (a local verification output, excluded from Git). Measurements are taken after waiting for animations to finish, fonts to load and new iframes to be ready.
+- `http://127.0.0.1:8765/gallery` shows all review surfaces side by side, three at a time across 12 pages. Each surface at 320×568 with default text and the light theme was compared directly with device screenshots. Passing the geometry checks does not mean the visual quality of every inner element or actual account/network flows passed.
+- Native Java was syntax-parsed; JVM/Robolectric, APK builds and installing the modified APK were not run because no JDK was available.
+
+The external change `5bc2b6f` was applied as a fast-forward before the work changes were integrated. The new CI's preliminary checks, stop-on-first-failure and single APK release flow were kept, and only the additional UI checks were added to the existing runner.
+
+## Follow-up checks
+
+- Visually compare light/dark, long project names, empty lists, working/error and keyboard-visible states on 320/393px phones, 800px tablets and large screens.
+- On a real device, check TalkBack, large fonts, reduced motion, sheet dragging, and opening and closing the file panel.
+- This audit is source-based. User task success rates and frequency of friction were not measured, so check actual usage flows before changing the navigation structure itself.

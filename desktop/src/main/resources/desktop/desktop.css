@@ -23,7 +23,10 @@
 .desktop .devtools-card:has(#phone-settings), .desktop .devtools-card:has(#linux-voice-row),
 .desktop #provider-accounts, .desktop .quota-delegation-settings,
 .desktop .devtools-card:has(#devtools-check) > p.muted:last-child,
-.desktop #report-open, .desktop #character-pack-folder,
+.desktop #report-open, .desktop #report-open + p,
 .desktop .text-size-row, .desktop .notification-permission-row,
 .desktop .settings-row:has(#notification-vibration-toggle),
 .desktop [data-settings-tab="updates"], .desktop [data-settings-panel="updates"] { display: none !important; }
+
+/* The sidebar mark is sized for a phone drawer; on a wide window the name sits beside it. */
+.desktop .brand { width: auto; height: auto; gap: 8px; background: none; box-shadow: none; }

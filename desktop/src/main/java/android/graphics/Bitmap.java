@@ -10,6 +10,13 @@ import javax.imageio.stream.ImageOutputStream;
 
 public final class Bitmap {
     public enum CompressFormat { JPEG, PNG }
+    public enum Config { ARGB_8888 }
+    public static Bitmap createBitmap(int width, int height, Config config) { return new Bitmap(new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)); }
+    public void eraseColor(int color) {
+        java.awt.Graphics2D graphics = image.createGraphics();
+        graphics.setComposite(java.awt.AlphaComposite.Src); graphics.setColor(new java.awt.Color(color, true));
+        graphics.fillRect(0, 0, image.getWidth(), image.getHeight()); graphics.dispose();
+    }
     private final BufferedImage image;
     Bitmap(BufferedImage image) { this.image = image; }
     public int getWidth() { return image.getWidth(); }

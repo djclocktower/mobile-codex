@@ -32,16 +32,16 @@ final class DesktopContext extends Context {
     }
     /** Where the app keeps its data unless told otherwise, following each platform's convention. */
     static File defaultData() {
-        String chosen = System.getenv("MOBILE_CODEX_HOME");
+        String chosen = System.getenv("ENSEMBLE_HOME");
         if (chosen != null && !chosen.isBlank()) return new File(chosen);
         String home = System.getProperty("user.home");
         if (HostPrograms.WINDOWS) {
             String local = System.getenv("LOCALAPPDATA");
-            return new File(local == null || local.isBlank() ? home + "\\AppData\\Local" : local, "MobileCodex");
+            return new File(local == null || local.isBlank() ? home + "\\AppData\\Local" : local, "Ensemble");
         }
-        if (HostPrograms.MAC) return new File(home, "Library/Application Support/MobileCodex");
+        if (HostPrograms.MAC) return new File(home, "Library/Application Support/Ensemble");
         String data = System.getenv("XDG_DATA_HOME");
-        return new File(data == null || data.isBlank() ? home + "/.local/share" : data, "mobile-codex");
+        return new File(data == null || data.isBlank() ? home + "/.local/share" : data, "ensemble");
     }
     void onBroadcast(Consumer<Intent> listener) { broadcasts = listener; }
 

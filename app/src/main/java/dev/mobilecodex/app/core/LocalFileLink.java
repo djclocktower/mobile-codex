@@ -12,18 +12,18 @@ public final class LocalFileLink {
     private static final Set<String> IMAGE=Set.of("png","jpg","jpeg","webp","gif","bmp","heic","heif","avif");
     public static String relative(String value,File root) throws IOException {
         if(value==null||value.isBlank()||value.length()>4096||value.chars().anyMatch(c->c<32)||value.indexOf('\\')>=0||value.startsWith("//"))
-            throw new IOException(t("지원하지 않는 로컬 경로입니다."));
-        if(value.matches("^[A-Za-z][A-Za-z0-9+.-]*:.*"))throw new IOException(t("지원하지 않는 로컬 경로입니다."));
+            throw new IOException(t("Unsupported local path."));
+        if(value.matches("^[A-Za-z][A-Za-z0-9+.-]*:.*"))throw new IOException(t("Unsupported local path."));
         String path=value;
         if(path.startsWith("/")){
-            if(root==null)throw new IOException(t("선택한 폴더 안의 상대 경로만 사용할 수 있습니다."));
+            if(root==null)throw new IOException(t("Only relative paths inside the selected folder are allowed."));
             String base=root.getCanonicalPath();
             if(path.equals(base))path="";
             else if(path.startsWith(base+File.separator))path=path.substring(base.length()+1);
-            else throw new IOException(t("선택한 폴더 안의 상대 경로만 사용할 수 있습니다."));
+            else throw new IOException(t("Only relative paths inside the selected folder are allowed."));
         } else if(path.startsWith("./")) path=path.substring(2);
         for(String part:WorkspacePath.segments(path))if(part.equalsIgnoreCase(".git"))
-            throw new IOException(t("Git 내부 파일은 직접 열 수 없습니다."));
+            throw new IOException(t("Git internal files cannot be opened directly."));
         if(root!=null)checkDirect(root,path);
         return path;
     }
@@ -31,9 +31,9 @@ public final class LocalFileLink {
         Path base=root.getCanonicalFile().toPath(),current=base;
         for(String part:WorkspacePath.segments(path)){
             current=current.resolve(part);
-            if(Files.isSymbolicLink(current))throw new IOException(t("심볼릭 링크는 파일 화면에서 열 수 없습니다."));
+            if(Files.isSymbolicLink(current))throw new IOException(t("Symbolic links cannot be opened in the file viewer."));
         }
-        if(!current.normalize().startsWith(base))throw new IOException(t("선택한 폴더 안의 상대 경로만 사용할 수 있습니다."));
+        if(!current.normalize().startsWith(base))throw new IOException(t("Only relative paths inside the selected folder are allowed."));
     }
     public static boolean viewable(String path){
         String name=WorkspacePath.name(path).toLowerCase(Locale.ROOT);

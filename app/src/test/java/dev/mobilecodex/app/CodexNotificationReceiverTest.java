@@ -31,8 +31,8 @@ public class CodexNotificationReceiverTest {
         context.getSharedPreferences("notifications", 0).edit()
             .putBoolean("enabled", true).putBoolean("foreground", true)
             .putString("visibleThread", "thread-one").commit();
-        Intent intent = Engine.taskNotificationIntent(context, "completed", "답변 완료",
-            "Codex가 작업을 마쳤습니다.", "thread-one", "");
+        Intent intent = Engine.taskNotificationIntent(context, "completed", "Reply complete",
+            "Codex finished the task.", "thread-one", "");
 
         assertEquals(CodexNotificationReceiver.class.getName(), intent.getComponent().getClassName());
         context.sendBroadcast(intent);

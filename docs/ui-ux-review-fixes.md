@@ -1,20 +1,20 @@
-# UI/UX 검토 수정 — 2026-09-21
+# UI/UX review fixes — 2026-09-21
 
-0.1.6-alpha에 포함된 변경입니다. 기존 코드 블록·표·복사 버튼·대화 관리 UI를 유지하면서 검토에서 발견한 오류를 수정했습니다.
+These changes are included in 0.1.6-alpha. Errors found in the review were fixed while keeping the existing code blocks, tables, copy buttons and chat management UI.
 
-## 동작
+## Behavior
 
-- 대화 이름은 이 앱의 로컬 별칭입니다. 로그인이나 Codex 실행 없이 변경할 수 있으며, 저장 실패 시 기존 제목을 유지하고 오류를 반환합니다.
-- 삭제 요청을 `sessions.json`에 먼저 저장한 뒤 일반 목록에서 숨깁니다. 연결돼 있으면 번들 v0.155.1의 `thread/delete`로 원본 대화를 삭제합니다. 오프라인이거나 원본 삭제가 실패하면 요청을 유지하고 다음 실행·재연결 때 다시 시도합니다.
-- 삭제 대기 상태는 완료로 안내하지 않습니다. 설정 → 계정에서 대기 건수와 재시도 방법을 확인할 수 있습니다. 요청 저장 자체가 실패하면 목록과 현재 대화를 유지합니다.
-- 표 안의 `\|`와 이스케이프된 역슬래시를 처리해 열이 밀리거나 내용이 누락되지 않게 합니다.
-- 웹 클립보드가 거부하면 Android 클립보드를 사용합니다. 모든 복사 경로가 실패하면 성공 안내를 표시하지 않습니다.
-- 일반 답변의 HTTP/HTTPS 링크는 별도 `ui.openLink` 경로로 엽니다. 계정·도구 인증의 `ui.externalBrowser`와 로그인 경로는 기존 HTTPS 제한을 유지합니다. 파일·실행 스킴 및 인증 정보가 포함된 URL은 허용하지 않습니다.
+- A chat name is a local alias in this app. It can be changed without logging in or running Codex; if saving fails, the existing title is kept and an error is returned.
+- A delete request is first saved to `sessions.json` and then hidden from the normal list. When connected, the original conversation is deleted with `thread/delete` from the bundled v0.155.1. When offline or if deleting the original fails, the request is kept and retried on the next launch or reconnection.
+- A pending deletion is never reported as complete. The number of pending items and how to retry can be checked in Settings → Account. If saving the request itself fails, the list and the current chat are kept.
+- `\|` and escaped backslashes inside tables are handled so that columns do not shift and content is not lost.
+- If the web clipboard is denied, the Android clipboard is used. If every copy path fails, no success message is shown.
+- HTTP/HTTPS links in normal answers open through a separate `ui.openLink` route. `ui.externalBrowser` and the login routes for account and tool authentication keep the existing HTTPS restriction. File and execution schemes and URLs containing credentials are not allowed.
 
-## 확인 범위
+## Verification scope
 
-UI DOM 테스트는 표의 이스케이프, 실제 복사 전달값, 복사 실패, 일반 링크의 라우팅, 삭제 대기 안내를 포함합니다. Java 테스트는 세션의 저장 실패·재시작·원본 삭제 호출·재시도와 네이티브 URL 허용 범위를 다룹니다. 세션 테스트는 목록 순서 대신 ID로 대상을 찾아 검사합니다.
+The UI DOM tests cover table escaping, the actual value passed when copying, copy failure, routing of normal links and the pending-deletion message. The Java tests cover session save failure, restart, calls to delete the original, retries and the native URL allowlist. Session tests find their targets by ID instead of list order.
 
-모의 Android bridge로 390×844 및 1280×800 브라우저에서 표의 전체 내용, 코드 블록, 가로 스크롤과 화면 배치를 확인했습니다. 브라우저 콘솔 오류는 없었습니다. 실기기 검증은 시도하지 않았습니다.
+With a mock Android bridge, the full table content, code blocks, horizontal scrolling and screen layout were checked in browsers at 390×844 and 1280×800. There were no browser console errors. Physical device verification was not attempted.
 
-실행 결과: UI 테스트 51개, Java/Robolectric 테스트 41개 통과. `assembleDebug`, `testDebugUnitTest`, `lintDebug` 성공. lint 오류 0개, 기존 경고 3개.
+Results: 51 UI tests and 41 Java/Robolectric tests passed. `assembleDebug`, `testDebugUnitTest` and `lintDebug` succeeded. 0 lint errors, 3 existing warnings.

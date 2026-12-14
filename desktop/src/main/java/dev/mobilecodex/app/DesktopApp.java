@@ -49,15 +49,15 @@ final class DesktopApp implements Engine.Ui {
 
     DesktopApp(DesktopContext context, String version) {
         this.context = context; this.version = version;
-        AppLanguage.initialize(context);
-        syncLanguage();
+        // On a phone the app's own sandbox bounds what agents can touch. On a PC they run as the
+        // user, so a new installation starts with approvals instead of unrestricted access.
+        android.content.SharedPreferences settings = context.getSharedPreferences("settings", 0);
+        if (!settings.contains("fullTeamAccess")) settings.edit().putBoolean("fullTeamAccess", false).commit();
         engine = new Engine(context);
         context.onBroadcast(this::taskNotification);
     }
     Engine engine() { return engine; }
     void attach(Pages value) { pages = value; }
-    private void syncLanguage() { DesktopText.configure(AppLanguage.locale(context).getLanguage().equals("ko")); }
-    JSONObject locale() { return AppLanguage.snapshot(context); }
     JSONObject textSize() { return AppTextSize.snapshot(context); }
 
     /** Every page has closed: nothing can answer an approval, so pending ones are declined. */
@@ -117,10 +117,11 @@ final class DesktopApp implements Engine.Ui {
                     respond(page, id, obj("ok", true), null);
                 }
                 case "desktop.browse" -> respond(page, id, browse(args.optString("path")), null);
+                case "desktop.draft" -> respond(page, id, obj("draftKey", engine.io.submit(engine::currentDraft).get()), null);
                 case "desktop.mkdir" -> {
                     File parent = new File(args.getString("path")); String name = args.getString("name").strip();
                     dev.mobilecodex.app.core.WorkspacePath.checkName(name);
-                    if (!parent.isAbsolute() || !parent.isDirectory()) throw new IOException(t("폴더가 아닙니다."));
+                    if (!parent.isAbsolute() || !parent.isDirectory()) throw new IOException(t("Not a folder."));
                     File created = new File(parent, name);
                     Files.createDirectory(created.toPath());
                     respond(page, id, browse(created.getPath()), null);
@@ -132,7 +133,7 @@ final class DesktopApp implements Engine.Ui {
                 case "live.stop" -> engine.handle("live.stop", args, (result, error) -> respond(page, id, result, error));
                 case "live.microphone", "live.start", "live.mute", "live.listen", "live.text",
                      "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
-                     "characters.chooseFolder", "updates.check", "updates.download", "updates.install", "updates.permission" ->
+                     "updates.check", "updates.download", "updates.install", "updates.permission" ->
                     respond(page, id, null, unavailable());
                 case "voice.recover" -> respond(page, id, obj("receipts", new JSONArray(), "active", false), null);
                 case "voice.ack", "voice.stop", "voice.cancel", "ui.theme", "ui.storageAccess", "notifications.openSettings", "attachments.ack" ->
@@ -172,11 +173,13 @@ final class DesktopApp implements Engine.Ui {
                     respond(page, id, notifications(), null);
                 }
                 case "updates.state", "updates.configure", "updates.cancel", "updates.clear" -> respond(page, id, updates(), null);
-                case "characters.list", "characters.refresh", "characters.select" -> respond(page, id, obj("folderName", "", "folderConfigured", false, "selectedPackId", "builtin",
-                    "packs", new JSONArray().put(obj("id", "builtin", "name", "Builtin", "valid", true, "icons", new JSONObject()))), null);
-                case "ui.locale" -> {
-                    AppLanguage.set(context, args.optString("language", "system")); syncLanguage();
-                    respond(page, id, AppLanguage.snapshot(context), null);
+                case "ensemble.zip" -> {
+                    if (!engine.documents.key().equals(args.getString("workspaceKey"))) throw new IOException("Project changed.");
+                    offer(page, "Ensemble-project.zip", "application/zip", () -> {
+                        File file = new Artifacts(context, engine.documents).zip();
+                        try { return new java.io.ByteArrayInputStream(Files.readAllBytes(file.toPath())); } finally { file.delete(); }
+                    });
+                    respond(page, id, obj("saved", true), null);
                 }
                 case "ui.textSize" -> {
                     if (args.has("percent")) AppTextSize.set(context, AppTextSize.requireSupportedNumber(args.get("percent")));
@@ -185,18 +188,18 @@ final class DesktopApp implements Engine.Ui {
                 case "ui.externalBrowser", "ui.openLink" -> {
                     boolean messageLink = action.equals("ui.openLink");
                     URI link = web(args.getString("url"), messageLink);
-                    if (link == null) throw new IllegalArgumentException(messageLink ? t("올바른 HTTP 또는 HTTPS 주소만 열 수 있습니다.") : t("HTTPS 주소만 열 수 있습니다."));
+                    if (link == null) throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS addresses can be opened.") : t("Only HTTPS addresses can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
                 case "ui.loginBrowser" -> {
                     URI link = web(args.getString("url"), false);
-                    if (link == null || !Set.of("auth.openai.com", "chatgpt.com").contains(link.getHost())) throw new IllegalArgumentException(t("잘못된 로그인 주소입니다."));
+                    if (link == null || !Set.of("auth.openai.com", "chatgpt.com").contains(link.getHost())) throw new IllegalArgumentException(t("Invalid sign-in address."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
                 case "ui.providerLoginBrowser" -> {
                     URI link = web(args.getString("url"), false);
                     if (link == null || !Set.of("claude.ai", "claude.com", "www.claude.com", "console.anthropic.com", "platform.claude.com", "auth.anthropic.com", "accounts.google.com", "antigravity.google", "antigravity.google.com").contains(link.getHost()))
-                        throw new IllegalArgumentException(t("공식 공급자의 로그인 주소만 열 수 있습니다."));
+                        throw new IllegalArgumentException(t("Only an official provider sign-in address can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
                 case "files.pick" -> {
@@ -220,7 +223,7 @@ final class DesktopApp implements Engine.Ui {
                     });
                 }
                 default -> {
-                    if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) { respond(page, id, null, new IllegalStateException(t("제거된 기능입니다."))); return; }
+                    if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) { respond(page, id, null, new IllegalStateException(t("This feature has been removed."))); return; }
                     if (action.startsWith("desktop.")) { respond(page, id, null, new IllegalArgumentException("Unknown action")); return; }
                     engine.handle(action, args, (value, error) -> respond(page, id, value, error));
                 }
@@ -236,7 +239,7 @@ final class DesktopApp implements Engine.Ui {
     }
     /** The PC build is updated by installing a newer package; it never downloads one itself. */
     private JSONObject updates() {
-        return obj("hasDownload", false, "revision", 0, "available", false, "status", "idle", "message", DesktopText.pick("PC 버전은 새 설치 파일로 업데이트합니다.", "Install a newer package to update the PC version."),
+        return obj("hasDownload", false, "revision", 0, "available", false, "status", "idle", "message", "Install a newer package to update the PC version.",
             "busy", false, "ready", false, "received", 0, "candidate", JSONObject.NULL, "repository", "", "prereleases", false,
             "versionName", version, "versionCode", "PC", "canInstall", false, "canCancel", false);
     }
@@ -249,18 +252,18 @@ final class DesktopApp implements Engine.Ui {
     }
     private static Uri tree(String path) throws IOException {
         File folder = new File(path);
-        if (!folder.isAbsolute() || !folder.isDirectory()) throw new IOException(t("폴더를 선택해 주세요."));
+        if (!folder.isAbsolute() || !folder.isDirectory()) throw new IOException(t("Choose a folder."));
         return DocumentsContract.treeUri(folder);
     }
 
     /** Folders only: the listing behind the page's "choose a folder" dialog. */
     private JSONObject browse(String requested) throws IOException {
         File folder = requested == null || requested.isBlank() ? new File(System.getProperty("user.home")) : new File(requested);
-        if (!folder.isAbsolute()) throw new IOException(t("폴더를 선택해 주세요."));
+        if (!folder.isAbsolute()) throw new IOException(t("Choose a folder."));
         folder = folder.getCanonicalFile();
-        if (!folder.isDirectory()) throw new IOException(t("폴더가 아닙니다."));
+        if (!folder.isDirectory()) throw new IOException(t("Not a folder."));
         File[] children = folder.listFiles(File::isDirectory);
-        if (children == null) throw new IOException(t("폴더를 열 수 없습니다."));
+        if (children == null) throw new IOException(t("Cannot open the folder."));
         Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         JSONArray entries = new JSONArray();
         for (File child : children) if (!child.isHidden() && !child.getName().startsWith(".")) entries.put(obj("name", child.getName(), "path", child.getPath()));
@@ -289,11 +292,4 @@ final class DesktopApp implements Engine.Ui {
     }
     InputStream image(String id) throws IOException { return engine.images.open(id); }
     String imageMime(String id) throws IOException { return engine.images.mime(id); }
-
-    /** Bundled chat icons keep their old logical names; the manifest maps them to artwork files. */
-    String legacyIcon(String name) {
-        try (InputStream in = context.getAssets().open("web/agent-art/manifest.json")) {
-            return new JSONObject(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getJSONObject("legacyIcons").optString(name, null);
-        } catch (Exception missing) { return null; }
-    }
 }

@@ -32,7 +32,7 @@ public final class ChangeReview {
             String path = item.substring(3);
             entries.put(obj("path", path, "status", item.substring(0, 2)));
         }
-        return obj("entries", entries, "note", t("Git HEAD와 현재 작업 파일을 비교합니다. 직접 수정한 내용도 포함합니다. 복원은 파일 내용만 바꾸며 스테이징은 유지합니다."));
+        return obj("entries", entries, "note", t("Compare Git HEAD with working files, including your own edits. Restoration changes file content only and preserves staging."));
     }
     public JSONObject preview(File root, String path) throws Exception {
         Path target = safe(root, path); byte[] current = read(target);
@@ -41,11 +41,11 @@ public final class ChangeReview {
             String tree = new String(git(root, "ls-tree", "-z", head, "--", path), StandardCharsets.UTF_8);
             if (!tree.isEmpty()) {
                 String[] fields = tree.substring(0, tree.indexOf('\t')).split(" ");
-                if (!fields[0].equals("100644") && !fields[0].equals("100755")) throw new IOException(t("일반 파일만 복원할 수 있습니다. 링크·하위 저장소는 터미널에서 확인해 주세요."));
+                if (!fields[0].equals("100644") && !fields[0].equals("100755")) throw new IOException(t("Only regular files can be restored. Inspect links and submodules in the terminal."));
                 original = git(root, "cat-file", "blob", fields[2]);
             }
         }
-        return remember(root, path, current, original, head, t("HEAD 내용으로 복원"));
+        return remember(root, path, current, original, head, t("Restore HEAD content"));
     }
     // Git supplies every patch byte. UI receives only an opaque token and text.
     // Unlike the HEAD comparison, these hunks are relative to the index (or HEAD).
@@ -57,17 +57,17 @@ public final class ChangeReview {
         File canonical=root.getCanonicalFile();
         String top=new String(git(canonical,"-c","core.fsmonitor=false","rev-parse","--show-toplevel"),StandardCharsets.UTF_8).replaceFirst("\\r?\\n$","");
         if(!canonical.equals(new File(top).getCanonicalFile()))
-            throw new IOException(t("Git 저장소의 최상위 폴더를 선택해 주세요."));
+            throw new IOException(t("Select the Git repository root."));
         return canonical;
     }
     private byte[] hunkDiff(File root,String path,String kind)throws Exception{
         safe(root,path);
-        if(!Set.of("staged","unstaged").contains(kind))throw new IOException(t("잘못된 Git 변경 구분입니다."));
+        if(!Set.of("staged","unstaged").contains(kind))throw new IOException(t("Invalid Git change type."));
         List<String> args=new ArrayList<>(List.of("-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null","diff","--no-ext-diff","--no-textconv","--no-renames","--no-color","--full-index","--unified=3","--src-prefix=a/","--dst-prefix=b/","--output-indicator-new=+","--output-indicator-old=-","--output-indicator-context= "));
         if(kind.equals("staged"))args.add("--cached");
         args.add("--");args.add(path);
         byte[] result=runner.run(root,args);
-        if(result.length>MAX_PATCH)throw new IOException(t("변경 구간이 너무 큽니다. 터미널에서 검토해 주세요."));
+        if(result.length>MAX_PATCH)throw new IOException(t("The diff is too large. Review it in the terminal."));
         return result;
     }
     private static String strictText(byte[] bytes)throws CharacterCodingException{
@@ -75,7 +75,7 @@ public final class ChangeReview {
     }
     public JSONObject hunks(File root,String path,String kind)throws Exception{
         root=hunkRoot(root);Path target=safe(root,path);
-        String revision=head(root);if(revision.isBlank())throw new IOException(t("첫 커밋이 있는 Git 프로젝트에서 변경 구간을 사용할 수 있습니다."));
+        String revision=head(root);if(revision.isBlank())throw new IOException(t("Hunk operations require a Git project with an initial commit."));
         byte[] raw=hunkDiff(root,path,kind);
         // One current native preview set: bound cached patch memory and
         // invalidate tokens whenever the user requests a different diff.
@@ -92,7 +92,7 @@ public final class ChangeReview {
             !lines[1].matches("index [0-9a-f]+\\.\\.[0-9a-f]+ 100(?:644|755)")||
             !lines[2].startsWith("--- ")||!lines[3].startsWith("+++ ")||
             lines[2].equals("--- /dev/null")||lines[3].equals("+++ /dev/null"))
-            return obj("path",path,"kind",kind,"hunks",rows,"note",t("일반 텍스트 파일의 수정 구간만 지원합니다."));
+            return obj("path",path,"kind",kind,"hunks",rows,"note",t("Only changes to existing text files are supported."));
         String prefix=String.join("\n",Arrays.copyOfRange(lines,0,first))+"\n";
         List<String> bodies=new ArrayList<>();
         StringBuilder current=null;
@@ -102,11 +102,11 @@ public final class ChangeReview {
                 if(current!=null)bodies.add(current.toString());
                 current=new StringBuilder();
             }else if(current==null||line.isEmpty()||" +-".indexOf(line.charAt(0))<0&&!line.equals("\\ No newline at end of file"))
-                throw new IOException(t("Git 변경 구간의 형식을 확인할 수 없습니다."));
+                throw new IOException(t("Could not parse the Git hunk."));
             current.append(line).append('\n');
         }
         if(current!=null)bodies.add(current.toString());
-        if(bodies.size()>MAX_HUNKS)throw new IOException(t("변경 구간이 너무 많습니다. 터미널에서 검토해 주세요."));
+        if(bodies.size()>MAX_HUNKS)throw new IOException(t("Too many hunks. Review them in the terminal."));
         byte[] working=kind.equals("unstaged")?read(target):null;
         for(String body:bodies){
             String token=UUID.randomUUID().toString();
@@ -152,21 +152,21 @@ public final class ChangeReview {
         HunkPreview h=hunkPreviews.get(token);
         root=hunkRoot(root);
         if(h==null||!h.root.equals(root)||System.currentTimeMillis()-h.time>300000)
-            throw new IOException(t("미리보기가 만료되었거나 프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+            throw new IOException(t("The preview expired or the project changed. Open it again."));
         if(!h.head.equals(head(root))||!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))
-            throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+            throw new IOException(t("Git changes have changed since the preview. Reopen it."));
         if(action.equals("revert")&&h.kind.equals("unstaged")){
             byte[] expected=read(safe(root,h.path));
-            if(expected==null||expected.length>MAX_PATCH)throw new IOException(t("변경 구간이 너무 큽니다. 터미널에서 검토해 주세요."));
+            if(expected==null||expected.length>MAX_PATCH)throw new IOException(t("The diff is too large. Review it in the terminal."));
             byte[] replacement=reverseTextHunk(expected,h.body);
-            JSONObject preview=remember(root,h.path,expected,replacement,h.head,t("선택한 변경 구간 되돌리기"));
-            if(!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+            JSONObject preview=remember(root,h.path,expected,replacement,h.head,t("Revert selected hunk"));
+            if(!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))throw new IOException(t("Git changes have changed since the preview. Reopen it."));
             JSONObject result=restore(root,preview.getString("token"));
             hunkPreviews.remove(token);
             return result;
         }
         if(!(action.equals("stage")&&h.kind.equals("unstaged")||action.equals("unstage")&&h.kind.equals("staged")))
-            throw new IOException(t("잘못된 Git 변경 구분입니다."));
+            throw new IOException(t("Invalid Git change type."));
         Files.createDirectories(backups.toPath());
         Path patch=Files.createTempFile(backups.toPath(),"hunk-",".patch");
         try{
@@ -176,52 +176,52 @@ public final class ChangeReview {
             List<String> check=new ArrayList<>(args);check.add("--check");check.add("--");check.add(patch.toString());
             runner.run(root,check);
             if(!h.head.equals(head(root))||!h.digest.equals(hash(hunkDiff(root,h.path,h.kind))))
-                throw new IOException(t("미리보기 이후 Git 변경 사항이 바뀌었습니다. 다시 열어 주세요."));
+                throw new IOException(t("Git changes have changed since the preview. Reopen it."));
             args.add("--");args.add(patch.toString());runner.run(root,args);
             hunkPreviews.remove(token);
             return obj("ok",true,"path",h.path,"action",action);
         }finally{Files.deleteIfExists(patch);}
     }
     private JSONObject remember(File root, String path, byte[] current, byte[] replacement, String head, String label) throws Exception {
-        if ((current != null && current.length > LIMIT) || (replacement != null && replacement.length > LIMIT)) throw new IOException(t("8 MiB보다 큰 파일은 터미널에서 검토해 주세요."));
+        if ((current != null && current.length > LIMIT) || (replacement != null && replacement.length > LIMIT)) throw new IOException(t("Review files larger than 8 MiB in the terminal."));
         String token = UUID.randomUUID().toString();
         while (previews.size() >= 8) previews.remove(previews.keySet().iterator().next());
         previews.put(token, new Preview(root.getCanonicalFile(), path, current, replacement, head, label, System.currentTimeMillis()));
         String before = text(replacement), after = text(current);
-        boolean limited = before.startsWith(t("[바이너리 파일")) || after.startsWith(t("[바이너리 파일")) || before.startsWith(t("[큰 파일")) || after.startsWith(t("[큰 파일"));
+        boolean limited = before.startsWith(t("[Binary file")) || after.startsWith(t("[Binary file")) || before.startsWith(t("[Large file")) || after.startsWith(t("[Large file"));
         return obj("token", token, "path", path, "before", before, "after", after, "beforeExists", replacement != null,
             "afterExists", current != null, "actionLabel", label, "canRestore", !Arrays.equals(current, replacement),
             "previewLimited", limited, "beforeSha256", hash(replacement), "afterSha256", hash(current),
-            "note", t("현재 파일은 복원 전에 별도로 보관합니다. 다른 곳에서 파일이 바뀌면 복원을 중단합니다. Git 스테이징은 변경하지 않습니다."));
+            "note", t("The current file will be backed up first. Restoration stops if the file changes elsewhere. Git staging is unchanged."));
     }
     public JSONObject restore(File root, String token) throws Exception {
         Preview p = previews.get(token);
-        if (p == null || !p.root.equals(root.getCanonicalFile()) || System.currentTimeMillis() - p.time > 300000) throw new IOException(t("미리보기가 만료되었거나 프로젝트가 바뀌었습니다. 다시 열어 주세요."));
+        if (p == null || !p.root.equals(root.getCanonicalFile()) || System.currentTimeMillis() - p.time > 300000) throw new IOException(t("The preview expired or the project changed. Open it again."));
         Path target = safe(root, p.path);
-        if (p.head != null && !p.head.equals(head(root))) throw new IOException(t("Git HEAD가 변경되었습니다. 변경 사항을 다시 확인해 주세요."));
-        if (!Arrays.equals(read(target), p.expected)) throw new IOException(t("미리보기 이후 파일이 변경되었습니다. 덮어쓰지 않았습니다."));
-        if (Arrays.equals(p.expected, p.replacement)) throw new IOException(t("복원할 변경 사항이 없습니다."));
+        if (p.head != null && !p.head.equals(head(root))) throw new IOException(t("Git HEAD changed. Review the changes again."));
+        if (!Arrays.equals(read(target), p.expected)) throw new IOException(t("The file changed after preview. It was not overwritten."));
+        if (Arrays.equals(p.expected, p.replacement)) throw new IOException(t("No changes to restore."));
         Files.createDirectories(backups.toPath()); String id = UUID.randomUUID().toString();
         if (p.expected != null) Files.write(new File(backups, id + ".bin").toPath(), p.expected, StandardOpenOption.CREATE_NEW);
         JSONObject meta = obj("id", id, "root", p.root.getPath(), "path", p.path, "timestamp", System.currentTimeMillis(),
             "existed", p.expected != null, "sha256", hash(p.expected), "expectedAfter", hash(p.replacement), "completed", false);
         File metadata = new File(backups, id + ".json"); save(metadata, meta);
         // Recheck after backup I/O as another application can edit this file independently.
-        if (!Arrays.equals(read(safe(root, p.path)), p.expected)) throw new IOException(t("백업 중 파일이 변경되었습니다. 덮어쓰지 않았습니다."));
+        if (!Arrays.equals(read(safe(root, p.path)), p.expected)) throw new IOException(t("The file changed during backup. It was not overwritten."));
         if (p.replacement == null) Files.delete(target);
         else {
-            if (!Files.isDirectory(target.getParent())) throw new IOException(t("상위 폴더가 없습니다. 먼저 폴더를 복원해 주세요."));
+            if (!Files.isDirectory(target.getParent())) throw new IOException(t("The parent folder is missing. Restore the folder first."));
             Path stage = Files.createTempFile(target.getParent(), ".mobile-codex-restore-", ".tmp");
             try {
                 Files.write(stage, p.replacement);
                 if (Files.exists(target)) {
                     try { Files.setPosixFilePermissions(stage, Files.getPosixFilePermissions(target)); } catch (UnsupportedOperationException ignored) {}
                 }
-                if (!Arrays.equals(read(safe(root, p.path)), p.expected)) throw new IOException(t("파일이 변경되었습니다. 다시 확인해 주세요."));
+                if (!Arrays.equals(read(safe(root, p.path)), p.expected)) throw new IOException(t("The file changed. Please check again."));
                 Files.move(stage, target, StandardCopyOption.REPLACE_EXISTING);
             } finally { Files.deleteIfExists(stage); }
         }
-        if (!Arrays.equals(read(target), p.replacement)) throw new IOException(t("복원 내용을 검증하지 못했습니다. 복원 사본을 확인해 주세요."));
+        if (!Arrays.equals(read(target), p.replacement)) throw new IOException(t("Could not verify restored content. Check the restoration copy."));
         meta.put("completed", true); save(metadata, meta); previews.remove(token);
         return obj("ok", true, "path", p.path, "backupId", id);
     }
@@ -236,42 +236,42 @@ public final class ChangeReview {
         return entries;
     }
     public JSONObject previewBackup(File root, String id) throws Exception {
-        if (!id.matches("[a-f0-9-]{36}")) throw new IOException(t("잘못된 복원 기록입니다."));
+        if (!id.matches("[a-f0-9-]{36}")) throw new IOException(t("Invalid restoration record."));
         JSONObject item = parse(Utf8Files.read(new File(backups, id + ".json").toPath()));
-        if (!root.getCanonicalPath().equals(item.optString("root"))) throw new IOException(t("다른 프로젝트의 복원 기록입니다."));
+        if (!root.getCanonicalPath().equals(item.optString("root"))) throw new IOException(t("This restoration record belongs to a different project."));
         String path = item.getString("path"); byte[] current = read(safe(root, path));
-        if (!item.optBoolean("completed")) throw new IOException(t("완료되지 않은 복원입니다. 보관된 사본은 터미널에서 확인해 주세요: ") + new File(backups, id + ".bin"));
-        if (!hash(current).equals(item.getString("expectedAfter"))) throw new IOException(t("복원 이후 파일이 다시 변경되었습니다. 자동으로 덮어쓰지 않습니다."));
+        if (!item.optBoolean("completed")) throw new IOException(t("Restoration did not finish. Check the saved copy in the terminal: ") + new File(backups, id + ".bin"));
+        if (!hash(current).equals(item.getString("expectedAfter"))) throw new IOException(t("The file changed again after restoration. It will not be overwritten automatically."));
         byte[] saved = item.getBoolean("existed") ? Files.readAllBytes(new File(backups, id + ".bin").toPath()) : null;
-        if (!hash(saved).equals(item.getString("sha256"))) throw new IOException(t("복원 사본의 검증에 실패했습니다."));
-        return remember(root, path, current, saved, null, t("복원 전 내용으로 되돌리기"));
+        if (!hash(saved).equals(item.getString("sha256"))) throw new IOException(t("Restoration copy verification failed."));
+        return remember(root, path, current, saved, null, t("Revert to content before restoration"));
     }
     private static void save(File file, JSONObject value) throws Exception { Utf8Files.write(file.toPath(), value.toString()); }
     private static String hash(byte[] data) { return data == null ? "missing" : WorkspacePath.hash(data); }
     private static String text(byte[] bytes) {
         if (bytes == null) return "";
-        if (bytes.length > 1024 * 1024) return t("[큰 파일 · ") + bytes.length + " bytes]";
+        if (bytes.length > 1024 * 1024) return t("[Large file · ") + bytes.length + " bytes]";
         try {
             String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-            return text.indexOf('\0') < 0 ? text : t("[바이너리 파일 · ") + bytes.length + " bytes]";
-        } catch (CharacterCodingException e) { return t("[바이너리 파일 · ") + bytes.length + " bytes]"; }
+            return text.indexOf('\0') < 0 ? text : t("[Binary file · ") + bytes.length + " bytes]";
+        } catch (CharacterCodingException e) { return t("[Binary file · ") + bytes.length + " bytes]"; }
     }
     private static byte[] read(Path file) throws IOException {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > LIMIT) throw new IOException(t("일반 파일(8 MiB 이하)만 미리보기에서 복원할 수 있습니다."));
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > LIMIT) throw new IOException(t("Only regular files up to 8 MiB can be restored from the preview."));
         try (InputStream input = Files.newInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] block = new byte[8192]; int n;
-            while ((n = input.read(block)) != -1) { if (out.size() + n > LIMIT) throw new IOException(t("파일 크기가 변경되었습니다.")); out.write(block, 0, n); }
+            while ((n = input.read(block)) != -1) { if (out.size() + n > LIMIT) throw new IOException(t("The file size changed.")); out.write(block, 0, n); }
             return out.toByteArray();
         }
     }
     private static Path safe(File root, String name) throws IOException {
-        if (name.isEmpty() || name.startsWith("/") || name.indexOf('\0') >= 0) throw new IOException(t("잘못된 파일 경로입니다."));
+        if (name.isEmpty() || name.startsWith("/") || name.indexOf('\0') >= 0) throw new IOException(t("Invalid file path."));
         Path base = root.getCanonicalFile().toPath(), current = base;
         for (String part : name.split("/", -1)) {
-            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.equalsIgnoreCase(".git")) throw new IOException(t("작업 폴더 밖이나 Git 내부 파일은 복원할 수 없습니다."));
+            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.equalsIgnoreCase(".git")) throw new IOException(t("Files outside the work folder or inside Git internals cannot be restored."));
             current = current.resolve(part);
-            if (Files.isSymbolicLink(current)) throw new IOException(t("링크를 따라 복원하지 않습니다."));
+            if (Files.isSymbolicLink(current)) throw new IOException(t("Restoration does not follow links."));
         }
         return current;
     }

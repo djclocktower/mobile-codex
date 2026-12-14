@@ -32,7 +32,7 @@ final class InlineDictation {
     private void emit() { events.accept(snapshot()); }
     void start() {
         if (request == null || !waitingPermission()) return;
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) { finish("", t("기기의 음성 인식 서비스를 사용할 수 없습니다. 설정에서 활성화해 주세요.")); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) { finish("", t("Your device’s speech recognition service is unavailable. Enable it in device settings.")); return; }
         final JSONObject session = request;
         try {
             phase = "starting"; emit();
@@ -48,7 +48,7 @@ final class InlineDictation {
                 public void onResults(Bundle results) {
                     if (!current()) return;
                     String text = resultText(results);
-                    finish(text, text.isEmpty() ? t("음성을 인식하지 못했습니다. 다시 시도해 주세요.") : "");
+                    finish(text, text.isEmpty() ? t("Speech was not recognized. Please try again.") : "");
                 }
                 public void onPartialResults(Bundle results) { if (current()) { partial = resultText(results); emit(); } }
                 public void onEvent(int type, Bundle params) { }
@@ -57,7 +57,7 @@ final class InlineDictation {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             recognizer.startListening(intent);
             timeout(15000);
-        } catch (RuntimeException error) { finish("", t("마이크를 시작하지 못했습니다. 권한과 음성 인식 설정을 확인해 주세요.")); }
+        } catch (RuntimeException error) { finish("", t("Could not start the microphone. Check microphone permission and speech recognition settings.")); }
     }
     static String resultText(Bundle results) {
         ArrayList<String> values = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -66,11 +66,11 @@ final class InlineDictation {
     }
     static String errorMessage(int code) {
         return switch (code) {
-            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> t("마이크 권한이 필요합니다. 앱 권한에서 마이크를 허용해 주세요.");
-            case SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> t("음성을 인식하지 못했습니다. 다시 시도해 주세요.");
-            case SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> t("음성 인식 서비스에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.");
-            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> t("다른 앱이 음성 인식 서비스를 사용 중입니다. 잠시 뒤 다시 시도해 주세요.");
-            default -> t("음성 인식이 중단되었습니다. 다시 시도해 주세요.");
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> t("Microphone permission is required. Allow microphone access in app permissions.");
+            case SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> t("Speech was not recognized. Please try again.");
+            case SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> t("Could not connect to the speech recognition service. Check your internet connection.");
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> t("Another app is using speech recognition. Try again shortly.");
+            default -> t("Speech recognition stopped. Please try again.");
         };
     }
     void denied() { if (waitingPermission()) finish("", errorMessage(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)); }
@@ -79,7 +79,7 @@ final class InlineDictation {
     private void timeout(long delay) {
         if (deadline != null) handler.removeCallbacks(deadline);
         JSONObject session = request;
-        deadline = () -> { if (request == session && session != null) { if (phase.equals("listening")) stop(); else finish("", t("음성 인식 시간이 초과되었습니다. 다시 시도해 주세요.")); } };
+        deadline = () -> { if (request == session && session != null) { if (phase.equals("listening")) stop(); else finish("", t("Speech recognition timed out. Please try again.")); } };
         handler.postDelayed(deadline, delay);
     }
     void cancel() { if (request != null) finish("", ""); }
@@ -95,10 +95,10 @@ final class InlineDictation {
             // Do not discard a transcript when durable storage is full. Offer a selectable copy.
             VoiceInput.release(context, completed.optString("receiptId"));
             android.widget.TextView message = new android.widget.TextView(context); message.setPadding(32, 24, 32, 24); message.setTextIsSelectable(true);
-            message.setText(text.isEmpty() ? t("음성 입력 결과를 저장하지 못했습니다.") : text);
-            new android.app.AlertDialog.Builder(context).setTitle(t("음성 결과를 저장하지 못했습니다"))
-                .setView(message).setPositiveButton(t("복사하고 닫기"), (dialog, which) -> {
-                    if (!text.isEmpty()) context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(t("음성 입력"), text));
+            message.setText(text.isEmpty() ? t("Could not save the voice input result.") : text);
+            new android.app.AlertDialog.Builder(context).setTitle(t("Could not save the voice result"))
+                .setView(message).setPositiveButton(t("Copy and close"), (dialog, which) -> {
+                    if (!text.isEmpty()) context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(t("Dictation"), text));
                 }).show();
         }
         emit();

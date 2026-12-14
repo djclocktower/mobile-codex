@@ -84,11 +84,11 @@ final class AccountProfiles {
 
     private JSONObject saveCurrent(JSONObject account, boolean activate) throws IOException {
         File source = authSource();
-        requireLoginFile(source, t("현재 로그인 정보를 찾지 못했습니다."));
+        requireLoginFile(source, t("Current sign-in credentials were not found."));
         JSONObject auth = readJson(source);
         JSONObject effectiveAccount;
         try { effectiveAccount = account == null ? new JSONObject() : new JSONObject(account.toString()); }
-        catch (Exception error) { throw new IOException(t("계정 정보를 준비하지 못했습니다."), error); }
+        catch (Exception error) { throw new IOException(t("Could not prepare the account information."), error); }
         String active = activeKey();
         if (validKey(active)) {
             JSONObject previous = readMetadata(profileDirectory(active));
@@ -96,10 +96,10 @@ final class AccountProfiles {
                 if (effectiveAccount.optString("email").isBlank() && !previous.optString("email").isBlank()) effectiveAccount.put("email", previous.optString("email"));
                 if (effectiveAccount.optString("planType").isBlank() && !previous.optString("planType").isBlank()) effectiveAccount.put("planType", previous.optString("planType"));
                 if (effectiveAccount.optString("accountId").isBlank() && !previous.optString("accountId").isBlank()) effectiveAccount.put("accountId", previous.optString("accountId"));
-            } catch (Exception error) { throw new IOException(t("계정 정보를 준비하지 못했습니다."), error); }
+            } catch (Exception error) { throw new IOException(t("Could not prepare the account information."), error); }
         }
         Identity identity = identity(auth, effectiveAccount);
-        if (!identity.hasAuth) throw new IOException(t("현재 로그인 정보를 찾지 못했습니다."));
+        if (!identity.hasAuth) throw new IOException(t("Current sign-in credentials were not found."));
         String matching = matchingKey(identity);
         String key = matching.isEmpty() ? uniqueKey(identity) : matching;
         File directory = profileDirectory(key);
@@ -130,21 +130,21 @@ final class AccountProfiles {
     JSONObject prepareAddLogin(JSONObject account, boolean alreadySnapshotted) throws IOException {
         String previousKey = activeKey();
         boolean restored = restoreActiveIfMissing(previousKey);
-        requireLoginFile(liveAuth, t("현재 로그인 정보를 찾지 못했습니다."));
+        requireLoginFile(liveAuth, t("Current sign-in credentials were not found."));
         // A restored snapshot already belongs to the marked profile. A stale account/read
         // result must not reidentify it or overwrite another profile's saved credentials.
         JSONObject profile = alreadySnapshotted || restored
             ? publicProfile(previousKey, readMetadata(profileDirectory(previousKey)), true)
             : saveCurrentForAddLogin(account);
         String key = profile.optString("key");
-        if (key.isBlank()) throw new IOException(t("현재 로그인 정보를 찾지 못했습니다."));
+        if (key.isBlank()) throw new IOException(t("Current sign-in credentials were not found."));
         String homeName = ".pending-login-" + UUID.randomUUID();
         File home = child(root, homeName);
         ensureDirectory(home);
         try { writeAtomic(child(root, ADD_LOGIN_MARKER), obj("phase", "prepared", "restoreKey", key, "home", homeName).toString()); }
         catch (Exception error) {
             removeTree(home);
-            throw error instanceof IOException value ? value : new IOException(t("새 로그인 준비에 실패했습니다."), error);
+            throw error instanceof IOException value ? value : new IOException(t("Could not prepare a new sign-in."), error);
         }
         return profile;
     }
@@ -165,16 +165,16 @@ final class AccountProfiles {
         if (!marker.isFile()) return;
         JSONObject state = readJson(marker);
         try { state.put("phase", "completing"); }
-        catch (Exception error) { throw new IOException(t("로그인 상태를 저장하지 못했습니다."), error); }
+        catch (Exception error) { throw new IOException(t("Could not save the sign-in state."), error); }
         writeAtomic(marker, state.toString());
     }
 
     /** Save the newly authenticated account and remove the old-login recovery state. */
     JSONObject finishAddLogin(JSONObject account) throws IOException {
         File home = pendingLoginHome();
-        if (home == null) throw new IOException(t("새 로그인 정보를 찾지 못했습니다."));
+        if (home == null) throw new IOException(t("Could not find the new sign-in information."));
         File pendingAuth = new File(home, AUTH);
-        requireLoginFile(pendingAuth, t("새 로그인 정보를 찾지 못했습니다."));
+        requireLoginFile(pendingAuth, t("Could not find the new sign-in information."));
         copyAtomic(pendingAuth, liveAuth);
         JSONObject profile = saveCurrent(account, true);
         removeAddLoginFiles();
@@ -213,26 +213,26 @@ final class AccountProfiles {
         String previous = activeKey();
         if (key.equals(previous)) return;
         File source = new File(profileDirectory(key), AUTH);
-        if (!source.isFile()) throw new IOException(t("저장된 계정을 찾지 못했습니다."));
+        if (!source.isFile()) throw new IOException(t("The saved account was not found."));
         File marker = child(root, SWITCH_MARKER), backup = child(root, SWITCH_BACKUP);
-        if (marker.isFile()) throw new IOException(t("다른 계정 전환이 진행 중입니다."));
+        if (marker.isFile()) throw new IOException(t("Another account switch is in progress."));
         if (liveAuth.isFile()) copyAtomic(liveAuth, backup); else Files.deleteIfExists(backup.toPath());
         writeAtomic(marker, obj("previousKey", previous, "targetKey", key).toString());
         try { copyAtomic(source, liveAuth); }
         catch (Exception error) {
             if (backup.isFile()) copyAtomic(backup, liveAuth); else Files.deleteIfExists(liveAuth.toPath());
             Files.deleteIfExists(marker.toPath()); Files.deleteIfExists(backup.toPath());
-            throw error instanceof IOException value ? value : new IOException(t("계정을 전환하지 못했습니다."), error);
+            throw error instanceof IOException value ? value : new IOException(t("Could not switch accounts."), error);
         }
     }
 
     void commitStagedSwitch(String key) throws IOException {
         File marker = child(root, SWITCH_MARKER);
-        if (!marker.isFile()) throw new IOException(t("계정 전환 준비가 없습니다."));
+        if (!marker.isFile()) throw new IOException(t("No account switch is ready."));
         JSONObject state = readJson(marker);
-        if (!key.equals(state.optString("targetKey"))) throw new IOException(t("계정 전환 대상이 바뀌었습니다."));
+        if (!key.equals(state.optString("targetKey"))) throw new IOException(t("The target account has changed."));
         try { state.put("phase", "committing"); }
-        catch (Exception error) { throw new IOException(t("계정 전환 상태를 저장하지 못했습니다."), error); }
+        catch (Exception error) { throw new IOException(t("Could not save the account switch state."), error); }
         writeAtomic(marker, state.toString());
         writeAtomic(activeFile, key + "\n");
         Files.deleteIfExists(child(root, SWITCH_BACKUP).toPath());
@@ -249,7 +249,7 @@ final class AccountProfiles {
 
     void switchTo(String key) throws IOException {
         File source = new File(profileDirectory(requireKey(key)), AUTH);
-        if (!source.isFile()) throw new IOException(t("저장된 계정을 찾지 못했습니다."));
+        if (!source.isFile()) throw new IOException(t("The saved account was not found."));
         File backup = child(root, ".live-auth-backup");
         if (liveAuth.isFile()) copyAtomic(liveAuth, backup); else Files.deleteIfExists(backup.toPath());
         try {
@@ -258,15 +258,15 @@ final class AccountProfiles {
             Files.deleteIfExists(backup.toPath());
         } catch (Exception error) {
             if (backup.isFile()) copyAtomic(backup, liveAuth);
-            throw error instanceof IOException value ? value : new IOException(t("계정을 전환하지 못했습니다."), error);
+            throw error instanceof IOException value ? value : new IOException(t("Could not switch accounts."), error);
         } finally { Files.deleteIfExists(backup.toPath()); }
     }
 
     JSONObject delete(String key) throws IOException {
         key = requireKey(key);
-        if (key.equals(activeKey())) throw new IOException(t("현재 사용 중인 계정은 먼저 로그아웃해 주세요."));
+        if (key.equals(activeKey())) throw new IOException(t("Sign out before removing the active account."));
         File directory = profileDirectory(key);
-        if (!directory.isDirectory()) throw new IOException(t("저장된 계정을 찾지 못했습니다."));
+        if (!directory.isDirectory()) throw new IOException(t("The saved account was not found."));
         JSONObject metadata = readMetadata(directory);
         removeTree(directory);
         return publicProfile(key, metadata, false);
@@ -278,7 +278,7 @@ final class AccountProfiles {
         if (!directory.isDirectory()) return;
         JSONObject metadata = readMetadata(directory);
         try { metadata.put("needsLogin", true); }
-        catch (Exception error) { throw new IOException(t("계정 상태를 저장하지 못했습니다."), error); }
+        catch (Exception error) { throw new IOException(t("Could not save the account state."), error); }
         writeAtomic(metadataFile, metadata.toString());
     }
 
@@ -427,7 +427,7 @@ final class AccountProfiles {
     }
     private static JSONObject readJson(File file) throws IOException {
         try { return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)); }
-        catch (Exception e) { throw new IOException(t("로그인 정보를 읽지 못했습니다."), e); }
+        catch (Exception e) { throw new IOException(t("Could not read sign-in credentials."), e); }
     }
     private static JSONObject readMetadata(File directory) {
         try { return new JSONObject(new String(Files.readAllBytes(new File(directory, "profile.json").toPath()), StandardCharsets.UTF_8)); }
@@ -435,17 +435,17 @@ final class AccountProfiles {
     }
     private File profileDirectory(String key) throws IOException { return child(profilesRoot, requireKey(key)); }
     private static String requireKey(String key) throws IOException {
-        if (!validKey(key)) throw new IOException(t("계정 식별자가 올바르지 않습니다."));
+        if (!validKey(key)) throw new IOException(t("The account identifier is invalid."));
         return key;
     }
     private static boolean validKey(String key) { return key != null && key.matches("[a-z0-9][a-z0-9._-]{0,79}"); }
     private static File child(File parent, String name) throws IOException {
         File root = parent.getCanonicalFile(), value = new File(root, name).getCanonicalFile();
-        if (!root.equals(value.getParentFile())) throw new IOException(t("계정 저장 경로가 올바르지 않습니다."));
+        if (!root.equals(value.getParentFile())) throw new IOException(t("The account storage path is invalid."));
         return value;
     }
     private static void ensureDirectory(File directory) throws IOException {
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException(t("계정 저장 폴더를 만들지 못했습니다."));
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException(t("Could not create the account storage folder."));
         directory.setReadable(false, false); directory.setWritable(false, false); directory.setExecutable(false, false);
         directory.setReadable(true, true); directory.setWritable(true, true); directory.setExecutable(true, true);
     }

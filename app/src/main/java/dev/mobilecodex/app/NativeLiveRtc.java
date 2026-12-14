@@ -41,7 +41,7 @@ final class NativeLiveRtc implements LiveRtc {
     private void run(Runnable task) {
         worker.post(() -> {
             if (closed.get()) return;
-            try { task.run(); } catch (RuntimeException | LinkageError error) { fail("음성 연결에 실패했습니다. 다시 연결해 주세요."); }
+            try { task.run(); } catch (RuntimeException | LinkageError error) { fail("Voice connection failed. Please reconnect."); }
         });
     }
     private void fail(String message) { if (!closed.get() && listener != null) listener.error(dev.mobilecodex.app.core.Texts.t(message)); }
@@ -67,14 +67,14 @@ final class NativeLiveRtc implements LiveRtc {
                     public void onWebRtcAudioTrackStop() { /* Watchdog distinguishes teardown from an unexpected stop. */ }
                 })
                 .setAudioTrackErrorCallback(new JavaAudioDeviceModule.AudioTrackErrorCallback() {
-                    public void onWebRtcAudioTrackInitError(String message) { run(() -> fail("음성 재생을 시작할 수 없습니다.")); }
-                    public void onWebRtcAudioTrackStartError(JavaAudioDeviceModule.AudioTrackStartErrorCode code, String message) { run(() -> fail("음성 재생을 시작할 수 없습니다.")); }
+                    public void onWebRtcAudioTrackInitError(String message) { run(() -> fail("Unable to start voice playback.")); }
+                    public void onWebRtcAudioTrackStartError(JavaAudioDeviceModule.AudioTrackStartErrorCode code, String message) { run(() -> fail("Unable to start voice playback.")); }
                     public void onWebRtcAudioTrackError(String message) { run(() -> recoverPlayback()); }
                 })
                 .setAudioRecordErrorCallback(new JavaAudioDeviceModule.AudioRecordErrorCallback() {
-                    public void onWebRtcAudioRecordInitError(String message) { run(() -> fail("마이크 연결이 종료되었습니다.")); }
-                    public void onWebRtcAudioRecordStartError(JavaAudioDeviceModule.AudioRecordStartErrorCode code, String message) { run(() -> fail("마이크 연결이 종료되었습니다.")); }
-                    public void onWebRtcAudioRecordError(String message) { run(() -> fail("마이크 연결이 종료되었습니다.")); }
+                    public void onWebRtcAudioRecordInitError(String message) { run(() -> fail("Microphone disconnected.")); }
+                    public void onWebRtcAudioRecordStartError(JavaAudioDeviceModule.AudioRecordStartErrorCode code, String message) { run(() -> fail("Microphone disconnected.")); }
+                    public void onWebRtcAudioRecordError(String message) { run(() -> fail("Microphone disconnected.")); }
                 }).createAudioDeviceModule();
             factory = PeerConnectionFactory.builder().setAudioDeviceModule(audio).createPeerConnectionFactory();
             PeerConnection.RTCConfiguration config = new PeerConnection.RTCConfiguration(List.of());
@@ -96,7 +96,7 @@ final class NativeLiveRtc implements LiveRtc {
                     connected = state == PeerConnection.PeerConnectionState.CONNECTED;
                     disconnectedAt = state == PeerConnection.PeerConnectionState.DISCONNECTED ? SystemClock.elapsedRealtime() : 0;
                     listener.connection(state.name().toLowerCase(java.util.Locale.ROOT));
-                    if (state == PeerConnection.PeerConnectionState.FAILED) fail("음성 연결이 끊겼습니다.");
+                    if (state == PeerConnection.PeerConnectionState.FAILED) fail("Voice connection lost.");
                 }); }
             });
             if (peer == null) throw new IllegalStateException("Native WebRTC unavailable");
@@ -112,7 +112,7 @@ final class NativeLiveRtc implements LiveRtc {
                     byte[] bytes = new byte[buffer.data.remaining()]; buffer.data.get(bytes);
                     try {
                         JSONObject data = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-                        if ("error".equals(data.optString("type"))) run(() -> fail("음성 연결 오류"));
+                        if ("error".equals(data.optString("type"))) run(() -> fail("Voice connection error"));
                     } catch (Exception ignored) { }
                 }
             });
@@ -133,14 +133,14 @@ final class NativeLiveRtc implements LiveRtc {
     @Override public void mute(boolean muted) { run(() -> { microphone.setEnabled(!muted); audio.setMicrophoneMute(muted); }); }
     private void recoverPlayback() {
         if (!connected || closed.get()) return;
-        if (!watchdog.recover(SystemClock.elapsedRealtime())) { fail("음성 재생이 중단되었습니다. 다시 연결해 주세요."); return; }
+        if (!watchdog.recover(SystemClock.elapsedRealtime())) { fail("Voice playback stopped. Please reconnect."); return; }
         peer.setAudioPlayout(false); peer.setAudioPlayout(true);
         lastPlayback = SystemClock.elapsedRealtime();
     }
     private final Runnable tick = new Runnable() { public void run() {
         if (closed.get()) return;
         long now = SystemClock.elapsedRealtime();
-        if (disconnectedAt > 0 && now - disconnectedAt > 15000) fail("음성 연결이 끊겼습니다.");
+        if (disconnectedAt > 0 && now - disconnectedAt > 15000) fail("Voice connection lost.");
         // PCM callbacks advance even for silence; user silence never triggers recovery.
         if (watchdog.stalled(now, connected, playbackStarted, lastPlayback)) recoverPlayback();
         listener.levels(inputLevel, outputLevel, recorded, played);
@@ -155,8 +155,8 @@ final class NativeLiveRtc implements LiveRtc {
     private class Sdp implements SdpObserver {
         public void onCreateSuccess(SessionDescription description) {}
         public void onSetSuccess() {}
-        public void onCreateFailure(String error) { run(() -> fail("음성 연결에 실패했습니다. 다시 연결해 주세요.")); }
-        public void onSetFailure(String error) { run(() -> fail("음성 연결에 실패했습니다. 다시 연결해 주세요.")); }
+        public void onCreateFailure(String error) { run(() -> fail("Voice connection failed. Please reconnect.")); }
+        public void onSetFailure(String error) { run(() -> fail("Voice connection failed. Please reconnect.")); }
     }
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;

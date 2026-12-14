@@ -152,7 +152,7 @@ public class AccountProfilesTest {
         AccountProfiles profiles = new AccountProfiles(codexHome, context.getFilesDir());
         String key = profiles.saveCurrent(new JSONObject().put("email", "safe@example.test")).getString("key");
         try { profiles.switchTo("../auth"); fail("traversal must fail"); } catch (java.io.IOException expected) { }
-        try { profiles.delete(key); fail("active deletion must fail"); } catch (java.io.IOException expected) { assertTrue(expected.getMessage().contains("로그아웃")); }
+        try { profiles.delete(key); fail("active deletion must fail"); } catch (java.io.IOException expected) { assertTrue(expected.getMessage().contains("Sign out")); }
     }
 
     private void writeAuth(String email, String subject, String accountId, String secret) throws Exception {

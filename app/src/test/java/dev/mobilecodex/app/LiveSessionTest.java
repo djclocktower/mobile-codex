@@ -24,7 +24,7 @@ public class LiveSessionTest {
     @Before public void setup() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         new File(context.getFilesDir(), "sessions.json").delete();
-        context.getSharedPreferences("settings",0).edit().clear().commit();
+        context.getSharedPreferences("settings",0).edit().clear().putBoolean("fullTeamAccess",false).putString("approvalMode","auto-review").commit();
         engine = new Engine(context);
         field("account",obj("type","chatgpt"));
         voiceCatalog = obj("v1",array("cove","sol"),"defaultV1","cove");
@@ -48,7 +48,7 @@ public class LiveSessionTest {
         engine.handle(action,params,(r,e)->{if(e==null)result.complete(r);else result.completeExceptionally(e);});
         return result.get(5,TimeUnit.SECONDS);
     }
-    JSONObject args(String key){return obj("key",key,"sdp","v=0\r\n","voice","cove","language","ko","model","selected-model","effort","high");}
+    JSONObject args(String key){return obj("key",key,"sdp","v=0\r\n","voice","cove","language","en","model","selected-model","effort","high");}
     JSONObject params(String method){return calls.stream().filter(c->method.equals(c.optString("method"))).reduce((a,b)->b).orElseThrow().optJSONObject("params");}
     Future<?> enqueueNotice(String method,JSONObject p)throws Exception {
         Method m=Engine.class.getDeclaredMethod("onNotification",String.class,JSONObject.class);m.setAccessible(true);
@@ -64,7 +64,7 @@ public class LiveSessionTest {
         assertEquals("workspace-write",thread.getString("sandbox"));
         assertEquals("v3",live.getString("version"));assertEquals("webrtc",live.getJSONObject("transport").getString("type"));
         assertFalse(live.has("model"));assertFalse(live.getBoolean("clientManagedHandoffs"));
-        assertTrue(live.getString("prompt").contains("Korean"));
+        assertTrue(live.getString("prompt").contains("Speak English unless the user requests another language."));
         assertTrue(thread.getJSONArray("dynamicTools").length()>0);
     }
     private String reopenWithMissingRollout(boolean hasHistory, int errorCode, String reportedRemote) throws Exception {
@@ -119,7 +119,7 @@ public class LiveSessionTest {
     @Test public void reconnectPreservesLocalHistoryWhenItsNativeRolloutIsMissing() throws Exception {
         String local = reopenWithMissingRollout(true, -32600, "remote-live");
         ExecutionException error = assertThrows(ExecutionException.class, () -> call("live.start", args("recovered")));
-        assertTrue(error.getCause().getMessage().contains("새 대화"));
+        assertTrue(error.getCause().getMessage().contains("Start a new chat to use Live"));
         JSONObject state = call("state", obj());
         assertEquals(local, state.getString("threadId"));
         assertEquals("Keep this message", state.getJSONArray("messages").getJSONObject(0).getString("text"));

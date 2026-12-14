@@ -122,7 +122,7 @@ final class DesktopServer implements DesktopApp.Pages {
             exchange.sendResponseHeaders(302, -1); return;
         }
         if (!same(cookie(exchange))) {
-            text(exchange, 403, "This page belongs to a running Mobile Codex. Open the app from its launcher to sign this browser in.");
+            text(exchange, 403, "This page belongs to a running Ensemble. Open the app from its launcher to sign this browser in.");
             return;
         }
         if (method.equals("POST")) {
@@ -140,7 +140,7 @@ final class DesktopServer implements DesktopApp.Pages {
             }
             if (path.equals("/upload")) {
                 String length = exchange.getRequestHeaders().getFirst("Content-Length");
-                if (length != null && Long.parseLong(length) > UPLOAD_LIMIT) { json(exchange, 413, obj("error", DesktopText.pick("파일이 너무 큽니다.", "The file is too large."))); return; }
+                if (length != null && Long.parseLong(length) > UPLOAD_LIMIT) { json(exchange, 413, obj("error", "The file is too large.")); return; }
                 try (InputStream body = new Limited(exchange.getRequestBody(), UPLOAD_LIMIT)) {
                     json(exchange, 200, app.upload(query.get("name"), exchange.getRequestHeaders().getFirst("Content-Type"), body));
                 } catch (java.util.concurrent.ExecutionException failed) {
@@ -155,7 +155,7 @@ final class DesktopServer implements DesktopApp.Pages {
         if (path.equals("/events")) { events(exchange, pageId(query)); return; }
         if (path.equals("/index.html")) { bytes(exchange, "text/html; charset=utf-8", index.getBytes(StandardCharsets.UTF_8), "no-store"); return; }
         if (path.equals("/desktop/shim.js")) {
-            String boot = "window.__mobileCodexDesktop=" + obj("locale", app.locale(), "textSize", app.textSize()) + ";\n";
+            String boot = "window.__mobileCodexDesktop=" + obj("textSize", app.textSize()) + ";\n";
             bytes(exchange, "application/javascript; charset=utf-8", (boot + resource("/desktop/shim.js")).getBytes(StandardCharsets.UTF_8), "no-store"); return;
         }
         if (path.equals("/desktop/desktop.css")) { bytes(exchange, "text/css; charset=utf-8", resource("/desktop/desktop.css").getBytes(StandardCharsets.UTF_8), "no-store"); return; }
@@ -164,11 +164,6 @@ final class DesktopServer implements DesktopApp.Pages {
             String id = path.substring("/images/".length());
             try (InputStream in = app.image(id)) { stream(exchange, app.imageMime(id), in, "private, max-age=86400"); }
             return;
-        }
-        if (path.matches("/chat-icons/[0-9]{2}-[a-z]+(?:-[a-z]+)*\\.png")) {
-            String file = app.legacyIcon(path.substring("/chat-icons/".length()));
-            if (file == null) throw new java.io.FileNotFoundException();
-            path = "/agent-art/" + file;
         }
         // Everything else is a packaged asset. The pattern admits no "..", query tricks or absolute paths.
         if (!path.matches("(?:/[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+\\.(?:css|js|png|webp|json)")) throw new java.io.FileNotFoundException();
@@ -278,7 +273,7 @@ final class DesktopServer implements DesktopApp.Pages {
         @Override public int read() throws IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
         @Override public int read(byte[] buffer, int offset, int length) throws IOException {
             int count = super.read(buffer, offset, length);
-            if (count > 0 && (remaining -= count) < 0) throw new IOException(DesktopText.pick("파일이 너무 큽니다.", "The file is too large."));
+            if (count > 0 && (remaining -= count) < 0) throw new IOException("The file is too large.");
             return count;
         }
     }

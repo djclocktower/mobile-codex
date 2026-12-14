@@ -91,7 +91,7 @@ public class ProjectIdentityIntegrationTest {
         JSONObject created = call("projects.create", obj("name", "Only metadata"));
         assertFalse(created.getBoolean("available")); assertFalse(created.getBoolean("hasLocalFolder"));
         ExecutionException error = assertThrows(ExecutionException.class, () -> call("chat.send", obj("text", "run", "workspaceKey", created.getString("key"))));
-        assertTrue(error.getCause().getMessage().contains("폴더"));
+        assertTrue(error.getCause().getMessage().contains("folder"));
         engine.io.shutdownNow(); engine = new Engine(context);
         assertEquals(created.getString("projectId"), call("state", obj()).getJSONObject("workspace").getString("projectId"));
     }
@@ -146,7 +146,7 @@ public class ProjectIdentityIntegrationTest {
         assertThrows(ExecutionException.class, () -> call("projects.prefer", obj("key", "b")));
         java.io.IOException picker = assertThrows(java.io.IOException.class,
             () -> engine.selectProjectFolder(android.net.Uri.parse("content://provider/tree/rebind"), "b"));
-        assertTrue(picker.getMessage().contains("진행 중인 작업"));
+        assertTrue(picker.getMessage().contains("Stop the current task first"));
         assertEquals(before, context.getSharedPreferences("projects", 0).getString("registry", ""));
     }
     @Test public void unrelatedRemovalPreservesActiveCodexAndProWork() throws Exception {
@@ -219,7 +219,7 @@ public class ProjectIdentityIntegrationTest {
         Files.write(new File(blocked, "keep").toPath(), new byte[]{1});
         engine.setStateFileForTest(blocked);
         ExecutionException failure = assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
-        assertTrue(failure.getCause().getMessage().contains("프로젝트 연결은 해제됐지만"));
+        assertTrue(failure.getCause().getMessage().contains("The project link was removed, but conversation history could not finish saving"));
         assertEquals(durableBefore, Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
         assertEquals("", call("state", obj()).getJSONArray("sessions").getJSONObject(1).getString("workspaceKey"));
         File[] backups = context.getFilesDir().listFiles((directory, name) -> name.startsWith("sessions-before-project-remove-") && name.endsWith(".json"));

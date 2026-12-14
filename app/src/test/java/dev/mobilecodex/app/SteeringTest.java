@@ -20,11 +20,11 @@ public class SteeringTest {
     @Before public void setup()throws Exception{engine=new Engine(RuntimeEnvironment.getApplication());set("active",obj("id","thread","messages",array()));set("threadId","thread");set("turnId","turn");set("busy",true);}
     @After public void cleanup(){engine.io.shutdownNow();}
     @Test public void steeringUsesActiveTurnAndRecordsOnlyAcceptedInput()throws Exception{
-        engine.setTestTransport((method,args)->{assertEquals("turn/steer",method);assertEquals("turn",args.getString("expectedTurnId"));assertEquals("새 지시",args.getJSONArray("input").getJSONObject(0).getString("text"));return obj("turnId","turn");});
-        call("chat.steer",obj("text","새 지시","expectedThreadId","thread","expectedTurnId","turn","workspaceKey",""));
+        engine.setTestTransport((method,args)->{assertEquals("turn/steer",method);assertEquals("turn",args.getString("expectedTurnId"));assertEquals("new instruction",args.getJSONArray("input").getJSONObject(0).getString("text"));return obj("turnId","turn");});
+        call("chat.steer",obj("text","new instruction","expectedThreadId","thread","expectedTurnId","turn","workspaceKey",""));
         assertEquals(1,call("state",obj()).getJSONArray("messages").length());
         engine.setTestTransport((method,args)->{throw new java.io.IOException("rejected");});
-        assertThrows(ExecutionException.class,()->call("chat.steer",obj("text","실패한 지시","expectedTurnId","turn")));
+        assertThrows(ExecutionException.class,()->call("chat.steer",obj("text","failed instruction","expectedTurnId","turn")));
         assertEquals(1,call("state",obj()).getJSONArray("messages").length());
     }
     @Test public void staleTurnOrConversationCannotReceiveInstruction()throws Exception{

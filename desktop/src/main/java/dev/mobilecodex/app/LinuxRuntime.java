@@ -21,6 +21,8 @@ public final class LinuxRuntime {
     public void setVoiceEnabled(boolean value) { if (value) throw new UnsupportedOperationException(DesktopText.unavailable()); }
     public void remove() { }
     public ProcessBuilder command(String command, File cwd, File codexHome, File aliases) { throw new UnsupportedOperationException(DesktopText.unavailable()); }
+    public void repairAgents(File codexHome, File aliases) { throw new UnsupportedOperationException(DesktopText.unavailable()); }
+    public ProcessBuilder agentCommand(String command, File cwd, File codexHome, File aliases) { throw new UnsupportedOperationException(DesktopText.unavailable()); }
     public void configureEnvironment(Map<String, String> environment) { }
     public void stop() { }
 }

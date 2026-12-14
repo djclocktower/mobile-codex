@@ -23,7 +23,6 @@ public final class ChatWebActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private String customScript;
-    private String iconScript;
     private boolean loadFailed;
     private ValueCallback<Uri[]> fileCallback;
     private static final int CHOOSE_FILE = 61;
@@ -43,15 +42,13 @@ public final class ChatWebActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        AppLanguage.initialize(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarContrastEnforced(false);
-        try (var ui = getAssets().open("chat-web-custom.js"); var icons = getAssets().open("chat-icon-renderer.js")) {
+        try (var ui = getAssets().open("chat-web-custom.js")) {
             customScript = readAsset(ui);
-            iconScript = readAsset(icons);
-        } catch (Exception error) { throw new IllegalStateException(t("Chat 화면 코드를 읽지 못했습니다."), error); }
+        } catch (Exception error) { throw new IllegalStateException(t("Could not load the chat screen code."), error); }
         SafeWebViewLayout safe = new SafeWebViewLayout(this);
         FrameLayout content = new FrameLayout(this);
         safe.addView(content, new FrameLayout.LayoutParams(-1, -1));
@@ -63,7 +60,7 @@ public final class ChatWebActivity extends Activity {
         LinearLayout errorActions = new LinearLayout(this); errorActions.setGravity(Gravity.CENTER_HORIZONTAL); errorActions.setOrientation(LinearLayout.VERTICAL);
         Button back = new Button(this); back.setText("Codex"); back.setOnClickListener(v -> returnToCodex());
         errorActions.addView(back, new LinearLayout.LayoutParams(-1, dp(TOUCH_48_DP)));
-        Button retry = new Button(this); retry.setText(t("새로고침")); retry.setOnClickListener(v -> page.reload());
+        Button retry = new Button(this); retry.setText(t("Refresh")); retry.setOnClickListener(v -> page.reload());
         errorActions.addView(retry, new LinearLayout.LayoutParams(-1, dp(TOUCH_48_DP)));
         fallback.addView(errorActions, new LinearLayout.LayoutParams(-1, -2));
         page = new WebView(this);
@@ -74,11 +71,7 @@ public final class ChatWebActivity extends Activity {
         settings.setSupportMultipleWindows(false); settings.setJavaScriptCanOpenWindowsAutomatically(false);
         applyTextSize();
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(page, true);
-        ChatIconStore iconStore = new ChatIconStore(this);
         page.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return iconStore.intercept(request.getUrl());
-            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (modeLink(uri)) {
@@ -88,7 +81,7 @@ public final class ChatWebActivity extends Activity {
                 if (internal(uri)) return false;
                 if (request.isForMainFrame() && MainActivity.isBrowserUri(uri, false)) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
-                    catch (Exception error) { Toast.makeText(ChatWebActivity.this, t("링크를 열지 못했습니다."), Toast.LENGTH_SHORT).show(); }
+                    catch (Exception error) { Toast.makeText(ChatWebActivity.this, t("Could not open the link."), Toast.LENGTH_SHORT).show(); }
                 }
                 return true;
             }
@@ -123,7 +116,7 @@ public final class ChatWebActivity extends Activity {
         });
         content.addView(page, new FrameLayout.LayoutParams(-1, -1));
         progress = new ProgressBar(this);
-        progress.setContentDescription(t("ChatGPT 불러오는 중"));
+        progress.setContentDescription(t("Loading ChatGPT"));
         content.addView(progress, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
         content.addView(fallback, new FrameLayout.LayoutParams(-1, -1));
         setContentView(safe);
@@ -137,9 +130,8 @@ public final class ChatWebActivity extends Activity {
     private void inject() {
         if (page == null || !official(Uri.parse(page.getUrl() == null ? "" : page.getUrl()))) return;
         page.evaluateJavascript(customScript, null);
-        page.evaluateJavascript(iconScript, null);
     }
-    private void showLoadError() { loadFailed = true; progress.setVisibility(View.GONE); fallback.setVisibility(View.VISIBLE); status.setText(t("연결을 확인하고 새로고침해 주세요.")); }
+    private void showLoadError() { loadFailed = true; progress.setVisibility(View.GONE); fallback.setVisibility(View.VISIBLE); status.setText(t("Check your connection and refresh.")); }
     private void returnToCodex() { startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
     private void back() {
         page.evaluateJavascript("!!(window.__mcChatCustom && window.__mcChatCustom.closeSidebar())", handled -> {

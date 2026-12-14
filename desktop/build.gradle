@@ -41,7 +41,8 @@ dependencies {
 
 def packagedAssets = tasks.register('packagedAssets', Sync) {
     from(new File(androidApp, 'src/main/assets')) {
-        include 'web/**', 'translations-en.json', 'rooms/terminal_io.py', 'pro-consult-mcp.py'
+        include 'web/**', 'rooms/**', 'pro-consult-mcp.py'
+        exclude '**/__pycache__/**'
         into 'assets'
     }
     from(file('..')) {
@@ -61,14 +62,14 @@ sourceSets.main.resources.srcDir(files(layout.buildDirectory.dir('generated/vers
 
 application {
     mainClass = 'dev.mobilecodex.app.DesktopMain'
-    applicationName = 'mobile-codex'
+    applicationName = 'ensemble'
 }
 tasks.named('jar') {
     manifest { attributes 'Main-Class': 'dev.mobilecodex.app.DesktopMain', 'Implementation-Version': appVersion }
 }
-// One self-contained jar: `java -jar mobile-codex-desktop.jar`.
+// One self-contained jar: `java -jar ensemble-desktop.jar`.
 tasks.register('fatJar', Jar) {
-    archiveFileName = 'mobile-codex-desktop.jar'
+    archiveFileName = 'ensemble-desktop.jar'
     manifest { attributes 'Main-Class': 'dev.mobilecodex.app.DesktopMain', 'Implementation-Version': appVersion }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     from sourceSets.main.output
@@ -92,14 +93,14 @@ def jpackageTask = { String taskName, List<String> extra ->
             copy { from tasks.named('fatJar'); into input }
         }
         executable = new File(launcher.metadata.installationPath.asFile, os.windows ? 'bin/jpackage.exe' : 'bin/jpackage')
-        args = ['--name', 'Mobile Codex', '--app-version', appVersion.replaceAll(/[^0-9.].*$/, ''),
-            '--input', input.get().asFile.path, '--main-jar', 'mobile-codex-desktop.jar',
+        args = ['--name', 'Ensemble', '--app-version', appVersion.replaceAll(/[^0-9.].*$/, ''),
+            '--input', input.get().asFile.path, '--main-jar', 'ensemble-desktop.jar',
             '--main-class', 'dev.mobilecodex.app.DesktopMain', '--dest', output.get().asFile.path,
             '--add-modules', 'java.base,java.desktop,jdk.httpserver,jdk.crypto.ec,jdk.charsets',
-            '--java-options', '-Dfile.encoding=UTF-8', '--vendor', 'Mobile Codex', '--copyright', 'GNU General Public License v3'] + extra
+            '--java-options', '-Dfile.encoding=UTF-8', '--vendor', 'Ensemble', '--copyright', 'GNU General Public License v3'] + extra
     }
 }
 jpackageTask('appImage', ['--type', 'app-image'])
 jpackageTask('installer', os.windows ? ['--type', 'msi', '--win-menu', '--win-shortcut', '--win-per-user-install', '--win-upgrade-uuid', '6f0d6c3e-7a1b-4f0e-9b52-3c1f5a2d8e41']
-    : os.macOsX ? ['--type', 'dmg'] : ['--type', 'deb', '--linux-shortcut', '--linux-package-name', 'mobile-codex'])
+    : os.macOsX ? ['--type', 'dmg'] : ['--type', 'deb', '--linux-shortcut', '--linux-package-name', 'ensemble'])
 tasks.named('test') { testLogging { events 'failed'; exceptionFormat 'full' } }

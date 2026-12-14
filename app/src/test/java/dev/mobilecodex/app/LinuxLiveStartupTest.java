@@ -113,7 +113,7 @@ public class LinuxLiveStartupTest {
         JSONObject status = call("linux.status", obj());
         assertTrue(status.getBoolean("voiceEnabled"));
         assertFalse(status.getBoolean("installed"));
-        String missing = t("Linux Live에 필요한 Linux 환경을 사용할 수 없습니다. 설치를 복구하거나 Live에 Linux Codex 사용을 꺼 주세요.");
+        String missing = t("The Linux environment required by Live is unavailable. Repair the installation or turn off Use Linux Codex for Live.");
         assertTrue(failure("live.voices", obj()).contains(missing));
         assertTrue(failure("live.start", liveArgs("missing")).contains(missing));
         assertTrue(launches("libcodex.so").isEmpty());
@@ -128,7 +128,7 @@ public class LinuxLiveStartupTest {
         Path release = installLinuxFixture();
         optIn();
         linuxCodex.reject(release.toFile());
-        assertTrue(failure("live.voices", obj()).contains(t("Linux Live에 사용할 공식 Codex CLI가 없습니다. 설치를 확인하거나 Live에 Linux Codex 사용을 꺼 주세요.")));
+        assertTrue(failure("live.voices", obj()).contains(t("No usable official Codex CLI is available for Linux Live. Check the installation or turn off Use Linux Codex for Live.")));
         assertTrue(call("linux.status", obj()).getBoolean("voiceEnabled"));
         assertTrue(launches("libcodex.so").isEmpty());
         assertTrue(launches("libproot.so").isEmpty());
@@ -137,7 +137,7 @@ public class LinuxLiveStartupTest {
     @Test public void optedInVoiceReportsLinuxInitializationFailureWithoutFallback() throws Exception {
         installLinuxFixture();
         optIn();
-        assertTrue(failure("live.start", liveArgs("failed")).contains(t("Linux Live에서 공식 Codex를 시작하지 못했습니다.")));
+        assertTrue(failure("live.start", liveArgs("failed")).contains(t("Linux Live could not start the official Codex runtime.")));
         assertEquals(List.of("linux"), launches("libproot.so"));
         assertTrue(launches("libcodex.so").isEmpty());
         assertNull(linuxCodex.selected());

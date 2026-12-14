@@ -19,20 +19,20 @@ public final class ProjectWorktrees {
         root=root.getCanonicalFile();target=target.getCanonicalFile();
         Path source=root.toPath(),dest=target.toPath();
         if(!root.isDirectory()||!target.isDirectory()||source.startsWith(dest)||dest.startsWith(source))
-            throw new IOException(t("Worktree 대상은 원본과 겹치지 않는 빈 폴더여야 합니다."));
+            throw new IOException(t("The worktree destination must be empty and disjoint from the source."));
         File[] children=target.listFiles();
-        if(children==null||children.length!=0)throw new IOException(t("Worktree 대상은 원본과 겹치지 않는 빈 폴더여야 합니다."));
+        if(children==null||children.length!=0)throw new IOException(t("The worktree destination must be empty and disjoint from the source."));
         File top=new File(value(git(runner,root,"rev-parse","--show-toplevel"))).getCanonicalFile();
-        if(!top.equals(root))throw new IOException(t("Git 저장소의 최상위 폴더를 선택해 주세요."));
+        if(!top.equals(root))throw new IOException(t("Select the Git repository root."));
         String head=value(git(runner,root,"rev-parse","--verify","HEAD^{commit}"));
-        if(!head.matches("[0-9a-f]{40}|[0-9a-f]{64}"))throw new IOException(t("첫 커밋이 있는 Git 프로젝트에서 Worktree를 만들 수 있습니다."));
+        if(!head.matches("[0-9a-f]{40}|[0-9a-f]{64}"))throw new IOException(t("Worktrees require a Git project with an initial commit."));
         String branch="mobile-codex/"+UUID.randomUUID().toString().substring(0,12);
         // Recheck immediately before checkout. No --force and no automatic cleanup.
-        children=target.listFiles();if(children==null||children.length!=0)throw new IOException(t("Worktree 대상은 원본과 겹치지 않는 빈 폴더여야 합니다."));
+        children=target.listFiles();if(children==null||children.length!=0)throw new IOException(t("The worktree destination must be empty and disjoint from the source."));
         git(runner,root,"worktree","add","-b",branch,"--",target.getPath(),head);
         String linked=value(git(runner,target,"rev-parse","--verify","HEAD"));
         String actualBranch=value(git(runner,target,"symbolic-ref","--short","HEAD"));
-        if(!head.equals(linked)||!branch.equals(actualBranch))throw new IOException(t("Worktree를 검증하지 못했습니다. 대상 폴더를 확인해 주세요."));
+        if(!head.equals(linked)||!branch.equals(actualBranch))throw new IOException(t("Could not verify the worktree. Check the destination folder."));
         return obj("ok",true,"path",target.getPath(),"branch",branch,"head",head);
     }
 }

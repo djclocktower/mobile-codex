@@ -2,9 +2,9 @@ name: PC app
 on:
   push:
     branches: [main]
-    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/translations-en.json', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/rooms/**', '.github/workflows/desktop.yml']
   pull_request:
-    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/translations-en.json', '.github/workflows/desktop.yml']
+    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/rooms/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,16 +36,16 @@ jobs:
         shell: bash
         working-directory: desktop/build
         run: |
-          cp libs/mobile-codex-desktop.jar .
+          cp libs/ensemble-desktop.jar .
           # An archive keeps the launcher's executable bit, which a plain artifact upload drops.
-          if [ "$RUNNER_OS" = Windows ]; then (cd appImage && 7z a -tzip ../mobile-codex-windows.zip .)
-          elif [ "$RUNNER_OS" = macOS ]; then tar -C appImage -czf mobile-codex-macos.tar.gz .
-          else tar -C appImage -czf mobile-codex-linux.tar.gz .; fi
+          if [ "$RUNNER_OS" = Windows ]; then (cd appImage && 7z a -tzip ../ensemble-windows.zip .)
+          elif [ "$RUNNER_OS" = macOS ]; then tar -C appImage -czf ensemble-macos.tar.gz .
+          else tar -C appImage -czf ensemble-linux.tar.gz .; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: mobile-codex-pc-${{ matrix.name }}
+          name: ensemble-pc-${{ matrix.name }}
           path: |
-            desktop/build/mobile-codex-*.zip
-            desktop/build/mobile-codex-*.tar.gz
-            desktop/build/mobile-codex-desktop.jar
+            desktop/build/ensemble-*.zip
+            desktop/build/ensemble-*.tar.gz
+            desktop/build/ensemble-desktop.jar
           if-no-files-found: error

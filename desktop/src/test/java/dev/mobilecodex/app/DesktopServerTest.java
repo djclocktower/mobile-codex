@@ -55,6 +55,7 @@ public class DesktopServerTest {
         assertTrue(html.contains("connect-src 'self'"));
         assertFalse(html.contains("connect-src 'none'"));
         // The bridge must be defined before the app's own scripts run.
+        assertTrue(html.contains("<title>Ensemble</title>"));
         assertTrue(html.indexOf("desktop/shim.js") > 0 && html.indexOf("desktop/shim.js") < html.indexOf("ui-core.js"));
     }
 
@@ -80,10 +81,10 @@ public class DesktopServerTest {
 
     @Test public void assetsAreLimitedToThePackagedUi() throws Exception {
         assertEquals(200, open("GET", "/app.js", cookie).getResponseCode());
-        assertEquals("image/webp", open("GET", "/agent-art/gpt/01.webp", cookie).getContentType());
+        assertEquals("image/png", open("GET", "/codex-logo.png", cookie).getContentType());
         assertEquals(200, open("GET", "/desktop/shim.js", cookie).getResponseCode());
-        assertEquals(404, open("GET", "/..%2Ftranslations-en.json", cookie).getResponseCode());
-        assertEquals(404, open("GET", "/../translations-en.json", cookie).getResponseCode());
+        assertEquals(404, open("GET", "/..%2Fpro-consult-mcp.py", cookie).getResponseCode());
+        assertEquals(404, open("GET", "/../rooms/service.cjs", cookie).getResponseCode());
         assertEquals(404, open("GET", "/download/not-a-ticket", cookie).getResponseCode());
         assertEquals(404, open("GET", "/images/" + "a".repeat(64), cookie).getResponseCode());
     }

@@ -86,7 +86,7 @@ async function run() {
       const page = await context.newPage(), errors=[];
       page.on('pageerror', error => errors.push(error.message));
       for (const name of surfaces) {
-        const url = base + '/app?surface=' + encodeURIComponent(name) + '&theme=' + theme + '&language=ko&textSize=' + textSize;
+        const url = base + '/app?surface=' + encodeURIComponent(name) + '&theme=' + theme + '&textSize=' + textSize;
         await page.goto(url, {waitUntil:'load'});
         await stabilize(page, textSize);
         await page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {}))); });
@@ -94,7 +94,7 @@ async function run() {
         await page.screenshot({path:path.join(output, [escape(name),width+'x'+height,theme,textSize].join('-') + '.png'), fullPage:false});
       }
       for (const route of before) {
-        await page.goto(base + route + '?surface=main&theme=' + theme + '&language=ko&textSize=' + textSize, {waitUntil:'load'});
+        await page.goto(base + route + '?surface=main&theme=' + theme + '&textSize=' + textSize, {waitUntil:'load'});
         await stabilize(page, textSize);
         await inspect(page, 'before-main', width);
         await page.screenshot({path:path.join(output, ['before-main',width+'x'+height,theme,textSize].join('-') + '.png'), fullPage:false});

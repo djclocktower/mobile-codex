@@ -62,6 +62,13 @@ public class DesktopStorageTest {
         assertEquals(project, reopened.directDirectory());
     }
 
+    @Test public void urlSafeDigestsMatchAndroidEncoding() {
+        byte[] bytes = {(byte) 0xfb, (byte) 0xff, 0x3e, 0x01};
+        assertEquals("-_8-AQ", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING));
+        assertEquals("+/8+AQ==", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));
+        assertEquals("+/8+AQ==\n", android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT));
+    }
+
     @Test public void preferencesPersistAndReportTypes() throws Exception {
         File file = new File(temporary.newFolder(), "settings.json");
         JsonPreferences first = new JsonPreferences(file);
@@ -76,12 +83,16 @@ public class DesktopStorageTest {
     }
 
     @Test public void imageBoundsAreReadFromPackagedArtwork() throws Exception {
-        for (String[] sample : new String[][]{{"web/agent-art/gpt/02.png", "image/png"}, {"web/agent-art/gpt/01.webp", "image/webp"}}) {
-            BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
-            try (InputStream in = new android.content.res.AssetManager().open(sample[0])) { BitmapFactory.decodeStream(in, null, bounds); }
-            assertEquals(sample[0], sample[1], bounds.outMimeType);
-            assertTrue(sample[0], bounds.outWidth > 0 && bounds.outHeight > 0);
-        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
+        try (InputStream in = new android.content.res.AssetManager().open("web/codex-logo.png")) { BitmapFactory.decodeStream(in, null, bounds); }
+        assertEquals("image/png", bounds.outMimeType);
+        assertTrue(bounds.outWidth > 0 && bounds.outHeight > 0);
+        // WebP bounds come from the container header (VP8X: 24-bit width-1 and height-1).
+        byte[] webp = {'R','I','F','F', 22,0,0,0, 'W','E','B','P', 'V','P','8','X', 10,0,0,0, 0,0,0,0, (byte) 199,0,0, 99,0,0};
+        BitmapFactory.Options moving = new BitmapFactory.Options(); moving.inJustDecodeBounds = true;
+        BitmapFactory.decodeStream(new java.io.ByteArrayInputStream(webp), null, moving);
+        assertEquals("image/webp", moving.outMimeType);
+        assertEquals(200, moving.outWidth); assertEquals(100, moving.outHeight);
         BitmapFactory.Options text = new BitmapFactory.Options(); text.inJustDecodeBounds = true;
         BitmapFactory.decodeStream(new java.io.ByteArrayInputStream("not an image at all".getBytes(StandardCharsets.UTF_8)), null, text);
         assertNull(text.outMimeType);

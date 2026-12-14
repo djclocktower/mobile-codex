@@ -10,7 +10,7 @@ public final class QuotaDelegation {
     public static final long MAX_AGE_MS=5*60*1000L;
     public record Peer(String id,String provider,String accountKey,int access,int approval,double remaining,boolean available) {}
     private static final Set<String> PROVIDERS=Set.of("codex","claude","agy");
-    private static final Pattern LIMIT=Pattern.compile("usage[ _-]+limit|rate[ _-]?limit|quota|resource[_ ]exhausted|\\b429\\b|(?:hit|reached) your (?:(?:usage|\\d+[- ]hour|weekly|daily|session) )?limit|사용 한도|한도(?:를|에) (?:초과|도달)",Pattern.CASE_INSENSITIVE);
+    private static final Pattern LIMIT=Pattern.compile("usage[ _-]+limit|rate[ _-]?limit|quota|resource[_ ]exhausted|\\b429\\b|(?:hit|reached) your (?:(?:usage|\\d+[- ]hour|weekly|daily|session) )?limit",Pattern.CASE_INSENSITIVE);
     public static double remaining(UsageWidgetData data,long now){
         if(data==null||!"ready".equals(data.status())||data.updatedAt()<=0||data.updatedAt()>now||now-data.updatedAt()>MAX_AGE_MS||data.limits().isEmpty())return Double.NaN;
         if(data.current(now).size()!=data.limits().size())return Double.NaN;

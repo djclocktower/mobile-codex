@@ -25,7 +25,7 @@ import static dev.mobilecodex.app.core.Json.*;
 final class AppUpdates {
     interface InstallResult { void complete(File apk, Exception error); }
     interface ReleaseSource { JSONArray read(String repository) throws Exception; }
-    private static final String OFFICIAL_REPOSITORY="nokryong/mobile-codex";
+    private static final String OFFICIAL_REPOSITORY="djclocktower/mobile-codex";
     private static final long AUTO_INTERVAL=TimeUnit.HOURS.toMillis(6);
     private final Context context;
     private final SharedPreferences prefs;
@@ -36,7 +36,7 @@ final class AppUpdates {
     private final AtomicBoolean cancelled=new AtomicBoolean();
     private volatile HttpURLConnection connection;
     private JSONObject candidate;
-    private String status="idle", message=t("공식 업데이트는 앱을 열 때 확인합니다.");
+    private String status="idle", message=t("Official updates are checked when you open the app.");
     private boolean busy, ready;
     private long received, revision;
     AppUpdates(Context context, Consumer<JSONObject> listener) {
@@ -46,7 +46,7 @@ final class AppUpdates {
         this.context=context.getApplicationContext();this.listener=listener;prefs=context.getSharedPreferences("app-updates",0);directory=new File(context.getCacheDir(),"app-updates");
         this.releases=releases!=null?releases:repo->new JSONArray(new String(readSmall("https://api.github.com/repos/"+repo+"/releases?per_page=20"),StandardCharsets.UTF_8));
         File[] partials=directory.listFiles((dir,name)->name.endsWith(".part"));
-        if(partials!=null && partials.length>0){for(File partial:partials)partial.delete();message=t("이전 다운로드가 중단됐습니다. 업데이트를 다시 확인해 주세요.");}
+        if(partials!=null && partials.length>0){for(File partial:partials)partial.delete();message=t("The previous download was interrupted. Check for updates again.");}
         try {
             String saved=prefs.getString("downloaded","");
             if(saved.isEmpty() && OFFICIAL_REPOSITORY.equals(repository()))saved=prefs.getString("checkedCandidate","");
@@ -54,8 +54,8 @@ final class AppUpdates {
                 JSONObject data=parse(saved);
                 if(data.optString("sha256").matches("[a-f0-9]{64}") && data.optString("repository").equals(repository()) && UpdateCatalog.compare(data.getString("versionName"),installed().versionName)>0) {
                     candidate=data;ready=apk().isFile() && apk().length()==data.getLong("size");
-                    if(ready){status="ready";message=t("다운로드한 APK가 있습니다. 설치 전에 다시 검증합니다.");}
-                    else{status="available";message=t("새 버전을 다운로드할 수 있습니다.");}
+                    if(ready){status="ready";message=t("A downloaded APK is available. It will be verified again before installation.");}
+                    else{status="available";message=t("A new version is available to download.");}
                 }
             }
         } catch(Exception ignored){candidate=null;ready=false;}
@@ -70,15 +70,15 @@ final class AppUpdates {
         return obj("hasDownload",downloads!=null && downloads.length>0,"revision",revision,"available",available,"status",status,"message",t(message),"busy",busy,"ready",ready,"received",received,"candidate",candidate==null?JSONObject.NULL:parse(candidate.toString()),"repository",repository(),"prereleases",prefs.getBoolean("prereleases",true),"versionName",version,"versionCode",code,"canInstall",context.getPackageManager().canRequestPackageInstalls(),"canCancel",busy && !status.equals("installing"));
     }
     private synchronized void changed(){revision++;listener.accept(snapshot());}
-    private void idle() throws IOException{if(busy)throw new IOException(t("업데이트 작업이 진행 중입니다. 완료하거나 취소한 뒤 다시 시도해 주세요."));}
+    private void idle() throws IOException{if(busy)throw new IOException(t("An update operation is in progress. Finish or cancel it before trying again."));}
     synchronized void configure(String repo,boolean prereleases)throws Exception{
         idle();repo=UpdateCatalog.repository(repo);
         if(repo.equals(repository()) && prereleases==prefs.getBoolean("prereleases",true))return;
-        prefs.edit().putString("repository",repo).putBoolean("prereleases",prereleases).remove("downloaded").remove("checkedCandidate").remove("autoCheckAt").remove("autoDownloadAt").apply();candidate=null;ready=false;status="idle";message=t("배포 설정을 저장했습니다. 업데이트를 확인해 주세요.");changed();
+        prefs.edit().putString("repository",repo).putBoolean("prereleases",prereleases).remove("downloaded").remove("checkedCandidate").remove("autoCheckAt").remove("autoDownloadAt").apply();candidate=null;ready=false;status="idle";message=t("Distribution settings saved. Check for updates.");changed();
     }
     private synchronized void begin(String phase,String text)throws Exception{idle();cancelled.set(false);busy=true;status=phase;message=text;received=0;changed();}
-    private synchronized void failed(Exception error){busy=false;status=cancelled.get()?"cancelled":"error";message=cancelled.get()?t("업데이트 작업을 취소했습니다."):error.getMessage()==null?t("업데이트 처리에 실패했습니다. 다시 시도해 주세요."):error.getMessage();changed();}
-    private void checkCancelled()throws IOException{if(cancelled.get())throw new IOException(t("취소됨"));}
+    private synchronized void failed(Exception error){busy=false;status=cancelled.get()?"cancelled":"error";message=cancelled.get()?t("Update operation cancelled."):error.getMessage()==null?t("Update processing failed. Please try again."):error.getMessage();changed();}
+    private void checkCancelled()throws IOException{if(cancelled.get())throw new IOException(t("Cancelled"));}
     private static boolean due(long now,long last){return last<=0 || now<last || now-last>=AUTO_INTERVAL;}
     private ConnectivityManager connectivity(){return context.getSystemService(ConnectivityManager.class);}
     static boolean wifi(NetworkCapabilities c){return c!=null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);}
@@ -89,7 +89,7 @@ final class AppUpdates {
     private void requireWifi(Network network)throws IOException{
         if(network==null)return;
         ConnectivityManager cm=connectivity();
-        if(cm==null || !wifi(cm.getNetworkCapabilities(network)))throw new IOException(t("Wi-Fi에서 다시 연결하면 업데이트를 받을 수 있습니다."));
+        if(cm==null || !wifi(cm.getNetworkCapabilities(network)))throw new IOException(t("Reconnect to Wi-Fi to download the update."));
     }
     synchronized void checkAutomatically(){
         if(busy || ready || worker.isShutdown() || !OFFICIAL_REPOSITORY.equals(repository()))return;
@@ -116,7 +116,7 @@ final class AppUpdates {
     synchronized void check()throws Exception{check(false);}
     private synchronized void check(boolean automatic)throws Exception{
         idle();ready=false;candidate=null;
-        begin("checking",t("새 버전을 확인하는 중입니다…"));
+        begin("checking",t("Checking for a new version…"));
         final String repo=repository();final boolean pre=prefs.getBoolean("prereleases",true);
         worker.execute(()->{try{
             JSONObject found=UpdateCatalog.latest(releases.read(repo),repo,pre);checkCancelled();
@@ -129,55 +129,55 @@ final class AppUpdates {
                     else editor.remove("checkedCandidate");
                     editor.apply();
                 }
-                if(found==null){status="unavailable";message=t("설치 가능한 릴리스가 없습니다. ARM64 APK와 GitHub SHA-256 정보가 필요합니다.");}
-                else if(UpdateCatalog.compare(found.getString("versionName"),installed().versionName)<=0){status="upToDate";message=t("조회한 공개 릴리스보다 현재 앱이 같거나 최신입니다.");}
-                else if(apk().isFile() && apk().length()==found.getLong("size")){ready=true;status="ready";message=t("다운로드한 APK가 있습니다. 설치 전에 다시 검증합니다.");}
-                else{status="available";message=t("새 버전을 다운로드할 수 있습니다.");}
+                if(found==null){status="unavailable";message=t("No installable release found. An ARM64 APK and GitHub SHA-256 metadata are required.");}
+                else if(UpdateCatalog.compare(found.getString("versionName"),installed().versionName)<=0){status="upToDate";message=t("The installed app is as new as or newer than the public release found.");}
+                else if(apk().isFile() && apk().length()==found.getLong("size")){ready=true;status="ready";message=t("A downloaded APK is available. It will be verified again before installation.");}
+                else{status="available";message=t("A new version is available to download.");}
                 if(automatic && status.equals("available") && startAutomaticDownload(System.currentTimeMillis()))return;
                 changed();
             }
         }catch(Exception error){failed(error);}finally{HttpURLConnection c=connection;if(c!=null)c.disconnect();connection=null;}});
     }
-    private void requireCandidate(String sha256)throws IOException{if(candidate==null || !candidate.optString("sha256").equals(sha256))throw new IOException(t("업데이트 정보가 바뀌었습니다. 다시 확인해 주세요."));}
+    private void requireCandidate(String sha256)throws IOException{if(candidate==null || !candidate.optString("sha256").equals(sha256))throw new IOException(t("Update information changed. Check again."));}
     synchronized void download(String sha256)throws Exception{download(sha256,null);}
     private synchronized void download(String sha256,Network network)throws Exception{
-        idle();requireCandidate(sha256);if(candidate==null || UpdateCatalog.compare(candidate.getString("versionName"),installed().versionName)<=0)throw new IOException(t("먼저 새 버전을 확인해 주세요."));
-        final JSONObject selected=parse(candidate.toString());begin("downloading",t("업데이트를 다운로드하는 중입니다…"));ready=false;
+        idle();requireCandidate(sha256);if(candidate==null || UpdateCatalog.compare(candidate.getString("versionName"),installed().versionName)<=0)throw new IOException(t("Check for a new version first."));
+        final JSONObject selected=parse(candidate.toString());begin("downloading",t("Downloading update…"));ready=false;
         worker.execute(()->{File partial=new File(directory,UUID.randomUUID()+".part");try{
-            directory.mkdirs();long size=selected.getLong("size");if(directory.getUsableSpace()<size+32L*1024*1024)throw new IOException(t("다운로드 공간이 부족합니다. 저장 공간을 확보해 주세요."));
-            HttpURLConnection request=open(selected.getString("url"),network);long announced=request.getContentLengthLong();if(announced>=0 && announced!=size)throw new IOException(t("APK 크기가 릴리스 정보와 다릅니다."));
+            directory.mkdirs();long size=selected.getLong("size");if(directory.getUsableSpace()<size+32L*1024*1024)throw new IOException(t("Not enough download space. Free up storage."));
+            HttpURLConnection request=open(selected.getString("url"),network);long announced=request.getContentLengthLong();if(announced>=0 && announced!=size)throw new IOException(t("APK size does not match the release metadata."));
             long count;long[] last={0};
             try(InputStream input=request.getInputStream();OutputStream output=new FileOutputStream(partial)){
                 count=VerifiedDownload.copy(input,output,size,selected.getString("sha256"),cancelled::get,bytes->{
                     if(System.currentTimeMillis()-last[0]>=250){synchronized(this){received=bytes;changed();}last[0]=System.currentTimeMillis();}
                 });
             }finally{request.disconnect();connection=null;}
-            synchronized(this){status="verifying";message=t("APK 버전과 서명을 확인하는 중입니다…");received=count;changed();}
+            synchronized(this){status="verifying";message=t("Checking APK version and signature…");received=count;changed();}
             verify(partial,selected);checkCancelled();requireWifi(network);File destination=new File(directory,selected.getString("sha256")+".apk");Files.move(partial.toPath(),destination.toPath(),StandardCopyOption.REPLACE_EXISTING);
             prefs.edit().putString("downloaded",selected.toString()).apply();
-            synchronized(this){busy=false;ready=true;status="ready";message=t("검증을 마쳤습니다. 설치를 누르면 Android 확인 화면이 열립니다.");changed();}
+            synchronized(this){busy=false;ready=true;status="ready";message=t("Verification complete. Tap Install to open Android's confirmation screen.");changed();}
         }catch(Exception error){failed(error);}finally{partial.delete();HttpURLConnection c=connection;if(c!=null)c.disconnect();connection=null;}});
     }
-    synchronized void cancel(){if(busy && !status.equals("installing")){prefs.edit().putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();cancelled.set(true);HttpURLConnection c=connection;if(c!=null)c.disconnect();message=t("취소하는 중입니다…");changed();}}
+    synchronized void cancel(){if(busy && !status.equals("installing")){prefs.edit().putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();cancelled.set(true);HttpURLConnection c=connection;if(c!=null)c.disconnect();message=t("Cancelling…");changed();}}
     synchronized void clear()throws Exception{
-        idle();File[] files=directory.listFiles();if(files!=null)for(File file:files)if(file.getName().matches("[a-f0-9-]+\\.(apk|part)")&&!file.delete())throw new IOException(t("다운로드 파일을 지우지 못했습니다."));
-        prefs.edit().remove("downloaded").putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();ready=false;status=candidate==null?"idle":"available";message=t("다운로드한 업데이트 파일을 지웠습니다.");changed();
+        idle();File[] files=directory.listFiles();if(files!=null)for(File file:files)if(file.getName().matches("[a-f0-9-]+\\.(apk|part)")&&!file.delete())throw new IOException(t("Could not delete the downloaded file."));
+        prefs.edit().remove("downloaded").putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();ready=false;status=candidate==null?"idle":"available";message=t("Downloaded update deleted.");changed();
     }
     synchronized void prepareInstall(String sha256,InstallResult result)throws Exception{
-        idle();requireCandidate(sha256);if(!ready||candidate==null)throw new IOException(t("먼저 APK를 다운로드해 주세요."));
-        final JSONObject selected=parse(candidate.toString());final File file=apk();begin("verifying",t("설치 전 APK를 다시 확인하는 중입니다…"));
+        idle();requireCandidate(sha256);if(!ready||candidate==null)throw new IOException(t("Download the APK first."));
+        final JSONObject selected=parse(candidate.toString());final File file=apk();begin("verifying",t("Verifying the APK again before installation…"));
         worker.execute(()->{try{
-            if(!file.isFile()||file.length()!=selected.getLong("size"))throw new IOException(t("다운로드한 APK가 없습니다. 다시 다운로드해 주세요."));
+            if(!file.isFile()||file.length()!=selected.getLong("size"))throw new IOException(t("The downloaded APK is missing. Download it again."));
             try(InputStream input=new FileInputStream(file)){
                 VerifiedDownload.copy(input,new OutputStream(){public void write(int value){} public void write(byte[] bytes,int offset,int length){}},selected.getLong("size"),selected.getString("sha256"),cancelled::get,bytes->{});
             }
-            verify(file,selected);checkCancelled();synchronized(this){status="installing";message=t("Android 설치 화면에서 확인해 주세요.");changed();}result.complete(file,null);
+            verify(file,selected);checkCancelled();synchronized(this){status="installing";message=t("Confirm in the Android installer.");changed();}result.complete(file,null);
         }catch(Exception error){synchronized(this){ready=false;}failed(error);result.complete(null,error);}});
     }
-    synchronized void installEnded(){if(status.equals("installing")){busy=false;status="ready";message=t("설치 화면을 닫았습니다. 현재 앱 버전을 확인하세요.");changed();}}
+    synchronized void installEnded(){if(status.equals("installing")){busy=false;status="ready";message=t("The installer was closed. Check the current app version.");changed();}}
     private void verify(File file,JSONObject selected)throws Exception{
         PackageManager manager=context.getPackageManager();PackageInfo current=installed(),next=manager.getPackageArchiveInfo(file.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-        if(next==null||next.applicationInfo==null||next.signingInfo==null||current.signingInfo==null)throw new IOException(t("APK의 패키지·서명 정보를 읽지 못했습니다."));
+        if(next==null||next.applicationInfo==null||next.signingInfo==null||current.signingInfo==null)throw new IOException(t("Could not read APK package or signature information."));
         Set<String> history=next.signingInfo.hasMultipleSigners()?Set.of():certificates(next.signingInfo.getSigningCertificateHistory());
         UpdateCatalog.identity(context.getPackageName(),current.getLongVersionCode(),next.packageName,next.getLongVersionCode(),selected.getString("versionName"),next.versionName,next.applicationInfo.minSdkVersion,Build.VERSION.SDK_INT,UpdateCatalog.compatibleSigners(certificates(current.signingInfo.getApkContentsSigners()),certificates(next.signingInfo.getApkContentsSigners()),history));
     }
@@ -185,7 +185,7 @@ final class AppUpdates {
     private static String hex(byte[] bytes){StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}
     private byte[] readSmall(String url)throws Exception{
         HttpURLConnection request=open(url);try(InputStream input=request.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-            byte[] block=new byte[8192];int n;while((n=input.read(block))!=-1){checkCancelled();if(out.size()+n>2*1024*1024)throw new IOException(t("릴리스 응답이 너무 큽니다."));out.write(block,0,n);}return out.toByteArray();
+            byte[] block=new byte[8192];int n;while((n=input.read(block))!=-1){checkCancelled();if(out.size()+n>2*1024*1024)throw new IOException(t("Release response is too large."));out.write(block,0,n);}return out.toByteArray();
         }finally{request.disconnect();connection=null;}
     }
     private HttpURLConnection open(String raw)throws Exception{return open(raw,null);}
@@ -196,14 +196,14 @@ final class AppUpdates {
             // A Wi-Fi-bound socket never silently moves this APK transfer onto mobile data.
             HttpURLConnection request=(HttpURLConnection)(network==null?url.openConnection():network.openConnection(url));connection=request;request.setInstanceFollowRedirects(false);request.setConnectTimeout(15000);request.setReadTimeout(30000);request.setRequestProperty("User-Agent","Mobile-Codex-Android-Updater");request.setRequestProperty("Accept",url.getHost().equals("api.github.com")?"application/vnd.github+json":"application/octet-stream");
             int code=request.getResponseCode();
-            if(code>=300&&code<400){String location=request.getHeaderField("Location");request.disconnect();if(location==null)throw new IOException(t("잘못된 다운로드 이동 응답입니다."));url=new URL(url,location);continue;}
-            if(code!=200){request.disconnect();throw new IOException(code==403||code==429?t("GitHub 조회 한도에 도달했거나 접근이 거부됐습니다. 잠시 뒤 다시 시도해 주세요."):code==404?t("공개 저장소 또는 릴리스 파일을 찾지 못했습니다."):t("업데이트 서버 오류 (")+code+")");}
+            if(code>=300&&code<400){String location=request.getHeaderField("Location");request.disconnect();if(location==null)throw new IOException(t("Invalid download redirect response."));url=new URL(url,location);continue;}
+            if(code!=200){request.disconnect();throw new IOException(code==403||code==429?t("GitHub rate limit reached or access denied. Wait a while and try again."):code==404?t("Public repository or release asset not found."):t("Update server error (")+code+")");}
             return request;
         }
-        throw new IOException(t("다운로드 주소 이동이 너무 많습니다."));
+        throw new IOException(t("Too many download redirects."));
     }
     static void validateHost(URL url)throws IOException{
-        if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||(url.getPort()!=-1&&url.getPort()!=443)||!Set.of("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com").contains(url.getHost()))throw new IOException(t("허용되지 않은 업데이트 주소입니다."));
+        if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||(url.getPort()!=-1&&url.getPort()!=443)||!Set.of("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com").contains(url.getHost()))throw new IOException(t("This update URL is not allowed."));
     }
     void shutdown(){cancel();worker.shutdownNow();}
 }

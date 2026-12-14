@@ -20,7 +20,7 @@ import static dev.mobilecodex.app.core.Json.*;
  */
 final class DevTools {
     /** Set to an executable to use a specific Codex CLI instead of the one on PATH. */
-    static final String CODEX_OVERRIDE = "MOBILE_CODEX_CLI";
+    static final String CODEX_OVERRIDE = "ENSEMBLE_CLI";
     private final Context context;
     private JSONArray tools;
 
@@ -35,13 +35,11 @@ final class DevTools {
         String chosen = System.getenv(CODEX_OVERRIDE);
         if (chosen != null && !chosen.isBlank()) {
             File file = new File(chosen);
-            if (!file.isFile()) throw new IOException(DesktopText.pick("지정한 Codex CLI를 찾을 수 없습니다: ", "The configured Codex CLI was not found: ") + chosen);
+            if (!file.isFile()) throw new IOException("The configured Codex CLI was not found: " + chosen);
             return file;
         }
         File found = HostPrograms.find("codex");
-        if (found == null) throw new IOException(DesktopText.pick(
-            "이 컴퓨터에서 Codex CLI를 찾지 못했습니다. `npm install -g @openai/codex`로 설치한 뒤 다시 시작해 주세요.",
-            "Codex CLI was not found on this computer. Install it with `npm install -g @openai/codex`, then start again."));
+        if (found == null) throw new IOException("Codex CLI was not found on this computer. Install it with `npm install -g @openai/codex`, then start again.");
         return found;
     }
     File aliases() throws IOException {
@@ -51,7 +49,7 @@ final class DevTools {
     }
     File git() throws IOException {
         File found = HostPrograms.find("git");
-        if (found == null) throw new IOException(DesktopText.pick("Git을 찾지 못했습니다. Git을 설치한 뒤 다시 시도해 주세요.", "Git was not found. Install Git and try again."));
+        if (found == null) throw new IOException("Git was not found. Install Git and try again.");
         return found;
     }
     List<String> shell(String command) {
@@ -92,7 +90,7 @@ final class DevTools {
             File program = null;
             try { program = command[1].equals("codex") ? codexBinary() : HostPrograms.find(command[1]); } catch (IOException missing) { }
             JSONObject result;
-            if (program == null) result = obj("name", command[0], "ok", false, "output", DesktopText.pick("설치되어 있지 않습니다.", "Not installed."));
+            if (program == null) result = obj("name", command[0], "ok", false, "output", "Not installed.");
             else {
                 ProcessBuilder builder = new ProcessBuilder(program.getAbsolutePath(), command[2]).directory(context.getCacheDir()).redirectErrorStream(true);
                 configure(builder, codexHome, aliases);

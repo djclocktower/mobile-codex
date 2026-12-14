@@ -7,7 +7,7 @@
   // Carbon spacing scale for the app-owned switch. The 1px inset below is a
   // visual separator between its two 44px controls, not layout spacing.
   const SPACE_2 = 2, SPACE_4 = 4, SPACE_8 = 8, SPACE_16 = 16;
-  const CLOSE_SIDEBAR = 'button[aria-label*="Close sidebar" i],button[aria-label="Hide sidebar" i],button[aria-label*="사이드바 닫기"],button[aria-label*="사이드바 접기"],button[aria-label*="사이드바 숨기기"]';
+  const CLOSE_SIDEBAR = 'button[aria-label*="Close sidebar" i],button[aria-label="Hide sidebar" i]';
   const css = `#${SWITCH}{display:inline-flex;align-items:center;gap:${SPACE_2}px;padding:1px;border:0;border-radius:999px;background:#eeeef0;font:600 13px/1.2 system-ui,sans-serif;flex:none;margin-inline-start:${SPACE_8}px;margin-inline-end:auto;width:max-content;min-width:112px;max-width:calc(100% - ${SPACE_8}px);box-sizing:border-box;position:relative;z-index:1}
 #${SWITCH}.mc-below-title{display:flex;margin:${SPACE_2}px 0 ${SPACE_4}px ${SPACE_8}px}
 #${SWITCH}.mc-at-sidebar-start{display:flex;margin:0 ${SPACE_16}px ${SPACE_4}px;max-width:calc(100% - ${SPACE_16 * 2}px)}
@@ -72,15 +72,15 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
     // Require a home link inside a sidebar, never match a conversation's linked logo.
     for (const root of sidebarRoots()) {
       const link = [...root.querySelectorAll('a[href="/"], a[href="https://chatgpt.com/"]')]
-        .find(a => a.querySelector('svg,img') && visible(a) && wideEnough(a.parentElement) && !/new chat|새 채팅/i.test(a.textContent || '') && !a.closest('[data-app-navigation-rail],[data-message-author-role]') && a.getBoundingClientRect().top < 52);
+        .find(a => a.querySelector('svg,img') && visible(a) && wideEnough(a.parentElement) && !/new chat/i.test(a.textContent || '') && !a.closest('[data-app-navigation-rail],[data-message-author-role]') && a.getBoundingClientRect().top < 52);
       if (link) return link;
     }
     // Some mobile variants render a dialog instead of an aside. The top home logo
     // must share a row with the sidebar close button; a new-chat link is excluded.
     for (const link of document.querySelectorAll('a[href="/"]')) {
-      if (!link.querySelector('svg,img') || !visible(link) || !wideEnough(link.parentElement) || /new chat|새 채팅/i.test(link.textContent || '') || link.closest('main,[data-app-navigation-rail],[data-message-author-role]') || link.getBoundingClientRect().top >= 52) continue;
+      if (!link.querySelector('svg,img') || !visible(link) || !wideEnough(link.parentElement) || /new chat/i.test(link.textContent || '') || link.closest('main,[data-app-navigation-rail],[data-message-author-role]') || link.getBoundingClientRect().top >= 52) continue;
       const row = link.parentElement;
-      if (row && row.querySelector('button[aria-label*="sidebar" i],button[aria-label*="사이드바"],button[aria-label*="Close" i],button[aria-label*="닫기"]')) return link;
+      if (row && row.querySelector('button[aria-label*="sidebar" i],button[aria-label*="Close" i]')) return link;
     }
     return null;
   }
@@ -114,7 +114,7 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
       const newChat = candidates.find(element => {
         if (element === title || element.closest('main,[data-message-author-role]') || isRail(element) || !visible(element)) return false;
         const name = ((element.getAttribute('aria-label') || '') + ' ' + (element.textContent || '')).trim();
-        if (!/^(?:새 채팅|새 대화|new chat)(?:\s+(?:새 채팅|새 대화|new chat))?$/i.test(name)) return false;
+        if (!/^new chat(?:\s+new chat)?$/i.test(name)) return false;
         const nextHost = sidebarHost(element), next = geometry(element);
         if (host && nextHost && host !== nextHost) return false;
         return next && next.top >= rect.bottom && next.top - rect.bottom < 180 && Math.abs(next.left - rect.left) < 100;
@@ -124,7 +124,7 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
     return null;
   }
   function findWideHeaderFallback() {
-    const selector = 'button[aria-label*="sidebar" i],button[aria-label*="사이드바"],button[aria-label*="navigation" i]';
+    const selector = 'button[aria-label*="sidebar" i],button[aria-label*="navigation" i]';
     const headers = [...document.querySelectorAll('header,[role="banner"]')]
       .filter(header => !isRail(header) && visible(header) && wideEnough(header));
     for (const header of headers) {
@@ -161,7 +161,7 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
     if (!visible(rail)) return null;
     const rect = geometry(rail);
     if (rect.width < 44 || rect.width >= SWITCH_SPACE) return null;
-    const toggle = [...rail.querySelectorAll('button[aria-label*="sidebar" i],button[aria-label*="사이드바"]')].find(visible);
+    const toggle = [...rail.querySelectorAll('button[aria-label*="sidebar" i]')].find(visible);
     if (!toggle) return null;
     let anchor = toggle;
     while (anchor.parentElement && anchor.parentElement !== rail) anchor = anchor.parentElement;
@@ -194,9 +194,9 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
     if (existing && (place.prepend ? place.container.firstElementChild === existing
       : place.before ? existing.nextElementSibling === place.anchor : existing.previousElementSibling === place.anchor)) return;
     if (existing) existing.remove();
-    const group = document.createElement('div'); group.id = SWITCH; group.setAttribute('role','group'); group.setAttribute('aria-label','대화 모드');
+    const group = document.createElement('div'); group.id = SWITCH; group.setAttribute('role','group'); group.setAttribute('aria-label','Chat mode');
     const chat = document.createElement('button'); chat.type = 'button'; chat.textContent = 'Chat'; chat.setAttribute('aria-pressed','true');
-    const codex = document.createElement('a'); codex.href = 'mobilecodex://mode/codex'; codex.textContent = 'Codex'; codex.setAttribute('aria-label','Codex로 전환');
+    const codex = document.createElement('a'); codex.href = 'mobilecodex://mode/codex'; codex.textContent = 'Codex'; codex.setAttribute('aria-label','Switch to Codex');
     group.append(chat, codex);
     if (place.prepend) { group.classList.add('mc-at-sidebar-start'); place.container.prepend(group); }
     else if (place.before) { group.classList.add('mc-below-title'); place.anchor.before(group); }
@@ -206,7 +206,7 @@ html.dark #${SWITCH}{background:#25252b}html.dark #${SWITCH} button{background:#
   function closeSidebar() {
     const place = target(); if (!place) return false;
     const start = place.container || place.title || place.toggle || place.anchor;
-    const selector = 'button[aria-label*="Close" i],button[aria-label="Hide sidebar" i],button[aria-label*="닫기"],button[aria-label*="사이드바 접기"],button[aria-label*="사이드바 숨기기"]';
+    const selector = 'button[aria-label*="Close" i],button[aria-label="Hide sidebar" i]';
     const visible = button => !!button.getClientRects().length && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
     // The close toolbar may now be a sibling of the navigation. Follow its
     // explicit panel relationship before using the legacy enclosing-row path.

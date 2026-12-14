@@ -9,7 +9,7 @@ import java.util.List;
 final class Browser {
     private Browser() {}
     /** Set to a Chromium-family executable to choose the browser that draws the app window. */
-    static final String WINDOW_OVERRIDE = "MOBILE_CODEX_BROWSER";
+    static final String WINDOW_OVERRIDE = "ENSEMBLE_BROWSER";
 
     /** The address is passed as one argument to the platform's URL opener; no shell parses it. */
     static void open(String address) throws IOException {

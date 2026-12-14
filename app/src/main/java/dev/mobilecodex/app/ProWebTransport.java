@@ -53,7 +53,7 @@ final class ProWebTransport {
     ProWebTransport(Activity activity, FrameLayout root, WebView transportPage) {
         this.activity = activity;
         try (InputStream source = activity.getAssets().open("pro-web-transport.js")) { adapter = read(source); }
-        catch (Exception error) { throw new IllegalStateException(t("GPT-6-Pro 웹 어댑터를 읽지 못했습니다."), error); }
+        catch (Exception error) { throw new IllegalStateException(t("Could not load the GPT-6-Pro web adapter."), error); }
         page = transportPage;
         WebSettings settings = page.getSettings();
         settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
@@ -95,13 +95,13 @@ final class ProWebTransport {
     }
 
     void send(JSONObject prepared, Uri[] allowedUploads, Done done) {
-        if (destroyed) { done.complete(null, new IllegalStateException(t("GPT-6-Pro 웹 화면이 닫혔습니다."))); return; }
+        if (destroyed) { done.complete(null, new IllegalStateException(t("The GPT-6-Pro web screen was closed."))); return; }
         if (!activity.getSharedPreferences("settings", 0).getBoolean("proWebEnabled", true)) {
-            done.complete(status("unavailable", t("GPT-6-Pro 웹 기능이 비활성화되어 있습니다.")), null); return;
+            done.complete(status("unavailable", t("GPT-6-Pro web access is disabled.")), null); return;
         }
-        if (pending != null) { done.complete(null, new IllegalStateException(t("GPT-6-Pro 작업이 진행 중입니다."))); return; }
+        if (pending != null) { done.complete(null, new IllegalStateException(t("A GPT-6-Pro task is in progress."))); return; }
         String requested = prepared.optString("requestedModel");
-        if (!ProContextBuilder.MODEL_ID.equals(requested)) { done.complete(null, new IllegalArgumentException(t("잘못된 GPT-6-Pro 요청입니다."))); return; }
+        if (!ProContextBuilder.MODEL_ID.equals(requested)) { done.complete(null, new IllegalArgumentException(t("Invalid GPT-6-Pro request."))); return; }
         pending = done; operationId = prepared.optString("operationId"); localThreadId = prepared.optString("threadId"); prompt = prepared.optString("prompt");
         requestedConversationId = safeId(prepared.optString("chatConversationId"));
         requestedProjectPath = safeProjectPath(prepared.optString("chatProjectPath"));
@@ -118,8 +118,8 @@ final class ProWebTransport {
 
     private void ensureProject(long current, int attempt) {
         if (!live(current) || clicked || sendAttempted) return;
-        if (expired()) { finish(status("web_changed", t("ChatGPT 프로젝트를 확인하지 못했습니다."))); return; }
-        if (!pageLoaded) { retry(() -> ensureProject(current, attempt + 1), attempt, 40, "login_required", t("ChatGPT 로그인이 필요합니다.")); return; }
+        if (expired()) { finish(status("web_changed", t("Could not verify the ChatGPT project."))); return; }
+        if (!pageLoaded) { retry(() -> ensureProject(current, attempt + 1), attempt, 40, "login_required", t("Sign in to ChatGPT first.")); return; }
         if (projectVerified) { openTarget(current); return; }
         if (projectCreationStage == 1) { finishProjectCreation(current, attempt); return; }
         evaluate("inspectProject(" + JSONObject.quote(PROJECT_NAME) + ")", project -> {
@@ -131,16 +131,16 @@ final class ProWebTransport {
             }
             if ("available".equals(state)) {
                 String found = safeProjectPath(project.optString("projectPath"));
-                if (found.isBlank()) { finish(status("web_changed", t("ChatGPT 프로젝트 주소를 확인하지 못했습니다."))); return; }
+                if (found.isBlank()) { finish(status("web_changed", t("Could not verify the ChatGPT project URL."))); return; }
                 if (!requestedProjectPath.isBlank() && !requestedProjectPath.equals(found)) {
-                    finish(status("unavailable", t("기존 대화가 연결된 mobile-codex-chat 프로젝트를 찾지 못했습니다."))); return;
+                    finish(status("unavailable", t("Could not find the mobile-codex-chat project linked to the existing conversation."))); return;
                 }
                 resolvedProjectPath = found; projectVerified = true;
                 activity.getSharedPreferences("pro-web", 0).edit().putString("projectPath", found).apply();
                 journal();
                 openTarget(current); return;
             }
-            if ("login_required".equals(state)) { finish(status("login_required", t("ChatGPT 웹 로그인이 필요합니다."))); return; }
+            if ("login_required".equals(state)) { finish(status("login_required", t("Sign in on the ChatGPT website first."))); return; }
             if ("missing".equals(state) && projectCreationStage == 0) {
                 evaluate("startProjectCreation()", opened -> {
                     if (!live(current)) return;
@@ -164,7 +164,7 @@ final class ProWebTransport {
             }
             if (!"creation_submitted".equals(state)) {
                 finish(status("web_changed", "waiting".equals(state)
-                    ? t("프로젝트 생성창이 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.") : reason(created))); return;
+                    ? t("The project creation dialog is not ready. Try again shortly.") : reason(created))); return;
             }
             projectCreationStage = 2;
             page.postDelayed(() -> ensureProject(current, 0), 350);
@@ -186,15 +186,15 @@ final class ProWebTransport {
 
     private void selectModel(long current, int attempt) {
         if (!live(current) || clicked || sendAttempted) return;
-        if (expired()) { finish(status("web_changed", t("ChatGPT 모델 선택기를 확인하지 못했습니다."))); return; }
-        if (!pageLoaded) { retry(() -> selectModel(current, attempt + 1), attempt, 40, "login_required", t("ChatGPT 로그인이 필요합니다.")); return; }
+        if (expired()) { finish(status("web_changed", t("Could not verify the ChatGPT model picker."))); return; }
+        if (!pageLoaded) { retry(() -> selectModel(current, attempt + 1), attempt, 40, "login_required", t("Sign in to ChatGPT first.")); return; }
         evaluate("prepareComposer()", state -> {
             if (!live(current)) return;
             String status = state.optString("status");
             if ("closing_sidebar".equals(status) || "waiting".equals(status)) {
                 retry(() -> selectModel(current, attempt + 1), attempt, 40, "unavailable", reason(state)); return;
             }
-            if ("login_required".equals(status)) { finish(status("login_required", t("ChatGPT 웹 로그인이 필요합니다."))); return; }
+            if ("login_required".equals(status)) { finish(status("login_required", t("Sign in on the ChatGPT website first."))); return; }
             if (!"available".equals(status)) { finish(status(status.isBlank() ? "web_changed" : status, reason(state))); return; }
             if ("GPT-6 Pro".equals(state.optString("currentModel"))) { confirmModel(current, 0); return; }
             evaluate("openModelPicker()", opened -> {
@@ -239,7 +239,7 @@ final class ProWebTransport {
             if (!"chooser_requested".equals(result.optString("status"))) {
                 waitingForChooser = false; finish(status(result.optString("status", "web_changed"), reason(result)));
             } else page.postDelayed(() -> {
-                if (live(current) && waitingForChooser) { waitingForChooser = false; finish(status("web_changed", t("ChatGPT 파일 선택기를 열지 못했습니다."))); }
+                if (live(current) && waitingForChooser) { waitingForChooser = false; finish(status("web_changed", t("Could not open the ChatGPT file picker."))); }
             }, 2500);
         });
     }
@@ -275,7 +275,7 @@ final class ProWebTransport {
 
     private void poll(long current) {
         if (!live(current) || !clicked) return;
-        if (expired()) { finish(status("uncertain", t("전송 후 답변 저장을 확인하지 못했습니다. 같은 메시지를 다시 보내기 전에 ChatGPT 웹 대화를 확인해 주세요."))); return; }
+        if (expired()) { finish(status("uncertain", t("Could not verify that the reply was saved after sending. Check the ChatGPT web conversation before resending."))); return; }
         evaluate("observe(" + assistantCount + "," + JSONObject.quote(baselineAssistantId) + ")", result -> {
             if (!live(current)) return;
             String reply = result.optString("reply");
@@ -284,7 +284,7 @@ final class ProWebTransport {
             if (!observedConversation.isBlank() && !observedPath.isBlank()) { lastConversationId = observedConversation; lastConversationPath = observedPath; }
             if (!observedConversation.isBlank() && !observedPath.isBlank()) journal();
             if (!requestedConversationId.isBlank() && !observedConversation.isBlank() && !requestedConversationId.equals(observedConversation)) {
-                finish(status("uncertain", t("저장된 ChatGPT 대화와 다른 대화가 열렸습니다. 자동 재전송하지 않습니다."))); return;
+                finish(status("uncertain", t("A different ChatGPT conversation opened. The message will not be resent automatically."))); return;
             }
             if ("observed".equals(result.optString("status")) && !result.optBoolean("streaming") && !reply.isBlank()
                     && !observedConversation.isBlank() && !observedPath.isBlank()) {
@@ -303,11 +303,11 @@ final class ProWebTransport {
     }
 
     void cancel(Done done) {
-        if (pending == null) { done.complete(status("not_sent", t("진행 중인 GPT-6-Pro 작업이 없습니다.")), null); return; }
+        if (pending == null) { done.complete(status("not_sent", t("There is no GPT-6-Pro task in progress.")), null); return; }
         boolean wasClicked = clicked || sendAttempted;
         if (wasClicked && !destroyed) evaluate("stop()", ignored -> {});
         JSONObject result = status(wasClicked ? "uncertain" : "not_sent",
-            wasClicked ? t("중지를 요청했습니다. ChatGPT 웹 대화에서 전송 결과를 확인해 주세요.") : t("전송 전에 취소했습니다."));
+            wasClicked ? t("Stop requested. Check the ChatGPT web conversation to see whether the message was sent.") : t("Canceled before sending."));
         Done original = pending; pending = null; generation++; clear();
         if (original != null) original.complete(result, null);
         done.complete(result, null);
@@ -330,7 +330,7 @@ final class ProWebTransport {
         String script = adapter + "\n(function(){try{return JSON.stringify(MCProWeb." + command + ")}catch(error){return JSON.stringify({status:'web_changed',reason:error.name})}})()";
         page.evaluateJavascript(script, raw -> {
             try { callback.accept(new JSONObject(jsString(raw))); }
-            catch (Exception error) { callback.accept(status("web_changed", t("ChatGPT 웹 응답을 읽지 못했습니다."))); }
+            catch (Exception error) { callback.accept(status("web_changed", t("Could not read the ChatGPT web response."))); }
         });
     }
 
@@ -343,33 +343,33 @@ final class ProWebTransport {
         if (!live(current)) return;
         if (expired()) {
             finish(status(clicked || sendAttempted ? "uncertain" : "not_sent",
-                t("Pro 자문 응답 제한 시간을 넘겼습니다. 자동 재전송하지 않습니다.")));
+                t("The Pro consultation timed out. The message will not be resent automatically.")));
         } else page.postDelayed(() -> checkDeadline(current), 5000);
     }
     private static String reason(JSONObject value) {
         String reason = value.optString("reason");
         return switch (reason) {
-            case "sidebar_closing" -> t("ChatGPT 사이드바가 닫히기를 기다리다 중단되었습니다.");
-            case "sidebar_close_ambiguous" -> t("ChatGPT 사이드바 닫기 버튼을 구분하지 못했습니다.");
-            case "project_page_pending", "project_navigation_pending" -> t("ChatGPT 프로젝트 화면이 준비되지 않았습니다.");
-            case "project_home_pending" -> t("프로젝트 홈 열기 버튼이 준비되지 않았습니다.");
-            case "project_home_ambiguous" -> t("프로젝트 홈 열기 버튼을 구분하지 못했습니다.");
-            case "project_missing" -> t("mobile-codex-chat 프로젝트를 확인하지 못했습니다.");
-            case "project_ambiguous" -> t("mobile-codex-chat 프로젝트가 여러 개라 구분하지 못했습니다.");
-            case "composer_blocked" -> t("ChatGPT 입력창이 다른 창에 가려져 있습니다.");
-            case "prompt_missing" -> t("ChatGPT 메시지 입력창을 찾지 못했습니다.");
-            case "model_trigger_missing" -> t("ChatGPT 모델 선택 버튼을 찾지 못했습니다.");
-            case "model_trigger_ambiguous" -> t("ChatGPT 모델 선택 버튼을 구분하지 못했습니다.");
-            case "model_picker_pending", "model_selection_pending" -> t("ChatGPT Pro 모델 선택이 완료되지 않았습니다.");
-            case "pro_slider_unavailable" -> t("ChatGPT 성능 메뉴의 Pro 선택 항목을 확인하지 못했습니다.");
-            case "chat_mode_switching" -> t("ChatGPT를 Work 모드에서 Chat 모드로 바꾸지 못했습니다.");
-            case "model_confirmation_failed" -> t("ChatGPT에서 Pro 선택을 확인하지 못해 질문을 보내지 않았습니다.") + triggerText(value);
-            case "gpt_6_pro_missing" -> t("ChatGPT 모델 메뉴에서 GPT-6 Pro를 확인하지 못했습니다.") + seenModels(value);
-            case "gpt_6_pro_disabled" -> t("현재 ChatGPT 화면에서 GPT-6 Pro를 선택할 수 없습니다.");
-            case "project_dialog_ambiguous" -> t("프로젝트 생성창이 여러 개 열려 있습니다. ChatGPT 화면을 확인해 주세요.");
-            case "project_name_input_ambiguous" -> t("프로젝트 이름 입력란을 구분하지 못했습니다. ChatGPT 화면을 확인해 주세요.");
-            case "project_create_button_ambiguous" -> t("프로젝트 만들기 버튼을 구분하지 못했습니다. ChatGPT 화면을 확인해 주세요.");
-            default -> reason.isBlank() ? t("ChatGPT 웹 화면의 준비 상태를 확인하지 못했습니다. (") + value.optString("status", "unknown") + ")" : reason;
+            case "sidebar_closing" -> t("Stopped while waiting for the ChatGPT sidebar to close.");
+            case "sidebar_close_ambiguous" -> t("Could not identify the ChatGPT sidebar close button.");
+            case "project_page_pending", "project_navigation_pending" -> t("The ChatGPT project screen is not ready.");
+            case "project_home_pending" -> t("The project home button is not ready.");
+            case "project_home_ambiguous" -> t("Could not identify the project home button.");
+            case "project_missing" -> t("Could not verify the mobile-codex-chat project.");
+            case "project_ambiguous" -> t("Multiple mobile-codex-chat projects were found and could not be distinguished.");
+            case "composer_blocked" -> t("Another dialog is covering the ChatGPT composer.");
+            case "prompt_missing" -> t("Could not find the ChatGPT composer.");
+            case "model_trigger_missing" -> t("Could not find the ChatGPT model picker button.");
+            case "model_trigger_ambiguous" -> t("Could not identify the ChatGPT model picker button.");
+            case "model_picker_pending", "model_selection_pending" -> t("ChatGPT Pro model selection did not complete.");
+            case "pro_slider_unavailable" -> t("Could not verify the Pro option in the ChatGPT effort menu.");
+            case "chat_mode_switching" -> t("Could not switch ChatGPT from Work mode to Chat mode.");
+            case "model_confirmation_failed" -> t("The request was not sent because Pro selection could not be verified in ChatGPT.") + triggerText(value);
+            case "gpt_6_pro_missing" -> t("Could not verify GPT-6 Pro in the ChatGPT model menu.") + seenModels(value);
+            case "gpt_6_pro_disabled" -> t("GPT-6 Pro cannot be selected on the current ChatGPT screen.");
+            case "project_dialog_ambiguous" -> t("Multiple project creation dialogs are open. Check the ChatGPT screen.");
+            case "project_name_input_ambiguous" -> t("Could not identify the project name field. Check the ChatGPT screen.");
+            case "project_create_button_ambiguous" -> t("Could not identify the Create project button. Check the ChatGPT screen.");
+            default -> reason.isBlank() ? t("Could not verify that the ChatGPT web screen was ready. (") + value.optString("status", "unknown") + ")" : reason;
         };
     }
     /** Shows what the composer button said, so a renamed or relabelled button is diagnosable. */
@@ -378,7 +378,7 @@ final class ProWebTransport {
         if (trigger == null) return "";
         String text = trigger.optString("text").trim(), aria = trigger.optString("ariaLabel").trim();
         if (text.isEmpty() && aria.isEmpty()) return "";
-        return t(" (버튼 글자: ") + (text.isEmpty() ? t("없음") : text) + (aria.isEmpty() ? "" : t(", 접근성 이름: ") + aria) + ")";
+        return t(" (Button text: ") + (text.isEmpty() ? t("None") : text) + (aria.isEmpty() ? "" : t(", accessible name: ") + aria) + ")";
     }
     /** Names the models the menu did show, so a renamed Pro model can be recognised next time. */
     private static String seenModels(JSONObject value) {
@@ -386,7 +386,7 @@ final class ProWebTransport {
         if (seen == null || seen.length() == 0) return "";
         StringBuilder names = new StringBuilder();
         for (int i = 0; i < seen.length() && i < 8; i++) { String name = seen.optString(i).trim(); if (name.isEmpty()) continue; if (names.length() > 0) names.append(", "); names.append(name); }
-        return names.length() == 0 ? "" : t(" (메뉴에 보인 항목: ") + names + ")";
+        return names.length() == 0 ? "" : t(" (Menu items shown: ") + names + ")";
     }
     private JSONObject status(String value, String reason) {
         JSONObject result = new JSONObject();
@@ -413,7 +413,7 @@ final class ProWebTransport {
             if (!requestedOperationId.equals(saved.optString("operationId"))) return null;
             boolean attempted = saved.optBoolean("clicked") || saved.optBoolean("sendAttempted");
             return saved.put("status", attempted ? "uncertain" : "not_sent").put("clicked", attempted)
-                .put("reason", t("Pro 웹 작업이 중단되었습니다. 같은 자문 요청을 자동 재전송하지 않습니다."));
+                .put("reason", t("The Pro web task was interrupted. This request will not be resent automatically."));
         } catch (Exception error) {
             return new JSONObject();
         }
@@ -434,7 +434,7 @@ final class ProWebTransport {
     void destroy() {
         if (destroyed) return;
         if (pending != null) {
-            JSONObject result = status(clicked || sendAttempted ? "uncertain" : "not_sent", t("GPT-6-Pro 웹 화면이 닫혔습니다."));
+            JSONObject result = status(clicked || sendAttempted ? "uncertain" : "not_sent", t("The GPT-6-Pro web screen was closed."));
             finish(result);
         }
         destroyed = true; page.stopLoading(); page.destroy();

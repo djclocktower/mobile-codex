@@ -12,7 +12,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.concurrent.TimeUnit;
 
-/** Starts Mobile Codex on a PC: the engine, a server for this computer only, and a window onto it. */
+/** Starts Ensemble on a PC: the engine, a server for this computer only, and a window onto it. */
 public final class DesktopMain {
     private DesktopMain() {}
     /** A fixed port keeps the page's own saved settings, which browsers store per address. */
@@ -28,7 +28,7 @@ public final class DesktopMain {
             String argument = arguments[i];
             switch (argument) {
                 case "--help", "-h" -> { System.out.println(usage()); return; }
-                case "--version" -> { System.out.println("Mobile Codex " + version()); return; }
+                case "--version" -> { System.out.println("Ensemble " + version()); return; }
                 case "--no-window" -> window = false;
                 case "--tab" -> tab = true;
                 case "--port", "--data-dir" -> {
@@ -50,8 +50,8 @@ public final class DesktopMain {
         instance = channel.tryLock();
         if (instance == null) {
             String running = address.isFile() ? Files.readString(address.toPath(), StandardCharsets.UTF_8).strip() : "";
-            if (running.isEmpty()) { System.err.println("Mobile Codex is already starting with this data folder."); System.exit(1); }
-            System.out.println("Mobile Codex is already running: " + running);
+            if (running.isEmpty()) { System.err.println("Ensemble is already starting with this data folder."); System.exit(1); }
+            System.out.println("Ensemble is already running: " + running);
             if (window) open(running, data, tab);
             return;
         }
@@ -77,7 +77,7 @@ public final class DesktopMain {
             // A CLI started through a launcher script leaves grandchildren behind when only the script is ended.
             ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
         }, "desktop-shutdown"));
-        System.out.println("Mobile Codex " + version() + " is running.");
+        System.out.println("Ensemble " + version() + " is running.");
         System.out.println("Open: " + entry);
         System.out.println("Data: " + data);
         if (!window) { new java.util.concurrent.CountDownLatch(1).await(); return; } // Serve until interrupted.
@@ -114,9 +114,9 @@ public final class DesktopMain {
     }
     private static String usage() {
         return """
-            Mobile Codex for PC
+            Ensemble for PC
 
-            Usage: mobile-codex [options]
+            Usage: ensemble [options]
 
               --data-dir <folder>  Keep settings, sign-ins and chats in this folder.
               --port <number>      Serve the app on this local port (default %d; 0 picks a free one).
@@ -125,7 +125,7 @@ public final class DesktopMain {
               --version            Print the version.
 
             Environment:
-              MOBILE_CODEX_HOME     Default data folder.
+              ENSEMBLE_HOME     Default data folder.
               %s      Path to the Codex CLI to run, if it is not on PATH.
               %s  Chromium-family browser used for the app window.
             """.formatted(DEFAULT_PORT, DevTools.CODEX_OVERRIDE, Browser.WINDOW_OVERRIDE).stripTrailing();

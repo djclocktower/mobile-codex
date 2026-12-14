@@ -1,0 +1,219 @@
+/* Ensemble · warm paper surfaces and a persistent composer. */
+html:root {
+  --bg:#faf9f5;--sidebar:#f2f0e9;--surface:#fffefa;--sheet-bg:#faf9f5;--composer:#fffefa;
+  --text:#302e29;--text-2:#635f56;--text-3:#706a60;--border:#dedbd1;--divider:#e7e3d9;
+  --bubble:#eceae2;--bubble-text:var(--text);--bubble-gradient:var(--bubble);--bubble-shadow:none;
+  --rust:#ac4c2d;--tint:#f5e7de;--solid:#bd5939;--on-solid:#fff;--glass:var(--bg);--glass-surface:var(--surface);
+  --blur-md:none;--blur-sm:none;--blur-scrim:none;--rim:none;--paper:Georgia,'Noto Serif',serif;
+}
+html:root[data-theme=dark] {
+  --bg:#252522;--sidebar:#1d1d1b;--surface:#32322e;--sheet-bg:#292926;--composer:#33332f;
+  --text:#f2efe7;--text-2:#cbc8be;--text-3:#b2aea4;--border:#4a4942;--divider:#42413c;
+  --bubble:#393934;--rust:#f09a79;--tint:#483228;--solid:#c56242;--on-solid:white;
+}
+body .topbar {background:var(--bg);box-shadow:none;border:0}
+#header-project,.ensemble-name {font:normal 19px var(--paper);letter-spacing:-.4px}
+.ensemble-logo {height:30px;width:30px;color:#c76442;stroke:none;fill:currentColor}
+#welcome .welcome-mark {width:auto;height:auto;background:none;border:none;box-shadow:none;margin:0 auto 14px;display:flex;justify-content:center}
+#welcome .welcome-mark svg {width:52px;height:52px}
+#welcome h1 {font:normal clamp(26px,7.8vw,39px)/1.12 var(--paper);letter-spacing:-.035em;max-width:12em;margin:0 auto 12px}
+#welcome-description {font-size:15px;line-height:1.5}
+#welcome {margin:min(12vh,105px) auto 16px;animation:none}
+#welcome .suggestions {margin-top:24px;justify-content:center}
+#welcome .suggestions button,.topbar .outline-button {background:none;border:1px solid var(--border);box-shadow:none}
+.message.assistant :is(p,li) {font-family:var(--paper);font-size:1.055em;line-height:1.55}
+.message.assistant :is(pre,code) {font-family:monospace}
+#composer {border-radius:24px;box-shadow:0 2px 8px #251e1410;border:1px solid var(--border);padding:10px 10px 8px}
+#composer:focus-within {border-color:var(--text-3)}
+#composer #prompt {padding:9px 6px;font-size:calc(17px * var(--text-size-factor))}
+#composer.composer-expanded .composer-bottom {display:flex;gap:2px;align-items:center}
+#composer.composer-expanded .composer-actions {display:flex;flex:1;gap:1px;width:auto;min-width:0}
+#composer.composer-expanded #composer-options {background:none;box-shadow:none;border:0;padding-inline:5px;font-size:13px}
+#composer.composer-expanded #composer-folder {display:none}
+#composer .composer-add-wrap {flex:none}
+#composer #send:not(:disabled) {background:var(--solid);color:white;box-shadow:none}
+#ens-nav,#ens-bar,#ens-tools {display:flex;align-items:center;justify-content:center;gap:4px;flex:none}
+#ens-nav {border-bottom:1px solid var(--divider);padding:0 8px 7px}
+#ens-bar {max-width:var(--content-width);justify-content:space-between;margin:0 auto 6px}
+#ens-tools {padding:4px;background:var(--sidebar);gap:0}
+#ens-tools button,#ens-nav button,#ens-bar button,#ens-progress,#ens-warning {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;box-shadow:none;
+  color:var(--text-2);background:none;border-radius:14px;padding:7px 11px;font-size:14px;font-weight:500;min-height:38px;
+}
+#ens-nav button{flex:1;max-width:165px}
+#ens-nav svg,#ens-bar svg{width:17px;height:17px}
+#ens-nav [aria-pressed=true],#ens-bar #ens-mode,#ens-progress {color:var(--rust);background:var(--tint)}
+#ens-mode:after {content:'';width:6px;height:6px;transform:translateY(-2px) rotate(45deg);border-bottom:1.4px solid;border-right:1.4px solid}
+#ens-code span {font:600 14px monospace}
+#ens-warning,#ens-progress {border-radius:0;font-size:13px;min-height:31px;flex:none}
+#ens-warning {background:var(--warning-fill);color:var(--warning-fg)}
+#ens-warning[hidden],#ens-progress[hidden],#ens-tools[hidden]{display:none}
+#ensemble-dialog {background:var(--sheet-bg);color:var(--text);padding:16px 20px 22px;max-height:86dvh;width:min(100%,540px);overflow:auto;box-sizing:border-box}
+#ensemble-dialog[open]{display:block}
+#ens-heading {font:normal 26px var(--paper);letter-spacing:-.55px}
+#ens-sheet {display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr);padding:10px 0}
+#ens-sheet h3 {margin:8px 0 0;font-weight:600;font-size:15px}
+#ens-sheet p,#ens-sheet small {font-size:14px;line-height:1.43;color:var(--text-2);margin:3px 0;overflow-wrap:anywhere}
+#ens-sheet .ens-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px;
+  background:var(--surface);border:1px solid var(--border);border-radius:16px;text-align:left;padding:14px;color:var(--text);overflow-wrap:anywhere}
+.ens-row strong {font:normal 19px var(--paper)}
+.ens-row span {font-size:13px;color:var(--text-2)}
+.ens-row small,.ens-row progress {grid-column:1/-1}
+.ens-row progress {width:100%;height:7px;accent-color:var(--success);margin:7px 0 4px}
+.ens-row.ens-high progress {accent-color:var(--rust)}
+#ens-sheet [aria-pressed=true] {border-color:var(--rust);background:var(--tint)}
+#ens-sheet .ens-action {min-height:43px;font-size:15px;color:var(--rust);background:var(--tint);border-radius:14px;padding:10px;border:0}
+#ens-sheet>label {display:flex;justify-content:space-between;align-items:center;font-size:15px;gap:10px}
+#ens-sheet select {background:var(--surface);font-size:14px;color:var(--text);min-width:0;border:1px solid var(--border);padding:8px;border-radius:12px;height:44px;max-width:100%}
+.ens-pair {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+#ens-sheet .ens-pair label {display:grid;gap:4px;min-width:0;grid-template-columns:100%;font-size:13px}
+@media(max-width:385px){#ens-nav button,#ens-bar button,#ens-tools button{gap:4px;font-size:13px;padding:7px 6px}#composer #effort-summary{display:none}}
+@media(max-width:345px){#ens-bar #ens-invite svg,#ens-nav svg{display:none}#composer #fast-mode{display:none}#ens-bar button{padding:6px 4px}}
+@media(max-height:580px){#welcome{margin:12px auto}#ens-nav button,#ens-tools button,#ens-bar button{min-height:30px;padding-block:4px}#ens-nav{padding-bottom:2px}}
+#ensemble-dialog>.sheet-grip {background:transparent;height:12px;margin:0 auto 4px;padding:0}
+#ensemble-dialog>.sheet-grip::before {background:var(--border-strong);border-radius:4px;content:"";display:block;height:4px;width:42px;margin:auto}
+#ens-sheet>label>select {width:100px}
+#ens-sheet .ens-pair select {width:100%}
+#ens-sheet .ens-row.ens-high small {color:var(--rust)}
+#quota-ring {--remaining:0}
+.topbar .topbar-actions .outline-button {border:none}
+@media (max-width:365px) {#ens-nav button {min-width:0}#ens-bar {gap:1px}#ens-bar button{font-size:12px}}
+#ens-sheet :is(h3,strong,pre,.ens-prose,.ens-card){overflow-wrap:anywhere;min-width:0}
+#ens-sheet .ens-stack,.ens-range,.ens-mixer,.ens-card{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
+#ens-sheet .ens-card,#ens-sheet .ens-mixer {border:1px solid var(--border);border-radius:16px;background:var(--surface);padding:14px;gap:7px}
+#ens-sheet .ens-body{white-space:pre-wrap;color:var(--text);max-height:11em;overflow:auto}
+#ens-sheet .ens-tabs,#ens-sheet .ens-labels{display:flex;justify-content:space-between;gap:4px;align-items:center}
+.ens-tabs{border-radius:15px;padding:4px;background:var(--sidebar)}
+.ens-tabs button{flex:1;background:none;box-shadow:none;border:1px solid transparent;color:var(--text-2);border-radius:12px;font-size:14px;min-height:38px}
+#ens-sheet .ens-tabs [aria-pressed=true]{background:var(--surface);color:var(--rust);border-color:var(--divider)}
+#ens-sheet .ens-labels span{font-size:clamp(11px,3.4vw,14px);font-weight:600;font-variant-numeric:tabular-nums}
+.ens-rail{position:relative;height:48px;margin:0 12px;touch-action:none;user-select:none}
+.ens-track{position:absolute;left:0;right:0;top:16px;height:12px;border-radius:10px}
+#ens-sheet .ens-rail button{position:absolute;top:9px;transform:translateX(-50%);height:30px;width:23px;min-width:0;min-height:0;border-radius:12px;background:#fff;border:1px solid #ac9d91;box-shadow:0 1px 4px #33221138;padding:0;touch-action:none}
+.ens-rail button:after{content:'';position:absolute;inset:7px 8px;border-inline:1px solid #9f8978}
+#ens-sheet .ens-range{grid-template-columns:1fr auto;gap:0;font-size:15px}
+#ens-sheet .ens-range strong {font-weight:500;color:var(--rust)}
+#ens-sheet input[type=range]{grid-column:1/-1;appearance:auto;accent-color:var(--rust);height:32px;width:100%;margin:0;padding:0;background:none;border:0}
+#ens-sheet input:not([type=range],[type=checkbox]),#ens-sheet textarea{width:100%;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:16px;color:var(--text);min-width:0;max-width:100%;box-sizing:border-box}
+#ens-sheet textarea{min-height:112px;resize:vertical}
+#ens-sheet input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--rust);appearance:auto}
+#ens-sheet .ens-stack label{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px}
+#ens-sheet label>select,#ens-sheet .ens-stack label select{width:auto;max-width:56%}
+#ens-sheet .ens-controls{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
+#ens-sheet .ens-controls .ens-action{flex:1;min-height:39px;font-size:14px;white-space:normal}
+#ens-sheet .ens-controls textarea{flex-basis:100%}
+#ens-sheet .ens-lanes{display:flex;align-items:flex-start;overflow-x:auto;gap:10px;scroll-snap-type:x proximity;padding-bottom:9px}
+#ens-sheet .ens-lanes>.ens-stack{flex:0 0 min(88%,310px);scroll-snap-align:start}
+#ens-sheet .ens-lanes>.ens-stack:only-child{flex-basis:100%}
+#ens-sheet .ens-scroll,#ens-sheet pre{overflow:auto;max-height:46vh;background:var(--surface);border-radius:10px;padding:9px}
+#ens-sheet table{border-collapse:collapse;font-size:14px}
+#ens-sheet td{border:1px solid var(--border);padding:7px;min-width:45px;max-width:260px;overflow-wrap:anywhere;white-space:pre-wrap}
+#ens-sheet tr:first-child{background:var(--sidebar)}
+#ens-sheet img{max-width:100%;height:auto}
+#ens-sheet .ens-prose{font:17px/1.5 var(--paper)}
+#ens-sheet .ens-prose p{font:inherit;color:var(--text);margin:.6em 0}
+#ens-sheet .ens-row .ens-controls{margin-top:4px}
+@media(max-width:435px){#ens-nav button{padding-inline:3px;min-width:0}#ens-nav svg{display:none}#ens-bar button{white-space:nowrap}}
+@media(max-width:355px){#ensemble-dialog{padding-inline:12px}#ens-sheet .ens-mixer{padding:10px}#ens-code span{display:none}}
+
+/* Account setup uses the same sheet from the welcome page and the composer. */
+#onboarding #choose-folder[hidden],#ens-welcome-agents[hidden],.ens-provider [hidden]{display:none!important}
+#onboarding #connect{border:1px solid var(--border);background:var(--surface);box-shadow:none}
+#onboarding #connect .step{background:var(--tint);color:var(--rust)}
+#ens-welcome-agents{margin:18px auto 0;padding:11px 16px;border-radius:22px;color:var(--rust);border:0;background:var(--tint);font-size:15px}
+#ens-sheet .ens-account-line{display:flex;align-items:center;gap:11px}
+.ens-account-line>div{min-width:0;flex:1}
+.ens-account-line strong,.ens-subtitle{display:block;font:normal 21px/1.25 var(--paper);letter-spacing:-.25px}
+#ens-sheet .ens-account-line small{display:block;margin:2px 0;font-size:13px}
+.ens-letter{display:grid;place-items:center;width:38px;height:38px;border-radius:14px;font:20px var(--paper);color:white;flex:none}
+.ens-letter.claude{background:#b45e3e}.ens-letter.codex{background:#327568}.ens-letter.gemini{background:#536baf}
+.ens-badge{color:var(--text-2);font-size:12px;white-space:nowrap;background:var(--sidebar);padding:6px 9px;border-radius:18px}
+#ens-sheet .ens-next,.ens-provider .primary-button,#login-dialog #open-login{min-height:46px;padding:10px 12px;border-radius:14px;color:white;background:#a3492a;border:0;font-size:15px;white-space:normal}
+#ens-sheet .ens-next{margin-top:4px;width:100%}
+#ens-sheet .ens-card progress{width:100%;accent-color:var(--rust)}
+#ens-sheet [role=alert]{color:var(--rust)}
+.ens-provider{background:var(--sheet-bg);color:var(--text);padding:18px;overflow:auto;max-height:89dvh;border-radius:24px}
+.ens-provider h2,#login-dialog h2{font:normal 23px var(--paper)}
+.ens-provider .muted{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.ens-provider details{margin:12px 0;background:var(--sidebar);padding:12px;border-radius:12px}
+.ens-provider summary{font-size:14px}
+.ens-provider .provider-login-link{width:100%;margin:0}
+.ens-provider .provider-login-link .primary-button{flex-basis:100%}
+.ens-provider .option-field{display:grid;grid-template-columns:1fr;gap:6px}
+.ens-provider input{min-width:0;width:100%;font-size:16px;box-sizing:border-box}
+.ens-provider .agent-terminal{max-height:26dvh}
+.ens-provider>button{margin:6px 0;width:100%;min-height:43px;white-space:normal}
+@media(max-width:355px){#ens-sheet .ens-account-line{gap:7px}.ens-account-line strong{font-size:18px}.ens-letter{width:32px;height:32px}.ens-badge{padding:5px 7px;font-size:11px}}
+#ensemble-dialog>.sheet-grip{width:100%;background:var(--sheet-bg)}
+#ensemble-dialog .dialog-head{margin-right:0}
+#login-dialog .device-code{font-size:clamp(17px,5vw,23px);white-space:normal;overflow-wrap:anywhere}
+.ens-provider .provider-login-link button.primary-button{flex:1 0 100%}
+.ens-provider .provider-login-link .secondary-button{min-height:32px;background:none;box-shadow:none;border:0;color:var(--rust);font-size:14px}
+.ens-provider progress{width:100%;accent-color:var(--rust)}
+.ens-provider input{background:var(--surface);color:var(--text);border-radius:12px;padding:12px;border:1px solid var(--border)}
+
+/* 48px touch target around the slim slider handles. */
+.ens-rail button:before{content:'';position:absolute;inset:-9px -13px}
+
+/* The conversation owns the viewport. Secondary controls live in the menu. */
+.topbar #files-toggle,#composer #composer-options,#composer #fast-mode,
+.topbar .topbar-divider,.topbar #header-title {display:none!important}
+.topbar #header-project {display:block;max-width:100%;font:normal 20px/1.3 var(--paper)}
+.topbar #ens-menu {flex:none;color:var(--text)}
+body .topbar,.topbar.scrolled {box-shadow:none;background:var(--bg);border:0}
+#composer {padding:6px 8px 7px}
+#composer #prompt {padding:8px 7px;line-height:1.4}
+#composer.composer-expanded .composer-bottom {margin:0;gap:2px}
+#composer.composer-expanded .composer-actions {justify-content:flex-end;gap:3px}
+#composer #agents-toggle {display:flex;align-items:center;flex:0 1 auto;min-width:0;overflow:hidden;margin-right:auto;padding:0 5px;gap:8px;height:42px;background:transparent;box-shadow:none;border:0;color:var(--text-2);font-size:14px}
+#composer #agents-toggle:before {display:none}
+#composer #agents-avatars {flex:none}
+#composer #agents-avatars .agent-avatar {width:22px;height:22px;box-shadow:0 0 0 2px var(--composer)}
+#composer #ens-members {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#composer #agents-toggle:after {content:'';flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+#composer :is(#send,#stop) {flex:0 0 42px;display:inline-grid;place-items:center;width:42px;height:42px;min-width:42px;min-height:42px;padding:0;border:0;border-radius:50%;background:var(--solid);color:white;box-shadow:none;opacity:1}
+#composer :is(#send,#stop)[hidden] {display:none!important}
+#composer :is(#send,#stop)::before,#composer :is(#send,#stop)::after {display:none}
+#composer #send:disabled {background:var(--divider);color:var(--text-3)}
+#composer :is(#send,#stop) svg {width:20px;height:20px}
+#composer #queue-steer-now {padding:4px 9px;min-height:32px;font-size:13px}
+@media(max-width:380px){#composer #agents-toggle.grouped #ens-members{display:none}}
+#chat-menu {background:var(--sheet-bg);color:var(--text);padding:14px 18px 20px;width:min(100%,460px);max-height:88dvh;overflow:auto;box-sizing:border-box}
+#chat-menu[open] {display:block}
+#chat-menu h2 {font:normal 24px var(--paper)}
+#ens-switch {display:flex;background:var(--sidebar);padding:4px;margin:12px 0;border-radius:16px}
+#ens-switch button {flex:1;border:0;border-radius:13px;min-height:44px;font-size:15px;color:var(--text-2);background:none}
+#ens-switch [aria-pressed=true] {background:var(--surface);color:var(--rust);box-shadow:0 1px 4px #0001;font-weight:600}
+#chat-menu #ens-nav {display:grid;grid-template-columns:minmax(0,1fr);padding:0 0 7px;gap:1px}
+#chat-menu #ens-nav button {justify-content:flex-start;font-size:16px;font-weight:450;color:var(--text);max-width:none;gap:14px;min-height:46px;padding:9px 8px}
+#chat-menu #ens-nav button:active,#ens-tools button:active {background:var(--tint)}
+#chat-menu #ens-nav button span {font-size:14px;color:var(--text-3);margin-left:auto}
+#chat-menu #ens-nav #ens-progress {font-size:14px;color:var(--rust);padding-left:40px}
+#chat-menu #ens-nav svg {display:block;width:19px;height:19px;color:var(--text-2)}
+#chat-menu #ens-mode:after {display:none}
+#ens-advanced summary {font-size:15px;color:var(--text-2);padding:15px 8px;cursor:pointer}
+#ens-advanced #ens-tools {display:grid;grid-template-columns:1fr 1fr;background:none;gap:6px}
+#ens-advanced #ens-tools button {min-height:44px;background:var(--surface);font-size:14px}
+#ens-advanced #ens-tools button:disabled {opacity:.5}
+
+#composer #agents-avatars .agent-avatar + .agent-avatar {margin-left:3px}
+#composer #agents-avatars .agent-avatar {box-shadow:none}
+#composer #stop {background:var(--text);color:var(--bg)}
+.message-actions .message-fork:disabled,.message-actions:has(>.message-fork:only-child:disabled) {display:none}
+#ens-advanced #suggestions {gap:6px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+#ens-advanced #suggestions button {min-height:38px;white-space:normal}
+#chat-menu #ens-workflow svg {stroke:none;fill:currentColor}
+@media(max-width:355px){#composer:has(#stop:not([hidden])):has(#send:not([hidden])) #agents-avatars{display:none}
+#composer:has(#stop:not([hidden])):has(#send:not([hidden])) #ens-members{display:block;font-size:12px}}
+
+#chat-menu .ens-access {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 8px;border-bottom:1px solid var(--divider);font-size:16px;cursor:pointer}
+#ens-access-note {display:block;color:var(--text-2);font-size:13px;line-height:1.4;margin-top:3px}
+#ens-access {appearance:none;flex:none;display:block;width:46px;height:28px;padding:3px;margin:0;border:0;border-radius:20px;background:var(--text-3);cursor:pointer}
+#ens-access:checked {background:var(--solid)}
+#ens-access:before {content:'';display:block;background:white;width:22px;height:22px;border-radius:50%}
+#ens-access:checked:before {transform:translateX(18px)}
+#ens-access:disabled {opacity:.6}
+
+/* A transparent technical drawing often uses black strokes. */
+img[src^="data:image/svg+xml;base64,"] { background: white; }
+.output-link { overflow-wrap: anywhere; text-align: start; }

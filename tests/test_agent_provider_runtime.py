@@ -61,11 +61,31 @@ class RoomProviderRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.supports_auto_review('claude', help_text.replace(', auto', '')))
         self.assertFalse(runtime.supports_auto_review('claude', '--model auto'))
 
+    def test_full_access_adds_web_fetch_and_mobile_tools(self):
+        config = {'mode': 'write', 'approvalMode': 'allow-all'}
+        args = runtime.arguments('claude', '/bin/claude', config)
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch,WebFetch')
+        self.assertEqual(args[args.index('--allowedTools') + 1], 'WebSearch,WebFetch')
+        self.assertIn('mcp__mobile__*', args)
+        with tempfile.TemporaryDirectory() as root, patch.object(runtime, 'write_json') as write, patch.object(Path, 'mkdir'), patch.object(Path, 'write_text') as agent:
+            runtime.configure('agy', config, {'HOME': root})
+            self.assertIn('tools: [search_web, read_url_content]', agent.call_args.args[0])
+            settings = write.call_args_list[1].args[1]
+            self.assertIn('mcp(mobile/*)', settings['permissions']['allow'])
+            self.assertIn('read_url(*)', settings['permissions']['allow'])
+            self.assertNotIn('read_url(*)', settings['permissions']['deny'])
+
+    def test_chat_allows_only_web_search(self):
+        args = runtime.arguments('claude', '/bin/claude', {'mode': 'chat'})
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
+        self.assertEqual(args[args.index('--allowedTools') + 1], 'WebSearch')
+        self.assertNotIn('mcp__mobile__*', args)
+
     def test_claude_auto_review_does_not_bypass_the_native_mcp_classifier(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'write', 'approvalMode': 'auto-review'})
         self.assertEqual(args[args.index('--permission-mode') + 1], 'auto')
         self.assertNotIn('--allowedTools', args)
-        self.assertEqual(args[args.index('--tools') + 1], '')
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
         self.assertIn('--strict-mcp-config', args)
         self.assertNotIn('--dangerously-skip-permissions', args)
 
@@ -115,6 +135,28 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
             for pipe in [process.stdin, process.stdout, process.stderr]:
                 pipe.close()
 
+    def test_existing_agy_skips_installer_and_does_not_claim_sign_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / '.local/bin/agy'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'original')
+            with patch.object(sys,'argv',['runtime','agy','install']), patch.object(runtime,'environment',return_value={'HOME':directory}), patch.object(runtime,'capture',return_value=(0,'','--conversation --input-format --output-format')), patch.object(runtime,'download_installer') as download, patch.object(runtime,'emit') as emit:
+                with self.assertRaises(SystemExit) as result:
+                    runtime.main()
+                self.assertEqual(result.exception.code,0)
+                download.assert_not_called()
+                self.assertEqual(emit.call_args.kwargs['kind'],'output')
+                self.assertEqual(binary.read_bytes(),b'original')
+
+    def test_invalid_agy_repair_keeps_existing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'agy'
+            binary.write_bytes(b'original')
+            with patch.object(runtime,'usable_agy',return_value=False), patch.object(runtime,'download_installer'), patch.object(runtime,'terminal',return_value=0):
+                with self.assertRaises(RuntimeError):
+                    runtime.install_existing_agy(binary,'install.sh','url',{})
+                self.assertEqual(binary.read_bytes(),b'original')
+
     def test_agy_installer_does_not_receive_unsupported_shell_bootstrap_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             installer = Path(directory) / 'official-install.sh'
@@ -158,7 +200,7 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
     def test_claude_persists_and_resumes_specific_session_with_only_gated_mcp(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'write', 'sessionId': 'session-1', 'model': 'actual', 'effort': 'high'})
         self.assertEqual(args[args.index('--resume') + 1], 'session-1')
-        self.assertEqual(args[args.index('--tools') + 1], '')
+        self.assertEqual(args[args.index('--tools') + 1], 'WebSearch')
         self.assertEqual(args[args.index('--permission-mode') + 1], 'dontAsk')
         self.assertNotIn('--no-session-persistence', args)
         self.assertNotIn('--dangerously-skip-permissions', args)
@@ -198,10 +240,12 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
 
     def test_agy_usage_is_empty_when_signed_out_and_ignores_other_lines(self):
         self.assertEqual(runtime.agy_status(1, 'Authentication required. Please sign in.\n', ''), (False, []))
+        self.assertEqual(runtime.agy_status(0, 'Welcome to Antigravity! Choose an account', ''), (None, []))
+        self.assertEqual(runtime.agy_status(0, 'Fetching usage...', ''), (None, []))
         self.assertEqual(runtime.parse_agy_usage('Remaining credits: lots\nnot a usage row\n'), [])
 
     def test_agy_failures_that_say_nothing_about_the_account_are_not_a_sign_out(self):
-        for code, out, err in [(124, '', '시간 초과'), (-9, '', ''), (1, '', 'boom'), (0, '  \n', ''),
+        for code, out, err in [(124, '', 'timed out'), (-9, '', ''), (1, '', 'boom'), (0, '  \n', ''),
                                (1, '', 'Could not sign in: network unreachable'), (1, '', 'connect ETIMEDOUT'),
                                (1, '', 'Could not sign in: service unavailable')]:
             self.assertEqual(runtime.agy_status(code, out, err), (None, []), (code, out, err))
@@ -216,12 +260,12 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
             return runtime.probe(provider, binary.name, {})
 
     def test_a_slow_cli_is_unverified_rather_than_signed_out_or_outdated(self):
-        slow = (124, '', '시간 초과')
+        slow = (124, '', 'timed out')
         cases = [('claude', {'auth': slow}), ('agy', {'-p': slow}), ('claude', {'--version': slow}), ('agy', {'--help': slow})]
         for provider, answers in cases:
             result = self.probe_with(provider, answers)
             self.assertEqual((result['state'], result['auth']), ('unverified', 'unknown'), (provider, answers))
-            self.assertIn('시간 초과', ''.join(step['error'] for step in result['steps']))
+            self.assertIn('timed out', ''.join(step['error'] for step in result['steps']))
 
     def test_only_the_cli_itself_can_report_a_claude_sign_out(self):
         for answer, state in [((1, json.dumps({'loggedIn': False}), ''), 'login_required'), ((0, json.dumps({'loggedIn': True}), ''), 'ready'),

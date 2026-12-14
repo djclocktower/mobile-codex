@@ -25,7 +25,7 @@ misc.xml
 deploymentTargetDropDown.xml
 render.experimental.xml
 
-# Local design sources and distributable outputs; runtime icons live in app/src/main/assets/web/chat-icons/.
+# Local design sources and distributable outputs.
 /sheet/
 /artifacts/
 

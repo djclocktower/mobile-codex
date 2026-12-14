@@ -19,22 +19,22 @@ const snapshot = {
  models:[{id:'gpt-example',model:'gpt-example',displayName:'Default model',isDefault:true,serviceTiers:[{id:'priority',name:'Fast'}],supportedReasoningEfforts:[{reasoningEffort:'medium',description:'Medium'}]}],
  messages:[{id:'u',role:'user',text:'Help me organize this project.',createdAt:1790670840000},{id:'a',role:'assistant',text:'I reviewed the project files. Here is a clear place to start.\n\n- Keep the source files in `src/`.\n- Put setup instructions in `README.md`.\n- Review the changes before running the app.\n\n```js\nconst greeting = "Hello, mobile";\nconsole.log(greeting);\n```\n\nWhat would you like to work on first?'}]
 };
-async function open(browser, width, height, theme='light', language='en', extra={}, initialSnapshot=snapshot) {
+async function open(browser, width, height, theme='light', extra={}, initialSnapshot=snapshot) {
  const context = await browser.newContext({viewport:{width,height},deviceScaleFactor:1,colorScheme:theme,...extra});
  const page = await context.newPage(), errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*', route=>{
   const url=new URL(route.request().url());
   if(url.origin!=='https://appassets.androidplatform.net') return route.abort();
-  const file=require('./icon_asset.cjs').iconAsset(web,url.pathname);
+  const file=path.resolve(web,'.'+url.pathname);
   if(!file.startsWith(web+path.sep)||!fs.existsSync(file)) return route.fulfill({status:404,body:''});
   return route.fulfill({path:file});
  });
- await page.addInitScript(({snapshot,theme,language})=>{
-  localStorage.setItem('chat-icons','off');localStorage.setItem('theme',theme);
+ await page.addInitScript(({snapshot,theme})=>{
+  localStorage.setItem('theme',theme);
   window.fixtureSnapshot=snapshot;
   window.fixtureCalls=[];
-  window.Native={locale:()=>JSON.stringify({choice:language,systemLanguage:language}),postMessage(raw){
+  window.Native={postMessage(raw){
    const m=JSON.parse(raw);let result={};
    window.fixtureCalls.push(m);
    if(m.action==='state') result=window.fixtureSnapshot;
@@ -48,10 +48,10 @@ async function open(browser, width, height, theme='light', language='en', extra=
    }
    setTimeout(()=>window.mobileCodexEvent('response',{id:m.id,result}),0);
   }};
- }, {snapshot:initialSnapshot,theme,language});
+ }, {snapshot:initialSnapshot,theme});
  await page.goto('https://appassets.androidplatform.net/index.html');
  await page.waitForFunction(()=>document.querySelector('#header-project')?.textContent==='Very long project display name that keeps its menu visible');
- await page.locator('#prompt').fill(language==='ko'?'다음으로 어떤 작업을 하면 될까요?':'What should we work on next?');
+ await page.locator('#prompt').fill('What should we work on next?');
  await page.locator('#prompt').blur();
  return {context,page,errors};
 }
@@ -110,10 +110,10 @@ async function checkLongMessageClearance(page,width,height) {
  await page.waitForFunction(()=>document.querySelectorAll('#messages article').length===100);
  return checkFirstMessageBelowHeader(page,`long conversation ${width}×${height}`);
 }
-async function checkLazyHistory(browser,width=393,height=852,theme='light',language='ko',keyboard=false) {
+async function checkLazyHistory(browser,width=393,height=852,theme='light',keyboard=false) {
  const all=Array.from({length:120},(_,i)=>({id:'history-'+i,role:i%2?'assistant':'user',text:'History message '+i+'\nSecond line of message.',...(i%2?{}:{createdAt:1790670840000+i*60000})}));
  const initial={...snapshot,messages:all.slice(-40),messageHistory:{beforeId:'history-80',hasMore:true,total:120},historyFixture:all};
- const {context,page,errors}=await open(browser,width,height,theme,language,{},initial);
+ const {context,page,errors}=await open(browser,width,height,theme,{},initial);
  try {
   if(keyboard) await page.evaluate(()=>window.mobileCodexEvent('viewport',{keyboardVisible:true}));
   assert.equal(await page.locator('#messages article').count(),40);
@@ -156,7 +156,7 @@ async function checkLazyHistory(browser,width=393,height=852,theme='light',langu
   await page.evaluate(()=>{document.getElementById('chat-scroll').scrollTop=0;});await page.waitForTimeout(100);
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(call=>call.action==='chat.history').length),2);
   assert.deepEqual(errors,[],'Lazy history browser errors');
-  await page.screenshot({path:path.join(output,`lazy-history-${width}-${height}-${theme}-${language}${keyboard?'-keyboard':''}.png`)});
+  await page.screenshot({path:path.join(output,`lazy-history-${width}-${height}-${theme}${keyboard?'-keyboard':''}.png`)});
  } catch (error) {
   await page.screenshot({path:path.join(output,`lazy-history-failure-${width}-${height}${keyboard?'-keyboard':''}.png`)});
   throw error;
@@ -347,7 +347,7 @@ async function checkModeSwitch(page,width,theme) {
  await page.locator('#toggle-history').click();
  await page.screenshot({path:path.join(output,`codex-sidebar-${width}-${theme}.png`)});
 }
-async function checkLinuxSettings(page,width,theme,language) {
+async function checkLinuxSettings(page,width,theme) {
  await ensureSidebarOpen(page);
  await page.locator('#settings').click();
  await page.locator('[data-settings-tab="tools"]').click();
@@ -365,7 +365,7 @@ async function checkLinuxSettings(page,width,theme,language) {
  await page.evaluate(info=>window.mobileCodexEvent('linux.changed',{...info,installed:true,state:'ready'}),snapshot.linux);
  await page.locator('#linux-enabled').scrollIntoViewIfNeeded();
  assert.equal(await page.locator('#linux-enabled').isChecked(),false,'Finishing installation must not enable Linux automatically');
- await page.screenshot({path:path.join(output,`linux-settings-${width}-${theme}-${language}.png`)});
+ await page.screenshot({path:path.join(output,`linux-settings-${width}-${theme}.png`)});
  await closeDialog(page,'settings-dialog');
  await closeSidebar(page);
 }
@@ -373,9 +373,9 @@ async function checkLinuxSettings(page,width,theme,language) {
  const browser=await chromium.launch({headless:true,executablePath:process.env.MOBILE_CODEX_BROWSER_EXECUTABLE||undefined,args:['--no-sandbox','--disable-dev-shm-usage']});
  const results=[];
  try {
-  for(const [width,height,theme,language,keyboard] of [[320,720,'light','en',false],[393,852,'light','ko',false],[800,1100,'light','en',false],[1280,900,'dark','en',false],[393,430,'light','ko',true]]) await checkLazyHistory(browser,width,height,theme,language,keyboard);
-  for(const [width,height,theme,language] of [[320,720,'light','en'],[393,852,'light','ko'],[393,852,'dark','en'],[800,1100,'light','en'],[1280,900,'dark','en']]){
-   const {context,page,errors}=await open(browser,width,height,theme,language);
+  for(const [width,height,theme,keyboard] of [[320,720,'light',false],[393,852,'light',false],[800,1100,'light',false],[1280,900,'dark',false],[393,430,'light',true]]) await checkLazyHistory(browser,width,height,theme,keyboard);
+  for(const [width,height,theme] of [[320,720,'light'],[393,852,'light'],[393,852,'dark'],[800,1100,'light'],[1280,900,'dark']]){
+   const {context,page,errors}=await open(browser,width,height,theme);
    const shortHeader=await checkFirstMessageBelowHeader(page,`short conversation ${width}×${height}`);
    const longHeader=await checkLongMessageClearance(page,width,height);
    await checkCompactComposer(page);
@@ -386,8 +386,8 @@ async function checkLinuxSettings(page,width,theme,language) {
    await page.locator('#prompt').focus();await page.locator('#fast-mode').click();
    assert.equal(await page.locator('#fast-mode').getAttribute('aria-pressed'),'true');
    assert.equal(await page.evaluate(()=>fixtureCalls.filter(call=>call.action==='chat.send').length),sendsBeforeFast,'Fast toggle never sends a request by itself');
-   const result={width,height,theme,language,layout,sidebar,fixedSidebar,shortHeader,longHeader};results.push(result);
-   await page.screenshot({path:path.join(output,`chat-${width}-${theme}-${language}.png`)});
+   const result={width,height,theme,layout,sidebar,fixedSidebar,shortHeader,longHeader};results.push(result);
+   await page.screenshot({path:path.join(output,`chat-${width}-${theme}.png`)});
    await page.locator('#files-toggle').click();
    const fileHeader=await page.locator('#file-panel .panel-head').boundingBox();
    const header=await page.locator('.topbar').boundingBox();
@@ -395,13 +395,13 @@ async function checkLinuxSettings(page,width,theme,language) {
    if(width>760)await checkComposer(page);
    await page.locator('#file-close').click();
    if(width<=393)await checkModeSwitch(page,width,theme);
-   if(width<=393)await checkLinuxSettings(page,width,theme,language);
+   if(width<=393)await checkLinuxSettings(page,width,theme);
    if(width===393){
     // Exercise the actual user path into Settings, then drag its handle.
     await ensureSidebarOpen(page);await page.locator('#settings').click();
     await page.locator('#settings-dialog').waitFor({state:'visible'});await page.waitForTimeout(220);
     const sheet=await page.locator('#settings-dialog').boundingBox();assert.ok(sheet.y>=0&&sheet.y+sheet.height<=height+1,'Sheet clipped');
-    await page.screenshot({path:path.join(output,`settings-${theme}-${language}.png`)});
+    await page.screenshot({path:path.join(output,`settings-${theme}.png`)});
     const grip=await page.locator('#settings-dialog .sheet-grip').boundingBox();
     await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2+150,{steps:8});await page.mouse.up();
     await page.waitForFunction(()=>!document.getElementById('settings-dialog').open);
@@ -418,19 +418,19 @@ async function checkLinuxSettings(page,width,theme,language) {
     assert.ok(keyboardControls.folder.width>=120,'Keyboard composer folder label has no meaningful space');
     assert.ok(keyboardControls.options.width>=100,'Keyboard composer model control is too narrow');
     assert.ok(keyboardControls.folderText.trim().length>=3,'Keyboard composer folder label is empty');
-    await page.screenshot({path:path.join(output,`keyboard-${theme}-${language}.png`)});
+    await page.screenshot({path:path.join(output,`keyboard-${theme}.png`)});
    }
    assert.deepEqual(errors,[],'Browser errors');await context.close();
   }
-  for(const [width,height,theme,language] of [[393,852,'light','ko'],[1280,900,'dark','en']]) {
-   const {context,page,errors}=await open(browser,width,height,theme,language,{}, {...snapshot,messages:[],sessions:[]});
+  for(const [width,height,theme] of [[393,852,'light'],[1280,900,'dark']]) {
+   const {context,page,errors}=await open(browser,width,height,theme,{}, {...snapshot,messages:[],sessions:[]});
    await page.locator('#prompt').fill('');await page.locator('#prompt').blur();
    assert.equal(await page.locator('#welcome').isVisible(),true,'Empty conversation shows the start screen');
    assert.equal(await page.locator('#suggestions button:visible').count(),3,'Three starting actions remain visible');
-   await page.screenshot({path:path.join(output,`welcome-${width}-${theme}-${language}.png`)});
+   await page.screenshot({path:path.join(output,`welcome-${width}-${theme}.png`)});
    assert.deepEqual(errors,[],'Start screen browser errors');await context.close();
   }
-  const {context,page}=await open(browser,393,852,'light','en',{reducedMotion:'reduce'});
+  const {context,page}=await open(browser,393,852,'light',{reducedMotion:'reduce'});
   await page.locator('#prompt').focus();
   await page.waitForFunction(()=>document.getElementById('composer')?.classList.contains('composer-expanded'));
   await page.locator('#composer-options').click();
@@ -439,6 +439,6 @@ async function checkLinuxSettings(page,width,theme,language) {
   await page.screenshot({path:path.join(output,'options-reduced-motion.png')});await context.close();
   const sourceGitDiffHash=crypto.createHash('sha256').update(execFileSync('git',['diff','--no-ext-diff'],{cwd:root,encoding:'utf8'})).digest('hex');
   fs.writeFileSync(path.join(output,'layout-results.json'),JSON.stringify({sourceTimestamp:new Date().toISOString(),sourceGitDiffHash,viewports:results,assertions:'composer bounds, Chat and Codex round-trip with distinct sidebars, fixed sidebar identity and footer with a long navigation list, 44px targets, tools/settings/account reachability, settings visibility, file panel, keyboard resize, reduced motion'},null,2));
-  console.log('Browser layouts passed: 320/393/800/1280px, light/dark, English/Korean, fixed sidebar footer under long-list and keyboard viewport, sheet drag and reduced motion.');
+  console.log('Browser layouts passed: 320/393/800/1280px, light/dark, fixed sidebar footer under long-list and keyboard viewport, sheet drag and reduced motion.');
  } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

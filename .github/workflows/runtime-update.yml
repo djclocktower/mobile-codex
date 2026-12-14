@@ -40,7 +40,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
-          git add -A tools/runtime-lock.json README.md README.ko.md THIRD_PARTY_NOTICES.md app/src/main/assets
+          git add -A tools/runtime-lock.json README.md THIRD_PARTY_NOTICES.md app/src/main/assets
           git commit -m "chore: update Codex Android runtime to $VERSION"
           git push origin "$branch"
           body=$(printf '%s\n' \

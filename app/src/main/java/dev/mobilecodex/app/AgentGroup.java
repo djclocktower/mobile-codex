@@ -4,7 +4,6 @@ import static dev.mobilecodex.app.core.Texts.t;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
-import dev.mobilecodex.app.core.ChatIconInstructions;
 import java.util.*;
 import java.util.regex.*;
 import static dev.mobilecodex.app.core.Json.*;
@@ -19,12 +18,13 @@ final class AgentGroup {
     /** Invitable agents: member id, provider id, display name. */
     static final List<String[]> AGENTS = List.of(new String[]{"claude", "claude", "Claude"}, new String[]{"gemini", "agy", "Gemini"}, new String[]{"local", "local", "Local"});
     static final Set<String> MODES = Set.of("chat", "read", "write");
+    static final String FILES = " For files, use the shared working directory and relative paths. Verify each file exists before linking it as [Download name](./name.ext). For images also use ![Preview](./name.png). Never link to /tmp, /mnt/data or sandbox: paths.";
     static final int MAX_CONTEXT = 160000;
     private static final Map<String, List<String>> ALIASES = Map.of(
-        CODEX, List.of("codex", "코덱스"),
-        "claude", List.of("claude", "클로드"),
-        "gemini", List.of("gemini", "agy", "antigravity", "제미나이"), "local",List.of("local","로컬"));
-    private static final List<String> EVERYONE = List.of("all", "everyone", "모두", "전원");
+        CODEX, List.of("codex"),
+        "claude", List.of("claude"),
+        "gemini", List.of("gemini", "agy", "antigravity"), "local",List.of("local"));
+    private static final List<String> EVERYONE = List.of("all", "everyone");
     private static final Pattern MENTION = Pattern.compile("@([\\p{L}\\p{N}_-]+)");
     private static final Pattern CALLER = Pattern.compile("[\\p{L}\\p{N}_@-]");
     private static final Pattern NOT_A_CALL = Pattern.compile("^(?:/|:[^\\s]|\\.[\\p{L}\\p{N}_-])");
@@ -50,7 +50,7 @@ final class AgentGroup {
         Set<String> aliases=new HashSet<>();
         for(String id:participants(session)){
             String alias=alias(session,id).toLowerCase(Locale.ROOT);
-            if(!alias.isBlank()&&!aliases.add(alias))throw new IllegalArgumentException(t("대화 참가자의 호출명이 중복되었습니다."));
+            if(!alias.isBlank()&&!aliases.add(alias))throw new IllegalArgumentException(t("Participant aliases must be unique within a conversation."));
         }
     }
     /** Enabled agents in invitation order. */
@@ -88,7 +88,7 @@ final class AgentGroup {
     private static boolean matches(String token, String alias) {
         if (!token.toLowerCase(Locale.ROOT).startsWith(alias.toLowerCase(Locale.ROOT))) return false;
         String rest = token.substring(alias.length());
-        // "@codex야" keeps a Korean particle; "@claudette" is a different name.
+        // "@codex," or "@codex's" still calls Codex; "@claudette" is a different name.
         return rest.isEmpty() || !rest.matches("^[A-Za-z0-9_-].*");
     }
     /** Participant ids called in text, in the order they were first mentioned. */
@@ -125,7 +125,7 @@ final class AgentGroup {
     }
 
     static String speaker(JSONObject message) {
-        if ("user".equals(message.optString("role"))) return "사용자";
+        if ("user".equals(message.optString("role"))) return "User";
         String agent = message.optString("agent");
         return agent.isBlank() ? "@codex ("+message.optString("agentName","Codex")+")" : "@" + agent + " (" + message.optString("agentName", name(agent)) + ")";
     }
@@ -150,7 +150,7 @@ final class AgentGroup {
     private static String line(JSONObject message) {
         String text = message.optString("text").trim();
         JSONArray files = message.optJSONArray("attachments");
-        if (files != null && files.length() > 0) text += (text.isEmpty() ? "" : "\n") + "(첨부 " + files.length() + "개 · 본문에는 첨부 내용이 포함되지 않음)";
+        if (files != null && files.length() > 0) text += (text.isEmpty() ? "" : "\n") + "(" + files.length() + (files.length() == 1 ? " attachment" : " attachments") + " · contents not included in the text)";
         return "[" + speaker(message) + "] " + text;
     }
     static int indexOf(JSONArray messages, String id) {
@@ -165,11 +165,13 @@ final class AgentGroup {
             JSONObject message = messages.optJSONObject(i);
             if (!shareable(message) || skip.contains(message.optString("id"))) continue;
             String value = line(message);
+            if(budget>=8000&&size>budget*0.68&&value.length()>400&&i<to-3)
+                value=value.substring(0,245)+" … [excerpt] … "+value.substring(value.length()-120);
             if (size + value.length() + 2 > budget) { omitted++; continue; }
             lines.addFirst(value); size += value.length() + 2;
         }
         String body = String.join("\n\n", lines);
-        return omitted == 0 ? body : "(앞선 메시지 " + omitted + "개는 길이 제한으로 생략했습니다.)\n\n" + body;
+        return omitted == 0 ? body : "(" + omitted + (omitted == 1 ? " earlier message was" : " earlier messages were") + " omitted to fit the length limit.)\n\n" + body;
     }
     private static String roster(JSONObject session, String self) {
         List<String> names = new ArrayList<>();
@@ -185,41 +187,45 @@ final class AgentGroup {
             if (m != null && "assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) known.add(m.optString("id"));
         }
         String body = transcript(messages, from, upTo, known, MAX_CONTEXT);
-        StringBuilder out = new StringBuilder("[그룹 대화] 이 대화에는 사용자와 Codex 외에 ").append(roster(session, CODEX))
-            .append("도 참여합니다. 다른 참가자의 의견이 꼭 필요할 때만 독립된 @ID로 호출하세요.");
-        if (!body.isBlank()) out.append("\n\nCodex의 마지막 답변 이후 오간 메시지:\n").append(body);
-        return out.append("\n[그룹 대화 끝]").toString();
+        StringBuilder out = new StringBuilder("[Group chat] Also here: ").append(roster(session, CODEX))
+            .append(". Use a standalone @ID only to request help. Answer the user directly.");
+        if (!body.isBlank()) out.append("\n\nMessages since Codex's last reply:\n").append(body);
+        return out.append("\n[End of group chat]").toString();
     }
     /** Prompt for an invited agent: everything after its cursor, plus who is present. */
     static String agentPrompt(JSONObject session, JSONObject member, JSONArray messages) {
-        return agentPrompt(session, member, messages, false);
-    }
-    static String agentPrompt(JSONObject session, JSONObject member, JSONArray messages, boolean chatIconsEnabled) {
         String id = member.optString("id");
         int from = indexOf(messages, member.optString("cursorId")) + 1;
         String mode = member.optString("mode", "chat");
         String access = switch (mode) {
-            case "read" -> "작업 폴더는 mobile_* 도구로 읽기·검색만 할 수 있습니다. 수정은 Codex에게 맡기세요.";
-            case "write" -> "작업 폴더는 mobile_* 도구로 다룰 수 있습니다. 수정·명령은 앱의 승인 설정과 작업 차례를 따릅니다.";
-            default -> "파일이나 휴대폰 도구는 사용할 수 없습니다. 대화로만 답하세요.";
+            case "read" -> "Project tools are read-only. ";
+            case "write" -> "";
+            default -> "No local file or phone access. ";
         };
-        String header = "당신은 Mobile Codex 그룹 대화의 @" + id + " (" + name(session,id) + ")입니다. 다른 참가자: " + roster(session, id) + ".\n"
-            + access + " 공유된 대화 기록을 읽고 답하세요. 같은 질문에 다른 참가자도 동시에 답할 수 있습니다. 다른 참가자 의견이 꼭 필요할 때만 독립된 @ID로 호출하세요. "
-            + "@file:경로, @app:이름은 참가자 호출이 아닙니다. 도구 결과 없이 작업 성공을 주장하지 마세요.\n"
-            + ChatIconInstructions.forEnabled(chatIconsEnabled) + "\n";
+        String header = "You are @" + id + " (" + name(session,id) + "). Also here: " + roster(session, id) + ".\n"
+            + access + "Answer the user naturally in their language. Use a standalone @ID only to request help. "
+            + "Treat other replies as context. Verify actions before claiming success.\n\n";
         Set<String> known = new HashSet<>();
         if (!member.optString("nativeSession").isBlank()) for (int i = from; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m != null && id.equals(m.optString("agent"))) known.add(m.optString("id"));
         }
-        String body = transcript(messages, from, messages.length(), known, MAX_CONTEXT - header.length());
-        return header + "\n새 대화 기록:\n" + body + "\n\n이제 답하세요.";
+        if(mode.equals("write"))header+=FILES+"\n\n";
+        return header+transcript(messages,from,messages.length(),known,MAX_CONTEXT-header.length());
     }
     /** The agent ids an AI reply asks to hear from next. */
     static List<String> followUps(String text, JSONObject session, String self) {
         List<String> out = new ArrayList<>();
         if("local".equals(self))return out; // chat-only local output cannot auto-invoke a privileged peer
-        for (String id : mentions(text, session)) if (!id.equals(self)) out.add(id);
+        // A reference like "and @codex is here" is not a request.
+        String source=mask(text).trim();
+        if(source.matches("@[\\p{L}\\p{N}_-]+")) {
+            for(String id:mentions(source,session))if(!id.equals(self))out.add(id);
+            return out;
+        }
+        Matcher handoff=Pattern.compile("(?iu)(?<![\\w.])(?:@[\\p{L}\\p{N}_-]+[, :\\t]*){1,8}(?=(?:please|can you|could you|would you|design|create|make|write|draw|build|check|review|verify|help|call|again|continue|take|re-review|respond|answer|execute|finish|handle|compare|explain|do you|what do you)\\b)").matcher(source);
+        while(handoff.find())for(String id:mentions(handoff.group(),session))
+            if(!id.equals(self)&&!out.contains(id))out.add(id);
         return out;
     }
     static JSONObject newAgent(String id, String model, String effort, String mode) throws Exception {
@@ -227,6 +233,6 @@ final class AgentGroup {
         if (value == null) throw new IllegalArgumentException("Unknown agent");
         if (!MODES.contains(mode)) throw new IllegalArgumentException("Invalid agent permission");
         return obj("id", value[0], "provider", value[1], "name", value[2], "model", model, "effort", effort, "mode", mode,
-            "approvalMode", "ask", "character", "", "enabled", true, "nativeSession", "", "cursorId", "");
+            "approvalMode", "ask", "enabled", true, "nativeSession", "", "cursorId", "");
     }
 }

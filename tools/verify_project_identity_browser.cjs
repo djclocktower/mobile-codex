@@ -16,11 +16,11 @@ fs.mkdirSync(output, {recursive:true});
    await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://appassets.androidplatform.net') return route.abort();
-    const file = require('./icon_asset.cjs').iconAsset(web,url.pathname);
+    const file = path.resolve(web,'.'+url.pathname);
     return file.startsWith(web + path.sep) && fs.existsSync(file) ? route.fulfill({path:file}) : route.fulfill({status:404,body:''});
    });
    await page.addInitScript(() => {
-    localStorage.setItem('chat-icons','off');
+    
     const binding = (key, name) => ({key,name,uri:'content://provider/tree/' + 'long-folder-'.repeat(15) + key,available:true,hasLocalFolder:true});
     window.testState = {ready:false,account:{},authState:'unknown',models:[],busy:false,threadId:'ta',messages:[],
      workspace:{key:'a',selected:true,name:'Shared project',available:true},
@@ -28,7 +28,7 @@ fs.mkdirSync(output, {recursive:true});
       {key:'b',projectId:'pb',name:'Shared project with a long name for narrow screens',available:true,workspaceKeys:['b'],bindings:[binding('b','Folder B')]}],
      sessions:[{id:'ta',workspaceKey:'a',title:'A conversation'},{id:'tb',workspaceKey:'b',title:'B conversation'}]};
     window.testCalls=[];
-    window.Native={locale:()=>JSON.stringify({choice:'en',systemLanguage:'en'}),postMessage(raw) {
+    window.Native={postMessage(raw) {
      const m=JSON.parse(raw); window.testCalls.push(m);
      setTimeout(() => {
       let result={};
