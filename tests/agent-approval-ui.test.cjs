@@ -44,12 +44,12 @@ test('a refused participant model change is reported instead of silently snappin
   agentProviders:[{id:'agy',state:'ready',models:[{id:'gemini-4-helium',efforts:[]},{id:'gemini-4-neon',efforts:[]}]}]};
  w.eval(fs.readFileSync(path.join(root,'agents-ui.js'),'utf8'));
  w.MobileCodexAgents.init({getState:()=>state,toast:message=>toasts.push(message),
-  call:async()=>{throw new Error('에이전트가 답하는 중에는 참가자를 바꿀 수 없습니다. 먼저 중지해 주세요.');},
-  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},getCharacters:()=>({packs:[]}),closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
+  call:async()=>{throw new Error('Participants cannot be changed while an agent is answering. Stop it first.');},
+  agentAvatar:(id,name)=>{const avatar=w.document.createElement('span');avatar.textContent=name;return avatar;},closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
  d.querySelector('#agents-toggle').click();
  d.querySelector('.agent-card[data-agent=gemini] .agent-row').click();
- const model=d.querySelector('select[aria-label="Gemini 모델"]');
+ const model=d.querySelector('select[aria-label="Gemini Model"]');
  model.value='gemini-4-neon';model.dispatchEvent(new w.Event('change'));await tick();await tick();
- assert.deepEqual(toasts,['에이전트가 답하는 중에는 참가자를 바꿀 수 없습니다. 먼저 중지해 주세요.']);
- assert.equal(d.querySelector('select[aria-label="Gemini 모델"]').value,'gemini-4-helium','the select shows the model that is really saved');
+ assert.deepEqual(toasts,['Participants cannot be changed while an agent is answering. Stop it first.']);
+ assert.equal(d.querySelector('select[aria-label="Gemini Model"]').value,'gemini-4-helium','the select shows the model that is really saved');
 });
