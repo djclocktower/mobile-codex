@@ -441,7 +441,25 @@ def main():
             sys.exit(subprocess.call(arguments(args.provider, binary, config), env=env, **HIDDEN))
         os.execve(binary, arguments(args.provider, binary, config), env)
 
+def main_windows():
+    # The app reads UTF-8; Windows would otherwise write in the system's legacy code page.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8', errors='replace')
+    code = 0
+    try:
+        main()
+    except SystemExit as stop:
+        code = stop.code if isinstance(stop.code, int) else 1 if stop.code else 0
+    except Exception as error:
+        emit(kind='runtime-error', message=str(error)[:1000])
+        code = 1
+    sys.stdout.flush()
+    # A terminal's input reader may still be blocked on stdin, which a normal exit would wait on.
+    os._exit(code)
+
 if __name__ == '__main__':
+    if WINDOWS:
+        main_windows()
     try:
         main()
     except Exception as error:
