@@ -15,7 +15,7 @@ and open it. There is nothing else to install and no command to type:
 
 | System | File | What to do |
 | --- | --- | --- |
-| Windows 10/11 (64-bit) | `Ensemble-Windows.msi` | Double-click it. Ensemble appears in the Start menu and on the desktop. |
+| Windows 10/11 (64-bit) | `Ensemble-Windows.msi` | Double-click it. A short progress box appears, then Ensemble opens by itself. It is also in the Start menu and on the desktop. |
 | macOS | `Ensemble-macOS-<chip>.dmg` | Open it and drag Ensemble to Applications. |
 | Ubuntu/Debian | `Ensemble-Linux.deb` | Open it with the software installer. |
 

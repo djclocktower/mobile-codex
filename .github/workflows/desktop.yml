@@ -66,16 +66,19 @@ jobs:
             if (-not (Test-Path (Join-Path $app $file))) { throw "The installed app is missing $file" }
           }
           if (-not (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Ensemble.lnk')) { throw 'No Start menu entry' }
-          $running = Start-Process (Join-Path $app 'Ensemble.exe') -ArgumentList '--no-window', '--port', '47611', '--data-dir', "$env:RUNNER_TEMP\ensemble-data" -PassThru
-          $status = 0
-          foreach ($attempt in 1..30) {
+          # The installer opens the app when it finishes: it must be serving and showing its window.
+          $status = 0; $window = $null
+          foreach ($attempt in 1..45) {
             Start-Sleep -Seconds 2
-            try { $status = (Invoke-WebRequest http://127.0.0.1:47611/index.html -SkipHttpErrorCheck -TimeoutSec 5).StatusCode } catch { $status = 0 }
-            if ($status) { break }
+            try { $status = (Invoke-WebRequest http://127.0.0.1:47600/index.html -SkipHttpErrorCheck -TimeoutSec 5).StatusCode } catch { $status = 0 }
+            $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=http://127.0.0.1:47600*' } | Select-Object -First 1
+            if ($status -and $window) { break }
           }
-          Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'Ensemble.exe', 'msedge.exe', 'chrome.exe' } | ForEach-Object { "$($_.Name): $($_.CommandLine)" } | Select-Object -First 12
           # A stranger to the session is refused, which shows the installed app is serving.
-          if ($status -ne 403) { throw "The installed app did not answer (status $status)" }
+          if ($status -ne 403) { throw "The installed app did not start by itself (status $status)" }
+          if (-not $window) { throw 'The app started but did not open its window' }
+          Get-Process Ensemble -ErrorAction SilentlyContinue | Stop-Process -Force
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ensemble-pc-${{ matrix.name }}
