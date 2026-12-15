@@ -148,13 +148,13 @@ def probe(provider, binary, env):
     else:
         code, listing, _ = run('models')
         if code == 0:
-            # A progress line may be overwritten in place, leaving a model row after a carriage return.
-            for line in re.split(r'[\r\n]+', re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', listing)):
-                match = re.match(r'^\s*([a-z][a-z0-9._-]+)\s+(.+)$', line)
-                if match and SAFE.fullmatch(match[1]):
-                    # AGY encodes reasoning in model slugs. Preserve the exact
-                    # slug rather than offering unsupported per-model effort.
-                    models.append({'id': match[1], 'label': match[2].strip(), 'efforts': []})
+            models = parse_agy_models(listing)
+            if NATIVE:
+                # Kept beside the CLI's own files so a short menu can be compared with what the CLI printed.
+                try:
+                    (Path(env['HOME']) / 'models-listing.txt').write_text(listing, encoding='utf-8')
+                except (OSError, KeyError):
+                    pass
         authenticated, usage = agy_status(*run('-p', '/usage'))
     state, auth, reason = {True: ('ready', 'signed_in', ''),
                            False: ('login_required', 'signed_out', 'Tap Sign in to finish connecting the CLI account.'),
@@ -228,6 +228,31 @@ def claude_models(binary, env, timeout=45):
             except OSError:
                 pass
     return []
+
+AGY_MODEL_ID = re.compile(r'^[a-z][a-z0-9.]*(?:-[a-z0-9.]+)+$')
+
+def parse_agy_models(listing):
+    """Rows of `agy models`: a model slug, then its display name.
+
+    AGY encodes reasoning in model slugs, so the exact slug is kept rather than a per-model effort.
+    A row may carry a marker before the slug (a bullet, a lock, a "NEW" badge) and a progress line
+    may have been overwritten in place, leaving the first row after a carriage return."""
+    models, seen = [], set()
+    for line in re.split(r'[\r\n]+', re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', listing)):
+        match = re.match(r'^\s*([a-z][a-z0-9._-]+)\s+(.+)$', line)
+        slug, label = (match[1], match[2]) if match else ('', '')
+        if not match or not AGY_MODEL_ID.fullmatch(slug):
+            words = line.split()
+            # One marker word at most, and only before something shaped like a model slug.
+            if len(words) < 2 or not AGY_MODEL_ID.fullmatch(words[1]) or not re.search(r'\d', words[1]):
+                if not match:
+                    continue
+            else:
+                slug, label = words[1], ' '.join(words[2:]) or words[1]
+        if SAFE.fullmatch(slug) and slug not in seen:
+            seen.add(slug)
+            models.append({'id': slug, 'label': label.strip(), 'efforts': []})
+    return models
 
 def arguments(provider, binary, config):
     approval = config.get('approvalMode', 'ask')

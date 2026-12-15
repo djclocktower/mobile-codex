@@ -75,3 +75,19 @@ class NativeProviderRuntime(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+import importlib.util
+_spec = importlib.util.spec_from_file_location('room_runtime_rows', SOURCE / 'provider-runtime.py')
+runtime = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(runtime)
+
+
+class AgyModelRows(unittest.TestCase):
+    def test_rows_with_markers_and_an_overwritten_progress_line_are_read(self):
+        listing = ('⠋ Fetching available models...\r\x1b[2Kgemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n'
+                   'NEW gemini-4-neon-high   Gemini 4 Neon (High)\n* gemini-4-neon-low Gemini 4 Neon (Low)\n'
+                   'Available models:\nPlease sign-in to continue now\n')
+        self.assertEqual([(m['id'], m['label']) for m in runtime.parse_agy_models(listing)], [
+            ('gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'), ('gemini-4-neon-high', 'Gemini 4 Neon (High)'),
+            ('gemini-4-neon-low', 'Gemini 4 Neon (Low)')])
