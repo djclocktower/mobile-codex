@@ -140,6 +140,29 @@ public class DesktopLiveTest {
                 assertFalse(provider.toString(), List.of("missing", "unavailable", "unsupported", "unchecked").contains(provider.optString("state")));
                 assertFalse(provider.toString(), provider.optString("version").isEmpty());
             }
+            // A turn is a plain pipe conversation: whatever the account's state, the CLI must receive the
+            // message and answer in its stream format rather than exit without a word.
+            DevTools host = new DevTools(context);
+            File turn = new File(context.getFilesDir(), "rooms/work/claude/live-turn");
+            assertTrue(turn.mkdirs());
+            for (String name : new String[] {"provider-runtime.py", "terminal_io.py", "mobile-mcp.py"})
+                java.nio.file.Files.copy(new File(context.getFilesDir(), "rooms/runtime/" + name).toPath(), new File(turn, name).toPath());
+            java.nio.file.Files.writeString(new File(turn, "run.json").toPath(), new JSONObject().put("mode", "chat").put("approvalMode", "ask").toString());
+            ProcessBuilder runner = new ProcessBuilder(host.providerCommand("claude", "run", turn)).directory(turn).redirectErrorStream(true);
+            host.configure(runner, new File(context.getFilesDir(), ".codex"), host.aliases());
+            Process running = runner.start();
+            running.getOutputStream().write((new JSONObject().put("type", "user").put("message", new JSONObject().put("role", "user")
+                .put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", "Reply with the single word OK.")))) + "\n").getBytes(StandardCharsets.UTF_8));
+            running.getOutputStream().close();
+            java.util.concurrent.CompletableFuture<String> answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return new String(running.getInputStream().readAllBytes(), StandardCharsets.UTF_8); } catch (Exception e) { return "unreadable: " + e; }
+            });
+            boolean ended = running.waitFor(180, TimeUnit.SECONDS);
+            if (!ended) running.destroyForcibly();
+            String said = answer.get(30, TimeUnit.SECONDS);
+            System.out.println("claude turn: ended=" + ended + " exit=" + (ended ? running.exitValue() : -1) + " said=" + said.replaceAll("\\s+", " ").substring(0, Math.min(700, said.replaceAll("\\s+", " ").length())));
+            assertTrue("the CLI answered nothing on its pipes", said.contains("\"type\""));
+
             // A sign-in is an interactive terminal program: it must get far enough to offer its link or menu.
             for (String provider : new String[] {"claude", "agy"}) {
                 int from = mark();

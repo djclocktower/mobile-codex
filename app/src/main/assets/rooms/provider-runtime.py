@@ -148,7 +148,8 @@ def probe(provider, binary, env):
     else:
         code, listing, _ = run('models')
         if code == 0:
-            for line in listing.splitlines():
+            # A progress line may be overwritten in place, leaving a model row after a carriage return.
+            for line in re.split(r'[\r\n]+', re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', listing)):
                 match = re.match(r'^\s*([a-z][a-z0-9._-]+)\s+(.+)$', line)
                 if match and SAFE.fullmatch(match[1]):
                     # AGY encodes reasoning in model slugs. Preserve the exact
@@ -441,8 +442,10 @@ def main():
         config = json.loads((WORKSPACE / 'run.json').read_text(encoding='utf-8'))
         configure(args.provider, config, env)
         if WINDOWS:
-            # Windows cannot replace this process; the CLI inherits the pipes and its exit is passed on.
-            sys.exit(subprocess.call(arguments(args.provider, binary, config), env=env, **HIDDEN))
+            # Windows cannot replace this process, and a child only receives the app's pipes when they are
+            # handed over explicitly; without them the CLI has nothing to read a turn from or answer on.
+            sys.exit(subprocess.call(arguments(args.provider, binary, config), env=env,
+                                     stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr, **HIDDEN))
         os.execve(binary, arguments(args.provider, binary, config), env)
 
 def main_windows():
