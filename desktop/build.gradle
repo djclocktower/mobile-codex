@@ -136,6 +136,12 @@ def bundledTools = tasks.register('bundledTools') {
             }
         }
         if (git != null) unpack(zipTree(git), 'git', 0)
+        if (git != null) {
+            // MinGit ships bash only under the name sh.exe. Claude Code needs a bash.exe and stops at once without one.
+            File sh = new File(output.get().asFile, 'git/usr/bin/sh.exe')
+            if (!sh.file) throw new GradleException('The bundled Git has no usr/bin/sh.exe to offer Claude Code as bash.')
+            java.nio.file.Files.copy(sh.toPath(), new File(sh.parentFile, 'bash.exe').toPath())
+        }
         if (!os.windows) fileTree(output).matching { include 'node/bin/node', 'codex/bin/*', 'codex/codex-path/*', 'codex/codex-resources/**' }.each { it.setExecutable(true, false) }
         new File(output.get().asFile, 'versions.txt').text = ['node', 'codex', 'python', 'pywinpty', 'git']
             .findAll { toolsLock[it][toolsPlatform] != null }.collect { "${it} ${toolsLock[it].version}" }.join('\n') + '\n'

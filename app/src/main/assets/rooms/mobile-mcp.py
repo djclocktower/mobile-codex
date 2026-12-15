@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private stdio MCP relay. The Android host owns tools, scopes and approvals."""
 import json
+import os
 import sys
 import urllib.request
 import urllib.error
@@ -16,6 +17,10 @@ def relay(config, payload):
         raise RuntimeError(json.load(error).get('error', 'Tool access denied')) from None
 
 def main():
+    if os.name == 'nt':
+        # MCP messages are UTF-8; Windows would otherwise read and write the system's legacy code page.
+        for stream in (sys.stdin, sys.stdout):
+            stream.reconfigure(encoding='utf-8', errors='replace')
     with open(sys.argv[1], encoding='utf-8') as handle:
         config = json.load(handle)['mcp']
     attachment_server = sys.argv[2:] == ['attachments']

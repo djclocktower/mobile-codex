@@ -90,7 +90,9 @@ public class DesktopLiveTest {
         assertEquals("", DevTools.providerBlocker());
         if (HostPrograms.WINDOWS) {
             assertTrue(DevTools.python().toPath().startsWith(tools.toPath()));
-            assertNotNull("Git Bash must be bundled for Claude Code", HostPrograms.gitBash());
+            // A build machine's own Git for Windows must not stand in for the bundle: most PCs have none.
+            File bash = HostPrograms.gitBash();
+            assertTrue("Git Bash must be bundled for Claude Code, found " + bash, bash != null && bash.toPath().startsWith(tools.toPath()));
         }
         DesktopApp app = new DesktopApp(context, "test");
         server = new DesktopServer(app, 0);

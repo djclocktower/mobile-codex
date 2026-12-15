@@ -203,7 +203,10 @@ class CliProvider {
           else if(n.kind==='error')turn.reject(new Error(n.message));else turn.event(n);
         }
       },error=>{s.turn?.reject(error);terminate(s.child);});
-      s.child.stderr.resume(); // Credentials and raw diagnostics never enter history.
+      // Credentials and raw diagnostics never enter history. The start of them is kept in the
+      // turn's private work folder, so a CLI that exits or stalls without a word can be diagnosed.
+      {const file=path.join(this.root,'work',this.id,key,'cli-stderr.txt');let kept=0;try{fs.writeFileSync(file,'',{mode:0o600});}catch{}
+        s.child.stderr.on('data',chunk=>{if(kept>=65536)return;const part=chunk.subarray(0,65536-kept);kept+=part.length;fs.appendFile(file,part,()=>{});});}
       s.child.stdin.on('error',e=>s.turn?.reject(e));
       s.child.once('error',e=>s.turn?.reject(new Error('Could not run the CLI: '+e.message)));
       s.child.once('close',code=>{s.turn?.reject(new Error('The CLI exited ('+code+'). Check its status.'));s.server.close();if(this.sessions.get(key)===s)this.sessions.delete(key);});

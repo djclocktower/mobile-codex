@@ -47,6 +47,19 @@ Read that file: either the parser still drops Neon rows, or the Antigravity CLI
 does not offer Neon to this account (the Gemini website is a separate product).
 The `agy` binary does contain the slugs `gemini-4-neon-{low,medium,high,xhigh}`.
 
+### Found later from a Linux session (not yet confirmed on Windows)
+
+- The bundled MinGit has no `bash.exe` (only `usr/bin/sh.exe`, which is bash).
+  `HostPrograms.gitBash()` therefore only found a bash on PCs with Git for
+  Windows installed, as CI machines have. Claude Code stops at once on Windows
+  without one, which fits problem 1. The build now copies `sh.exe` to
+  `git/usr/bin/bash.exe`, and `DesktopLiveTest` requires the bash to come from
+  the bundle. Whether Claude accepts this bash is unconfirmed.
+- A turn's CLI stderr (first 64 KB) is now saved to
+  `%LOCALAPPDATA%\Ensemble\files\rooms\work\<provider>\<key>\cli-stderr.txt`.
+  Read it for problem 2 (Gemini) and for any remaining Claude exit.
+- `mobile-mcp.py` now speaks UTF-8 on Windows.
+
 ## How an agent turn runs (the part to debug)
 
 `AgentBridge.java` starts Node on `rooms/runtime/service.cjs`.
