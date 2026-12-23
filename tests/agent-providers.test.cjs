@@ -81,6 +81,17 @@ test('starting a login cancels a running check without letting it overwrite the 
  assert.ok(Date.now()-started<10000);assert.equal(provider.cap.state,'login');
  await provider.setupStop();
 });
+for(const [id,state,expected] of [['agy','ready',true],['agy','login_required',false],['claude','ready',false]])
+test('signing in to '+id+' from '+state+(expected?' leaves':' does not leave')+' the current account',{timeout:15000},async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-switch-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const provider=new CliProvider(id,{root,host:async()=>({}),emit:()=>{}});t.after(()=>provider.dispose());
+ Object.assign(provider.cap,{state,models:[{id:'old'}]});const launches=[];
+ provider.launch=async(action,config)=>{launches.push({action,config});return spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});};
+ await provider.setupStart('login');
+ assert.deepEqual(launches,[{action:'login',config:{switchAccount:expected}}]);
+ assert.equal(provider.cap.models.length,expected?0:1,'the previous account\'s models are not offered to the next one');
+ await provider.setupStop();
+});
 test('a failed turn makes the next check real',{timeout:10000},async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-turn-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const provider=new CliProvider('agy',{root,host:async()=>({}),emit:()=>{}});provider.checkedAt=Date.now();

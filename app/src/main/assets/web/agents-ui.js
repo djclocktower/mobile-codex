@@ -135,6 +135,13 @@
       box.append(field(t('Model'), model), field(t('Reasoning'), effort), field(t('Approval handling'), approval), el('small', state.fullTeamAccess?t('Full tool access is on in the chat menu.'):t('Applies to Codex in all chats.'), 'muted'));
       return box;
     }
+    // Google decides per account which models the CLI lists, and the CLI refuses any other. A list with
+    // Gemini 4's free models but no Neon means this sign-in has no paid plan as far as Google is concerned.
+    function planHint(info) {
+      const has = family => (info.models || []).some(m => m.id.startsWith('gemini-4-' + family));
+      return info.id === 'agy' && info.state === 'ready' && (has('hydrogen') || has('helium')) && !has('neon')
+        ? 'Google is not offering Gemini 4 Neon to this sign-in. It needs a paid Google AI Pro or Ultra plan on the Google account used here. If another account has the plan, choose Sign in again under Accounts and pick that one.' : '';
+    }
     function agentSettings(agent) {
       const box = el('div', null, 'agent-settings'), info = cap(agent.id), available = info.models || [];
       const model = select(available.length ? available.map(m => ({id:m.id, label:agent.id==='local'?m.label:m.label && m.label !== m.id ? m.label + ' · ' + m.id : m.id}))
@@ -162,6 +169,7 @@
       mode.onchange = () => { approval.disabled = mode.value !== 'write'; return changeAgent([{id:agent.id, mode:mode.value}]); };
       const remove = btn(t('Remove from chat'), () => setAgents([{id:agent.id, enabled:false}]), 'secondary-button agent-remove');
       box.append(field(t('Model'),model));
+      if(planHint(info))box.append(el('p',t(planHint(info)),'agent-warning'),btn(t('Connect account'),openAccounts));
       if(agent.alias)box.append(el('small','@'+agent.alias,'muted'));
       if(agent.id!=='local'){
         box.append(field(t('Reasoning'),effort));
@@ -275,7 +283,7 @@
     function renderAccounts() { for (const [id, ui] of accountCards) {
       const info = catalog.find(c => c.id === id) || {}, progress = setupState(id), name = accountName(id);
       ui.status.textContent = t(progress.running ? (progress.action === 'install' ? 'Installing…' : 'Signing in…') : PROVIDER_STATE[info.state] || 'Not checked');
-      ui.detail.textContent = info.reason || info.version || t('Check installation and sign-in status.');
+      ui.detail.textContent = info.reason || t(planHint(info)) || info.version || t('Check installation and sign-in status.');
       // The card already names the provider; the button says only what it does.
       ui.login.textContent = t(progress.running ? 'View progress' : info.state === 'ready' ? 'Sign in again' : 'Sign in');
       ui.login.setAttribute('aria-label', name + ' ' + ui.login.textContent);
