@@ -39,13 +39,18 @@ with no handles), so it had nothing to read or answer on. See the `run` branch
 at the end of `main()` in `app/src/main/assets/rooms/provider-runtime.py`.
 Check first whether the owner's installed build already has this fix.
 
-For 3, the menu is whatever `agy models` prints, parsed by `parse_agy_models`
-in the same file. The parser was loosened on a guess. The real output is now
-saved on each status check to
+For 3, the parser is not the cause. The real `agy` 1.6.3 prints `slug<TAB>name`
+rows, and both the old and the current `parse_agy_models` keep every Neon row of
+that output. Google decides per account which models `agy models` lists, and
+`--model` is reported to refuse any other. Google's documentation limits Neon to
+paid Google AI Pro/Ultra (and business) plans, and paying users have reported it
+missing too. What the app got wrong: "Sign in again" opened `agy` on the account
+already signed in, so another account could not be chosen. It now signs out first,
+and the model menu says when Google is not offering Neon. Not yet confirmed on the
+owner's account. `agy` also lists Neon with a `GEMINI_API_KEY` and
+`"modelProvider": "gemini"` in its settings, billed per token; the app does not
+support that mode. The raw listing is saved on each status check to
 `%LOCALAPPDATA%\Ensemble\files\linux\rootfs\root\mobile-codex\agy\models-listing.txt`.
-Read that file: either the parser still drops Neon rows, or the Antigravity CLI
-does not offer Neon to this account (the Gemini website is a separate product).
-The `agy` binary does contain the slugs `gemini-4-neon-{low,medium,high,xhigh}`.
 
 ### Found later from a Linux session (not yet confirmed on Windows)
 

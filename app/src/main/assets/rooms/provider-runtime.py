@@ -372,6 +372,18 @@ def agy_status(code, usage, error):
         return None, []
     return True, rows
 
+def sign_out_agy(binary, env):
+    """End agy's current session, so that opening it offers a sign-in instead of the same account.
+
+    False only when the CLI has the command and is still signed in afterwards. An older CLI has no
+    such command; it opens on the current account, where typing /logout does the same."""
+    _, out, err = capture([binary, '--help'], env, timeout=STEP_SECONDS)
+    if not re.search(r'^\s+logout\b', out + '\n' + err, re.M):
+        return True
+    capture([binary, 'logout'], env, timeout=STEP_SECONDS)
+    # Exits 0 only while an account is signed in.
+    return capture([binary, 'login', '--status'], env, timeout=STEP_SECONDS)[0] != 0
+
 def terminal(argv, env, onboarding=False):
     from terminal_io import run_terminal
     # AGY draws first-run menus by moving the cursor. Send snapshots there;
@@ -457,7 +469,13 @@ def main():
         if not Path(binary).is_file():
             emit(kind='runtime-error', message=INSTALL_HINT)
             sys.exit(1)
-        # agy has no login command: after signing in it stays open as an agent, so the
+        if args.provider == 'agy':
+            # A signed-in agy opens straight on its current account: signing in again must leave it first.
+            config = json.loads((WORKSPACE / 'run.json').read_text(encoding='utf-8'))
+            if config.get('switchAccount') and not sign_out_agy(binary, env):
+                emit(kind='runtime-error', message='Could not sign out of the current Google account. Try again in a moment.')
+                sys.exit(1)
+        # Its own sign-in runs inside the agent: after signing in it stays open, so the
         # user ends it with the app's finish button. Never run a second agy alongside it.
         sys.exit(terminal([binary, 'auth', 'login'] if args.provider == 'claude' else [binary], env, onboarding=args.provider == 'agy'))
     else:

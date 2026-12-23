@@ -53,3 +53,18 @@ test('a refused participant model change is reported instead of silently snappin
  assert.deepEqual(toasts,['Participants cannot be changed while an agent is answering. Stop it first.']);
  assert.equal(d.querySelector('select[aria-label="Gemini Model"]').value,'gemini-4-helium','the select shows the model that is really saved');
 });
+
+for(const [name,ids,shown] of [['without Neon',['gemini-4-hydrogen-high'],true],['with Neon',['gemini-4-hydrogen-high','gemini-4-neon-high'],false]])
+test('a Gemini account '+name+(shown?' is told why it is missing':' gets no plan notice'),t=>{
+ const dom=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8'),{runScripts:'outside-only'});
+ t.after(()=>dom.window.close());const w=dom.window,d=w.document;
+ const state={agents:[{id:'gemini',provider:'agy',name:'Gemini',model:ids[0],mode:'chat',approvalMode:'ask'}],
+  agentProviders:[{id:'agy',state:'ready',auth:'signed_in',models:ids.map(id=>({id,efforts:[]}))}]};
+ w.eval(fs.readFileSync(path.join(root,'agents-ui.js'),'utf8'));
+ w.MobileCodexAgents.init({getState:()=>state,toast:()=>{},call:async()=>({}),
+  agentAvatar:(id,label)=>{const avatar=d.createElement('span');avatar.textContent=label;return avatar;},closeFilePanel:()=>{},usageGauge:()=>d.createElement('div')});
+ d.querySelector('#agents-toggle').click();
+ d.querySelector('.agent-card[data-agent=gemini] .agent-row').click();
+ assert.equal(/not offering Gemini 4 Neon/.test(d.querySelector('.agent-card[data-agent=gemini]').textContent),shown);
+ assert.equal([...d.querySelector('select[aria-label="Gemini Model"]').options].some(o=>o.value==='gemini-4-neon-high'),!shown);
+});
