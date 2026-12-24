@@ -92,7 +92,7 @@ npm ci
 npm test
 npx playwright install chromium --only-shell
 node tools/test_ensemble.cjs
-node tools/test_connect.cjs
+./gradlew -p desktop fatJar && node tools/test_sign_in.cjs
 node tools/test_ensemble_fixes.cjs
 ./gradlew testDebugUnitTest assembleDebug
 ```
