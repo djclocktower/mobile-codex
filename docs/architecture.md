@@ -145,8 +145,8 @@ Approval = {
 | Action | Args | Effect |
 | --- | --- | --- |
 | `state` | | Returns the snapshot. |
-| `connect.start` | `agent` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. |
-| `connect.open` | `agent` | Opens the sign-in page again. |
+| `connect.start` | `agent, add` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. |
+| `connect.open` | `agent, manual` | Opens the sign-in page again. `manual: true` = "the browser did not come back": sets `needsCode`. |
 | `connect.code` | `agent, code` | Only when `needsCode`. Accepts a code or a whole callback URL. |
 | `connect.cancel` | `agent` | |
 | `connect.signOut` | `agent` | |

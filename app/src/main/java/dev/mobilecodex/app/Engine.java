@@ -142,9 +142,9 @@ public final class Engine {
     private JSONObject account = new JSONObject();
     // Unknown is not signed out. Keep startup/refresh mechanics out of the login UI.
     private String authState = "unknown", authError = "";
-    private long lastAccountCheckElapsed = -1;
+    private long lastAccountCheckElapsed = -1, lastAgentCheckElapsed = -1;
     private boolean autoRestorePaused, loginInProgress;
-    // Only match elapsed time to its own device-code request. The protocol ID never enters a diagnostic.
+    // Only match elapsed time to its own sign-in request. The protocol ID never enters a diagnostic.
     private record PendingLogin(String id, long began) {}
     private PendingLogin pendingLogin;
     private JSONObject rateLimits = new JSONObject();
@@ -185,6 +185,7 @@ public final class Engine {
     private Set<File> mountedProjects = Collections.emptySet();
     private boolean voiceStartup;
     private AgentBridge agentBridge;
+    private final Connections connections;
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
     /** Tool permission keyed by a unique agent turn, never shared between participants. */
     private final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
@@ -511,6 +512,7 @@ public final class Engine {
         processHome = codexHome.root();
         instructions = new PersonalInstructions(codexHome);
         providerSettings=new ProviderSettings(context); providerInstructions=new ProviderInstructions(context);
+        connections = new Connections(new ConnectionsHost(), providerSettings);
         devTools = new DevTools(context);
         linux = new LinuxRuntime(context, devTools, this::linuxChanged);
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
@@ -547,6 +549,8 @@ public final class Engine {
     public void detach(Ui ui) { if (this.ui == ui) this.ui = null; }
     /** Called by the visible Codex Activity, never by the remote Chat WebView. */
     public void restoreAccount() {
+        // First, because starting Codex holds this queue until it answers.
+        io.execute(this::checkAgents);
         io.execute(() -> {
             // Lifecycle callbacks can arrive together. All checks and mutations
             // share the same queue as logout, account switching, and runtime stop.
@@ -556,6 +560,15 @@ public final class Engine {
             try { refreshAccount(); }
             catch (Exception ignored) { /* State carries the failure; no startup toast/dialog. */ }
         });
+    }
+    /** Finds out which agents are signed in. Needs neither Codex nor its account; recent answers are reused. */
+    private void checkAgents() {
+        connections.checking();
+        if (agentRequests.get() > 0 || connections.busy() || !linux.status().optBoolean("enabled")) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastAgentCheckElapsed >= 0 && now - lastAgentCheckElapsed < 300_000) return;
+        lastAgentCheckElapsed = now;
+        bridgeRequest("agents.providers.check", new JSONObject(), (result, error) -> { });
     }
     private void refreshAccount() throws Exception {
         if (loginInProgress) return;
@@ -624,7 +637,7 @@ public final class Engine {
             "turnDiff", active == null ? "" : active.optString("turnDiff"), "messages", snapshotMessages(),
             "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
-            "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
+            "agents", connections.snapshot(), "invited", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
             "teamSettings",active==null?null:uiJsonCopy(active.optJSONObject("teamSettings")),
             "taskRevision",boardVersion,"quotaObserved",codexQuotaObservedAt,
             "providerDefaults", providerSettings.defaults(), "localModels", providerSettings.localProfiles(), "widgetsEnabled", providerSettings.widgets(), "quotaDelegation",providerSettings.delegation(),
@@ -1295,6 +1308,25 @@ public final class Engine {
         DelegationMailbox.set(receipt, "acceptedAtMs", task.acceptedAtMs()); DelegationMailbox.set(receipt, "finishedAtMs", System.currentTimeMillis());
         try { delegation.publish(receipt); } catch (IOException ignored) { /* Restart reconciliation marks the surviving work file uncertain. */ }
     }
+    /** A request to the runner of Claude and Gemini that keeps the app alive until it is answered. */
+    private void bridgeRequest(String action, JSONObject args, Reply reply) {
+        agentRequests.incrementAndGet();
+        try {
+            context.startForegroundService(new Intent(context, EngineService.class));
+            agentRequest(action, args, (result, error) -> {
+                try {
+                    if (error == null && result != null && action.equals("agents.providers.check")) {
+                        JSONArray providers = result.optJSONArray("providers");
+                        io.execute(() -> { mergeAgentProviders(providers); publish(); });
+                    }
+                    reply.complete(result, error);
+                } finally {
+                    agentRequests.decrementAndGet();
+                    reconcileService();
+                }
+            });
+        } catch (Exception e) { agentRequests.decrementAndGet(); reconcileService(); reply.complete(null, e); }
+    }
     public void handle(String action, JSONObject args, Reply reply) {
         // The terminal owns its bounded writer and stop deadline. These controls
         // must also respond while the Codex queue is waiting on an RPC.
@@ -1308,28 +1340,13 @@ public final class Engine {
             return;
         }
         if (action.startsWith("agents.")) {
-            // Native run/stop RPCs are internal; the WebView only requests catalog/setup operations.
-            if(!Set.of("agents.providers","agents.providers.check","agents.provider.install","agents.provider.login","agents.provider.input","agents.provider.stop","agents.local.models").contains(action)){
+            // Native run/stop/setup RPCs are internal; the WebView only requests the catalog.
+            if(!Set.of("agents.providers","agents.providers.check","agents.local.models").contains(action)){
                 reply.complete(null,new IOException(t("This agent request is not supported.")));return;
             }
             if(action.equals("agents.local.models"))try{ProviderSettings.localBase(args.optString("baseUrl"));}
             catch(Exception error){reply.complete(null,error);return;}
-            agentRequests.incrementAndGet();
-            try {
-                context.startForegroundService(new Intent(context, EngineService.class));
-                agentBridge().handle(action, args, (result, error) -> {
-                    try {
-                        if (error == null && result != null && action.equals("agents.providers.check")) {
-                            JSONArray providers = result.optJSONArray("providers");
-                            io.execute(() -> { mergeAgentProviders(providers); publish(); });
-                        }
-                        reply.complete(result, error);
-                    } finally {
-                        agentRequests.decrementAndGet();
-                        reconcileService();
-                    }
-                });
-            } catch (Exception e) { agentRequests.decrementAndGet(); reconcileService(); reply.complete(null, e); }
+            bridgeRequest(action, args, reply);
             return;
         }
         if (action.startsWith("chat.pro.") || ((action.equals("chat.send") || action.equals("chat.steer")) && args.optBoolean("consultPro"))) {
@@ -1447,27 +1464,11 @@ public final class Engine {
                     case "runtime.stop" -> { autoRestorePaused = true; linux.cancel(); stopNow(); reply.complete(snapshot(), null); }
                     case "auth.login" -> reply.complete(beginLogin(false), null);
                     case "auth.add" -> reply.complete(beginLogin(true), null);
-                    case "auth.cancel" -> {
-                        Long began = loginStartFor(args);
-                        JSONObject result;
-                        try { result = call("account/login/cancel", args); }
-                        catch (Exception error) { throw loginFailure(error, "login_cancel", began); }
-                        finally {
-                            loginInProgress = false; pendingLogin = null;
-                            try { restoreAccountAfterCancelledLogin(); }
-                            catch (Exception error) { throw loginFailure(error, "login_restore", began); }
-                        }
-                        reply.complete(result, null);
-                    }
-                    case "auth.switch" -> { switchAccount(args.getString("key")); reply.complete(snapshot(), null); }
-                    case "auth.remove" -> { accountProfiles.delete(args.getString("key")); publish(); reply.complete(snapshot(), null); }
-                    case "auth.logout" -> {
-                        ensureEngineIdle(); start(); call("account/logout", new JSONObject());
-                        pendingLogin = null;
-                        accountProfiles.removeActiveProfile();
-                        account = new JSONObject(); rateLimits = new JSONObject(); authState = "signed_out"; authError = "";
-                        autoRestorePaused = true; publish(); reply.complete(obj("ok", true), null);
-                    }
+                    case "auth.cancel" -> reply.complete(cancelLogin(args), null);
+                    case "connect.start", "connect.open", "connect.code", "connect.cancel", "connect.signOut", "agent.set" -> connections.handle(action, args, reply);
+                    case "auth.switch", "connect.switch" -> { switchAccount(args.getString("key")); reply.complete(snapshot(), null); }
+                    case "auth.remove", "connect.remove" -> { accountProfiles.delete(args.getString("key")); publish(); reply.complete(snapshot(), null); }
+                    case "auth.logout" -> { logout(); reply.complete(obj("ok", true), null); }
                     case "team.access.set" -> {
                         ensureEngineIdle();
                         boolean enabled = args.getBoolean("enabled");
@@ -1738,14 +1739,14 @@ public final class Engine {
     }
     private void linuxChanged() {
         if (io.isShutdown()) return;
-        io.execute(() -> { event("linux.changed", linux.status()); stopServiceIfIdle(); });
+        io.execute(() -> { event("linux.changed", linux.status()); connections.linuxChanged(); stopServiceIfIdle(); });
     }
     private void stopServiceIfIdle() {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
     }
     boolean hasForegroundWork() {
         return (!autoRestorePaused&&taskTimer!=null) || ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
-            || agentRequests.get() > 0 || (agentBridge != null && agentBridge.busy())
+            || agentRequests.get() > 0 || connections.busy() || (agentBridge != null && agentBridge.busy())
             || !roomLeases.isEmpty() || group != null || (roomCommand != null && roomCommand.isAlive());
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
@@ -1961,6 +1962,7 @@ public final class Engine {
         status = t("The execution engine disconnected") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ". " + detail
             + (diagnosis.isEmpty() ? "" : t(" Diagnostic hint: ") + diagnosis + ".") + t(" Please reconnect.");
         if (pendingApproval != null) pendingApproval.decision.complete(false);
+        if (duringLogin) connections.codexFinished(false, detail);
         publish();
         stopServiceIfIdle();
     }
@@ -2028,7 +2030,7 @@ public final class Engine {
         try {
             ensureEngineIdle();
             autoRestorePaused = false;
-            // Re-login must not validate a revoked token before reaching device login.
+            // Re-login must not validate a revoked token before reaching the sign-in.
             // Use the existing isolated transaction so cancellation preserves the profile.
             stage = "login_profile_check";
             // Settings exposes Add account even when there is no current login to preserve.
@@ -2038,7 +2040,7 @@ public final class Engine {
             pendingLogin = null;
             if (add) {
                 // Recovery must not validate the existing account first: a
-                // token_revoked account cannot reach device login otherwise.
+                // token_revoked account cannot reach the sign-in otherwise.
                 // Snapshot only while a live server is available, then cross the
                 // process boundary before starting the isolated login home. Never logout.
                 boolean snapshotted = ready && processIsAlive() && accountProfiles.hasSavedLogin();
@@ -2059,7 +2061,10 @@ public final class Engine {
             stage = "login_runtime_start";
             start(false);
             stage = "login_rpc";
-            JSONObject result = call("account/login/start", obj("type", "chatgptDeviceCode"));
+            JSONObject result;
+            try { result = call("account/login/start", obj("type", "chatgpt")); }
+            // The page returns to one of two fixed local ports. When other programs hold both, a code still works.
+            catch (Exception noReturn) { result = call("account/login/start", obj("type", "chatgptDeviceCode")); }
             if (result.opt("loginId") instanceof String id && !id.isBlank()) pendingLogin = new PendingLogin(id, began);
             return result;
         } catch (Exception error) {
@@ -2073,6 +2078,23 @@ public final class Engine {
         }
     }
 
+    private JSONObject cancelLogin(JSONObject params) throws Exception {
+        Long began = loginStartFor(params);
+        try { return call("account/login/cancel", params); }
+        catch (Exception error) { throw loginFailure(error, "login_cancel", began); }
+        finally {
+            loginInProgress = false; pendingLogin = null;
+            try { restoreAccountAfterCancelledLogin(); }
+            catch (Exception error) { throw loginFailure(error, "login_restore", began); }
+        }
+    }
+    private void logout() throws Exception {
+        ensureEngineIdle(); start(); call("account/logout", new JSONObject());
+        pendingLogin = null;
+        accountProfiles.removeActiveProfile();
+        account = new JSONObject(); rateLimits = new JSONObject(); authState = "signed_out"; authError = "";
+        autoRestorePaused = true; publish();
+    }
     private Long loginStartFor(JSONObject params) {
         return pendingLogin != null && pendingLogin.id().equals(params.opt("loginId")) ? pendingLogin.began() : null;
     }
@@ -3271,6 +3293,8 @@ public final class Engine {
         try {
             if (method.startsWith("thread/realtime/")) { liveNotification(method, p); return; }
             if (method.equals("account/login/completed")) {
+                // A cancelled sign-in may still report its end after the next one has begun.
+                if (pendingLogin != null && p.opt("loginId") instanceof String id && !id.equals(pendingLogin.id())) return;
                 Long began = loginStartFor(p);
                 if (began != null) pendingLogin = null;
                 loginInProgress = false;
@@ -3321,6 +3345,7 @@ public final class Engine {
                         error("auth.login", obj("message", unwrap(loginError).getMessage()), failure);
                         JSONObject failed = new JSONObject(p.toString()); failed.put("success", false);
                         failed.put("error", unwrap(loginError).getMessage());
+                        connections.codexFinished(false, failed.optString("error"));
                         event("login.completed", failed); publish(); return;
                     } finally {
                         suppressStatePublish = previousSuppression;
@@ -3339,6 +3364,7 @@ public final class Engine {
                             loginFailure(restoreError, "login_restore", began));
                     }
                 }
+                connections.codexFinished(p.optBoolean("success"), p.isNull("error") ? "" : p.optString("error"));
                 event("login.completed", p); publish(); return;
             }
             if (method.equals("account/updated")) { readAccount(); readRateLimits(); checkRunningQuotaHandoff(); publish(); return; }
@@ -3778,11 +3804,13 @@ public final class Engine {
         if(taskTimer!=null){taskTimer.cancel(false);taskTimer=null;}
         stopTerminalProcess();
         GroupRun run = group; if (run != null) cancelGroup(run);
+        connections.stopped();
         if (agentBridge != null) { agentBridge.stopAll(); agentBridge.close(); }
         stopCodex();
     }
     /** Restarts only Codex (sign-in, account switch, config). Claude/Antigravity setup keeps running. */
     private void stopCodex() {
+        if (pendingLogin != null) connections.codexFinished(false, "");
         pendingLogin = null;
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (roomCommand != null) roomCommand.destroy();
@@ -3838,13 +3866,13 @@ public final class Engine {
     }
     static String providerBootstrap(String action,String binary,String install){
         String check="/usr/bin/python3 -c 'import ssl, json, pty' >/dev/null 2>&1 && /usr/bin/curl --version >/dev/null 2>&1 && test -s /etc/ssl/certs/ca-certificates.crt";
-        if(action.equals("install"))
+        if(action.equals("connect"))
             return "if ! ( "+check+" ); then "+install+" || exit $?; fi; ";
         if(action.equals("probe")){
             return "if [ ! -x "+binary+" ]; then printf '%s\\n' '{\"kind\":\"probe\",\"state\":\"missing\",\"auth\":\"signed_out\",\"models\":[]}'; exit 0; fi; "
                 +"if ! ( "+check+" ); then printf '%s\\n' '{\"kind\":\"probe\",\"state\":\"unavailable\",\"auth\":\"unknown\",\"reason\":\"Phone tools need repair.\",\"models\":[]}'; exit 0; fi; ";
         }
-        return "if [ ! -x "+binary+" ] || ! ( "+check+" ); then echo 'Install the agent tools before signing in.' >&2; exit 1; fi; ";
+        return "if [ ! -x "+binary+" ] || ! ( "+check+" ); then echo 'The agent is not installed.' >&2; exit 1; fi; ";
     }
     /** Every room tool is authorized again here, below the CLI/MCP boundary. */
     private void roomHost(String method, JSONObject p, Reply reply) {
@@ -3853,7 +3881,7 @@ public final class Engine {
                 switch (method) {
                     case "host.launch" -> {
                         String provider=p.getString("provider"),action=p.getString("action");
-                        if(!Set.of("claude","agy").contains(provider)||!Set.of("probe","install","login","run").contains(action))throw new IOException("Invalid provider operation");
+                        if(!Set.of("claude","agy").contains(provider)||!Set.of("probe","connect","logout","run").contains(action))throw new IOException("Invalid provider operation");
                         File directory=new File(p.getString("directory")).getCanonicalFile();
                         File allowed=new File(context.getFilesDir(),"rooms/work").getCanonicalFile();
                         if(!directory.toPath().startsWith(allowed.toPath()))throw new IOException("Invalid provider directory");
@@ -3989,8 +4017,52 @@ public final class Engine {
     private void agentBridgeEvent(String name, JSONObject data) {
         reconcileService();
         if (name.equals("agents.event")) { io.execute(() -> agentRunEvent(data)); return; }
+        if (name.equals("agents.setup")) { io.execute(() -> connections.runnerEvent(data)); return; }
+        if (name.equals("agents.error") || name.equals("agents.lifecycle")) io.execute(connections::runnerLost);
         if (name.equals("agents.providers")) io.execute(() -> { mergeAgentProviders(data.optJSONArray("providers")); publish(); });
         event(name, data);
+    }
+    /** What Connections needs from the rest of the engine. */
+    private final class ConnectionsHost implements Connections.Host {
+        public void runner(String action, JSONObject args, Reply reply) {
+            bridgeRequest(action, args, (result, error) -> io.execute(() -> reply.complete(result, error)));
+        }
+        public JSONObject provider(String runner) {
+            for (int i = 0; i < agentProviders.length(); i++) if (agentProviders.optJSONObject(i).optString("id").equals(runner)) return agentProviders.optJSONObject(i);
+            return null;
+        }
+        public JSONObject codex() {
+            JSONArray rows = (JSONArray) uiJsonCopy(models);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                boolean fast;
+                try { fast = !fastServiceTier(row.optString("model", row.optString("id"))).isEmpty(); } catch (IOException none) { fast = false; }
+                try { row.put("fast", fast); } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+            }
+            return obj("authState", authState, "authError", t(authError), "account", account, "accounts", accountProfiles.list(), "models", rows,
+                "rateLimits", rateLimits, "observedAt", codexQuotaObservedAt);
+        }
+        public JSONObject beginCodexLogin() throws Exception { return beginLogin(true); }
+        public void cancelCodexLogin(String loginId) throws Exception { cancelLogin(obj("loginId", loginId)); }
+        public void signOutCodex() throws Exception { logout(); }
+        public JSONObject linux() { return linux.status(); }
+        public void installLinux() throws Exception {
+            context.startForegroundService(new Intent(context, EngineService.class));
+            linux.install(codexHome.root(), runtimeAliases());
+        }
+        public void enableLinux() {
+            linux.setEnabled(true); linuxCodex.check();
+            // Restored chats learn about the new tools on their next turn; one that is running is left alone.
+            if (!hasRunningTurns()) serverThreadId = "";
+        }
+        public void cancelLinux() { linux.cancel(); }
+        public void openBrowser(String url) throws IOException { SignInBrowser.open(context, url); }
+        public void finished(String message) { SignInBrowser.finished(context, message); notice(message, "success"); }
+        public void notice(String message, String tone) { event("notice", obj("message", message, "tone", tone)); }
+        public void later(long milliseconds, Runnable task) {
+            if (!approvalTimer.isShutdown()) approvalTimer.schedule(() -> { if (!io.isShutdown()) io.execute(task); }, milliseconds, TimeUnit.MILLISECONDS);
+        }
+        public void changed() { publish(); }
     }
     private void mergeAgentProviders(JSONArray providers) {
         if (providers == null) return;
@@ -4000,6 +4072,7 @@ public final class Engine {
             int at = -1;
             for (int j = 0; j < agentProviders.length(); j++) if (agentProviders.optJSONObject(j).optString("id").equals(provider.optString("id"))) at = j;
             try { if (at < 0) agentProviders.put(provider); else agentProviders.put(at, provider); } catch (Exception ignored) {}
+            connections.providerChecked(provider.optString("id"));
         }
         checkRunningQuotaHandoff();
     }

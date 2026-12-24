@@ -20,7 +20,7 @@ def androidOnly = [
     'LiveAudioService', 'LiveAudioRoute', 'LiveRtc', 'NativeLiveRtc', 'LivePlaybackWatchdog', 'DeviceLiveSpeech',
     'InlineDictation', 'VoiceInput', 'VoiceInputActivity',
     'AppUpdates', 'CharacterPacks', 'ChatIconStore', 'BuiltinIcons',
-    'DevTools', 'LinuxRuntime', 'ErrorReports',
+    'DevTools', 'LinuxRuntime', 'ErrorReports', 'SignInBrowser',
 ]
 sourceSets {
     main {

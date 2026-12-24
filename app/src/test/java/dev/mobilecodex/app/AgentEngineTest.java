@@ -39,15 +39,15 @@ public class AgentEngineTest {
         assertEquals("danger-full-access",view.getString("permissions"));
         assertEquals("allow-all",view.getString("approvalMode"));
         for(int i=0;i<2;i++){
-            assertEquals("write",view.getJSONArray("agents").getJSONObject(i).getString("mode"));
-            assertEquals("allow-all",view.getJSONArray("agents").getJSONObject(i).getString("approvalMode"));
+            assertEquals("write",view.getJSONArray("invited").getJSONObject(i).getString("mode"));
+            assertEquals("allow-all",view.getJSONArray("invited").getJSONObject(i).getString("approvalMode"));
         }
         view=call("team.access.set",obj("enabled",false));
         assertFalse(view.getBoolean("fullTeamAccess"));
         assertEquals("workspace-write",view.getString("permissions"));
         assertEquals("ask",view.getString("approvalMode"));
-        assertEquals("chat",view.getJSONArray("agents").getJSONObject(0).getString("mode"));
-        assertEquals("read",view.getJSONArray("agents").getJSONObject(1).getString("mode"));
+        assertEquals("chat",view.getJSONArray("invited").getJSONObject(0).getString("mode"));
+        assertEquals("read",view.getJSONArray("invited").getJSONObject(1).getString("mode"));
         reload.invoke(engine);
         assertFalse(call("state",obj()).getBoolean("fullTeamAccess"));
     }
@@ -132,13 +132,13 @@ public class AgentEngineTest {
         fails(()->call("chat.agents.set",obj("agents",array(obj("id","codex")))));
         fails(()->call("chat.agents.set",obj("agents",array(obj("id","claude","mode","allow-all")))));
         fails(()->call("chat.agents.set",obj("agents",new JSONArray())));
-        assertEquals(0,call("state",obj()).getJSONArray("agents").length());
+        assertEquals(0,call("state",obj()).getJSONArray("invited").length());
     }
     @Test public void draftInviteDispatchesConcurrentlyWithSharedContext()throws Exception{
         field("account",obj("type","chatgpt"));codex();
         fakeAgents();
         JSONObject draft=call("chat.agents.set",obj("agents",array(obj("id","claude","model","opus","effort","high","mode","chat"))));
-        assertEquals("claude",draft.getJSONArray("agents").getJSONObject(0).getString("id"));
+        assertEquals("claude",draft.getJSONArray("invited").getJSONObject(0).getString("id"));
         call("chat.send",obj("text","Hello","model","gpt-test","effort","medium"));JSONObject sent=call("state",obj());
         JSONObject turn=turns().get(0);
         JSONArray input=turn.getJSONArray("input");
@@ -151,7 +151,7 @@ public class AgentEngineTest {
         assertEquals(0,sent.getJSONObject("agentRun").getJSONArray("queue").length());
         assertEquals(2,sent.getJSONObject("agentRun").getJSONArray("active").length());
         assertEquals(1,launches().size());
-        assertEquals(1,sent.getJSONArray("agents").length());
+        assertEquals(1,sent.getJSONArray("invited").length());
 
         // A provider failure leaves Codex running and finishes visibly.
         notify("item/completed",obj("threadId","remote-1","turnId",turn.optString("id"),"item",obj("type","agentMessage","id","codex-reply","text","Here is my opinion.")));
@@ -200,7 +200,7 @@ public class AgentEngineTest {
         JSONArray input=turns().get(turns().size()-1).getJSONArray("input");
         assertEquals("alone",input.getJSONObject(0).getString("text"));
         assertTrue(alone.isNull("agentRun"));
-        assertFalse(alone.getJSONArray("agents").getJSONObject(0).getBoolean("enabled"));
+        assertFalse(alone.getJSONArray("invited").getJSONObject(0).getBoolean("enabled"));
     }
     @Test public void retiredProBridgeIsDisabledOnlyWhenAnOldConfigDeclaresIt()throws Exception{
         // Codex 0.162 refuses to start on `-c mcp_servers.X.enabled=false` when X has no transport.
@@ -519,7 +519,7 @@ public class AgentEngineTest {
         ((ScheduledExecutorService)timer.get(engine)).shutdownNow();
         engine=new Engine(context);field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.resume",obj("id",local));
-        assertEquals("auto-review",call("state",obj()).getJSONArray("agents").getJSONObject(0).getString("approvalMode"));
+        assertEquals("auto-review",call("state",obj()).getJSONArray("invited").getJSONObject(0).getString("approvalMode"));
         call("chat.send",obj("text","@claude second question","model","gpt-test"));
         assertEquals("native-persisted",launch("claude").getString("nativeSession"));
         assertFalse(launch("claude").getString("prompt").contains("first question"));
@@ -730,7 +730,7 @@ public class AgentEngineTest {
         call("chat.stop",obj());
         fails(()->call("chat.agents.set",obj("agents",array(obj("id","gemini","approvalMode","auto-review")))));
         JSONObject result=call("chat.agents.set",obj("agents",array(obj("id","claude","approvalMode","auto-review"))));
-        assertEquals("auto-review",result.getJSONArray("agents").getJSONObject(0).getString("approvalMode"));
+        assertEquals("auto-review",result.getJSONArray("invited").getJSONObject(0).getString("approvalMode"));
     }
     private JSONObject quotaProvider(String id,String model,double remaining)throws Exception{
         return obj("id",id,"state","ready","auth","signed_in","usageUpdatedAt",System.currentTimeMillis(),

@@ -21,7 +21,7 @@ import org.junit.rules.TemporaryFolder;
 
 /**
  * Runs the packaged programs for real on the machine the build runs on: starts Codex, installs
- * the Claude and Gemini CLIs with their official installers and opens each sign-in. It downloads
+ * the Claude and Gemini CLIs with their official installers and opens each sign-in page. It downloads
  * from the network, so it only runs when ENSEMBLE_LIVE_TESTS is set (the PC build does that).
  */
 public class DesktopLiveTest {
@@ -62,24 +62,7 @@ public class DesktopLiveTest {
         assertTrue(action + " failed: " + response, response.isNull("error"));
         return response.optJSONObject("result");
     }
-    private static String shown(JSONObject data) {
-        // Sign-in links carry one-time secrets; the build log only needs to show that one appeared.
-        return (data.optString("kind") + ": " + data.optString("text", data.optString("url", data.optString("code")))).replaceAll("\\s+", " ")
-            .replaceAll("(https://[^?\\s]{0,60})\\S*", "$1…");
-    }
-    /** Collects one provider's setup events until the predicate matches or the process ends. */
-    private List<JSONObject> setup(String provider, int from, int seconds, Predicate<JSONObject> done) throws Exception {
-        List<JSONObject> seen = new ArrayList<>();
-        await(provider + " setup", from, seconds, e -> {
-            if (!e.optString("name").equals("agents.setup")) return false;
-            JSONObject data = e.optJSONObject("data");
-            if (!provider.equals(data.optString("provider"))) return false;
-            seen.add(data);
-            System.out.println("[" + provider + "] " + shown(data));
-            return data.optString("kind").equals("exit") || done.test(data);
-        });
-        return seen;
-    }
+    private JSONObject agent(String id) throws Exception { return call("state", new JSONObject(), 30).getJSONObject("agents").getJSONObject(id); }
 
     @Test public void bundledProgramsRunCodexAndBothAgentCommandLines() throws Exception {
         assumeTrue(System.getenv("ENSEMBLE_LIVE_TESTS") != null);
@@ -125,13 +108,18 @@ public class DesktopLiveTest {
             assertTrue("Codex did not start: " + state.optString("status"), state.optBoolean("ready"));
             assertTrue(state.getJSONObject("linux").getBoolean("enabled"));
 
-            for (String provider : new String[] {"claude", "agy"}) {
-                int from = mark();
-                call("agents.provider.install", new JSONObject().put("provider", provider), 60);
-                List<JSONObject> install = setup(provider, from, 600, e -> false);
-                JSONObject last = install.get(install.size() - 1);
-                assertEquals(provider + " install: " + install, "exit", last.optString("kind"));
-                assertEquals(provider + " install: " + install, 0, last.optInt("code", -1));
+            // One press installs the CLI and gets as far as the user's part: a sign-in page that returns by itself.
+            for (String id : new String[] {"claude", "gemini"}) {
+                call("connect.start", new JSONObject().put("agent", id), 60);
+                JSONObject agent = agent(id);
+                for (String step = ""; agent.getString("state").equals("connecting") && !agent.getString("step").equals("waiting"); agent = agent(id)) {
+                    if (!step.equals(agent.getString("step"))) System.out.println(id + ": " + (step = agent.getString("step")));
+                    Thread.sleep(500);
+                }
+                assertEquals(id + ": " + agent.getString("error") + "\n" + agent.getString("log"), "waiting", agent.getString("step"));
+                assertTrue(id, Connections.signInPage(agent.getString("url")));
+                call("connect.cancel", new JSONObject().put("agent", id), 60);
+                assertNotEquals(id, "connecting", agent(id).getString("state"));
             }
             JSONObject checked = call("agents.providers.check", new JSONObject().put("force", true), 320);
             JSONArray providers = checked.getJSONArray("providers");
@@ -164,19 +152,6 @@ public class DesktopLiveTest {
             String said = answer.get(30, TimeUnit.SECONDS);
             System.out.println("claude turn: ended=" + ended + " exit=" + (ended ? running.exitValue() : -1) + " said=" + said.replaceAll("\\s+", " ").substring(0, Math.min(700, said.replaceAll("\\s+", " ").length())));
             assertTrue("the CLI answered nothing on its pipes", said.contains("\"type\""));
-
-            // A sign-in is an interactive terminal program: it must get far enough to offer its link or menu.
-            for (String provider : new String[] {"claude", "agy"}) {
-                int from = mark();
-                call("agents.provider.login", new JSONObject().put("provider", provider), 60);
-                List<JSONObject> login = setup(provider, from, 120, e -> e.optString("kind").equals("loginLink") || e.optString("text").contains("https://")
-                    || (e.optString("kind").equals("screen") && e.optString("text").toLowerCase().contains("google")));
-                JSONObject last = login.get(login.size() - 1);
-                assertNotEquals(provider + " sign-in ended before asking anything: " + login, "exit", last.optString("kind"));
-                from = mark();
-                call("agents.provider.stop", new JSONObject().put("provider", provider), 60);
-                setup(provider, from, 60, e -> false);
-            }
         } finally {
             server.stop(); app.shutdown();
         }
