@@ -29,7 +29,7 @@ export function DiffStat({additions = 0, deletions = 0}) {
 const layers = [];
 export function useLayer(open, close) {
   const ref = useRef(close); ref.current = close;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const layer = {close: () => ref.current()}; layers.push(layer);
     return () => { layers.splice(layers.indexOf(layer), 1); };
@@ -39,7 +39,7 @@ export function closeTopLayer() { const top = layers[layers.length - 1]; if (!to
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented && closeTopLayer()) event.preventDefault(); });
 
 /** Keeps Tab inside `ref` and gives focus back when it goes away. */
-function useFocusTrap(ref, initial) {
+export function useFocusTrap(ref, initial) {
   useLayoutEffect(() => {
     const before = document.activeElement, root = ref.current;
     const items = () => [...root.querySelectorAll('button:not(:disabled),[href],input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"]')].filter(el => el.offsetParent !== null);
@@ -56,15 +56,15 @@ function useFocusTrap(ref, initial) {
   }, []);
 }
 
-/** `full` keeps a tall height on phones. `foot` is a row of buttons. */
-export function Dialog({title, onClose, children, foot, width, full = false, class: extra = '', dismissable = true}) {
+/** `full` keeps a tall height on phones. `foot` is a row of buttons. `onBack` puts a back button before the title. */
+export function Dialog({title, onClose, onBack, children, foot, width, full = false, class: extra = '', dismissable = true}) {
   const ref = useRef(), id = useId();
   useLayer(true, () => dismissable && onClose());
   useFocusTrap(ref);
   useLayoutEffect(() => { if (width) ref.current.style.setProperty('--dialog', width); }, [width]);
   return createPortal(html`<div class="dialog-scrim" onClick=${e => e.target === e.currentTarget && dismissable && onClose()}>
     <div ref=${ref} class=${cls('dialog', full && 'full', extra)} role="dialog" aria-modal="true" aria-labelledby=${id} tabindex="-1">
-      <div class="dialog-head"><h2 id=${id}>${title}</h2>${dismissable && html`<${IconButton} icon="close" label="Close" onClick=${onClose}/>`}</div>
+      <div class="dialog-head">${onBack && html`<${IconButton} icon="back" label="Back" onClick=${onBack}/>`}<h2 id=${id}>${title}</h2>${dismissable && html`<${IconButton} icon="close" label="Close" onClick=${onClose}/>`}</div>
       <div class="dialog-body">${children}</div>${foot && html`<div class="dialog-foot">${foot}</div>`}
     </div></div>`, document.body);
 }
