@@ -140,19 +140,15 @@ class CliProvider {
       throw new Error('Auto-review is not available for this CLI or model. Choose another approval mode for the participant.');
   }
   async setupStart(action) {
-    if(!['install','login'].includes(action))throw new Error('Unsupported setup action.');
+    if(!['connect','logout'].includes(action))throw new Error('Unsupported setup action.');
     if(this.setup||this.preparing)throw new Error('Finish the installation or sign-in already in progress first.');
     if([...this.sessions.values()].some(s=>s.turn))throw new Error('Stop the provider\'s reply first.');
     this.preparing=true;
-    // Read before the setup below changes the state: only a connected account has a session to leave.
-    const switchAccount=action==='login'&&this.id==='agy'&&this.cap.state==='ready';
     let child;
-    try{if(this.checking){terminate(this.probeChild);await this.checking;}await this.close();child=await this.launch(action,{switchAccount});this.setup=child;}
+    try{if(this.checking){terminate(this.probeChild);await this.checking;}await this.close();child=await this.launch(action);this.setup=child;}
     finally{this.preparing=false;}
-    this.cap.state=action==='install'?'installing':'login';
-    // The next account may be offered other models and limits.
-    if(switchAccount)Object.assign(this.cap,{models:[],usage:[],usageUpdatedAt:0});
-    this.emit('agents.setup',{provider:this.id,kind:'started',action,text:action==='install'?'Updating the Linux tools and installing the CLI.\n':'Starting the CLI sign-in.\n'});
+    this.cap.state='login';
+    this.emit('agents.setup',{provider:this.id,kind:'started',action});
     lines(child.stdout,e=>this.emit('agents.setup',{provider:this.id,...e,...(e.kind==='runtime-error'?{kind:'error',text:e.message}:{})}),()=>this.emit('agents.setup',{provider:this.id,kind:'output',text:'Could not read the CLI output.'}));
     child.stderr.setEncoding('utf8');child.stderr.on('data',text=>this.emit('agents.setup',{provider:this.id,kind:'output',text:text.slice(0,4000)}));
     child.stdin.on('error',()=>{});

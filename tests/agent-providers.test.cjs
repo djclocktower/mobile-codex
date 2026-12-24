@@ -77,19 +77,8 @@ test('starting a login cancels a running check without letting it overwrite the 
  const provider=new CliProvider('claude',{root,host:async()=>({}),emit:()=>{}});t.after(()=>provider.dispose());
  provider.launch=async()=>spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  const check=provider.check();while(!provider.probeChild)await new Promise(r=>setTimeout(r,5));
- const started=Date.now();await provider.setupStart('login');await check;
+ const started=Date.now();await provider.setupStart('connect');await check;
  assert.ok(Date.now()-started<10000);assert.equal(provider.cap.state,'login');
- await provider.setupStop();
-});
-for(const [id,state,expected] of [['agy','ready',true],['agy','login_required',false],['claude','ready',false]])
-test('signing in to '+id+' from '+state+(expected?' leaves':' does not leave')+' the current account',{timeout:15000},async t=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-switch-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const provider=new CliProvider(id,{root,host:async()=>({}),emit:()=>{}});t.after(()=>provider.dispose());
- Object.assign(provider.cap,{state,models:[{id:'old'}]});const launches=[];
- provider.launch=async(action,config)=>{launches.push({action,config});return spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});};
- await provider.setupStart('login');
- assert.deepEqual(launches,[{action:'login',config:{switchAccount:expected}}]);
- assert.equal(provider.cap.models.length,expected?0:1,'the previous account\'s models are not offered to the next one');
  await provider.setupStop();
 });
 test('a failed turn makes the next check real',{timeout:10000},async t=>{
@@ -187,7 +176,7 @@ output('PROMPT_0');readline.createInterface({input:process.stdin}).on('line',lin
 });`;
  provider.launch=async()=>spawn(process.execPath,['-e',script],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  const waitText=text=>new Promise(resolve=>{const check=()=>{if(events.some(e=>e.text===text))resolve();};waiters.push(check);check();});
- await provider.setupStart('install');await waitText('PROMPT_0');assert.equal(provider.setup.exitCode,null);
+ await provider.setupStart('connect');await waitText('PROMPT_0');assert.equal(provider.setup.exitCode,null);
  for(const [index,text] of ['y\n','n\n','\n','custom answer\n'].entries()){
   assert.deepEqual(await provider.setupInput(text),{ok:true});
   await waitText(index===3?'INPUTS_ACCEPTED':'PROMPT_'+(index+1));
@@ -221,7 +210,7 @@ async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacm
  `;
  const marker=`printf '%s\\n' '{"kind":"output","text":"OFFICIAL_INSTALLER_STARTED"}'`;
  provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no',MC_PACMAN_DB:db},stdio:['pipe','pipe','pipe'],windowsHide:true});
- await provider.setupStart('install');
+ await provider.setupStart('connect');
  if(during)await during({root,db,events});
  const code=await done;
  return {code,events,db,pacmanConfig:fs.readFileSync(configPath,'utf8')};
