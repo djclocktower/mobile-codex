@@ -17,6 +17,19 @@ const fakeCli={
   out({type:'result',subtype:'success',result:'echo:'+prompt.length,session_id:'native-1'});
  });`,
  hang:`process.stdin.resume();`,
+ // One Claude turn as the CLI prints it: thinking, a web search, a native edit, one of the app's tools, a usage limit.
+ busy:String.raw`require('node:readline').createInterface({input:process.stdin}).on('line',()=>{
+  const out=v=>process.stdout.write(JSON.stringify({session_id:'native-2',...v})+'\n');
+  const delta=d=>out({type:'stream_event',event:{type:'content_block_delta',index:0,delta:d}});
+  delta({type:'thinking_delta',thinking:'Let me check.'});delta({type:'signature_delta',signature:'x'});
+  out({type:'assistant',message:{content:[{type:'server_tool_use',id:'srv1',name:'WebSearch',input:{query:'maplibre markers'}}]}});
+  out({type:'user',message:{content:[{type:'tool_result',tool_use_id:'srv1',content:[{type:'text',text:'3 results'}]}]}});
+  out({type:'assistant',message:{content:[{type:'tool_use',id:'t2',name:'mcp__mobile__mobile_exec',input:{command:'npm test'}}]}});
+  out({type:'user',message:{content:[{type:'tool_result',tool_use_id:'t2',content:'ok'}]}});
+  delta({type:'text_delta',text:'Almost'});
+  out({type:'rate_limit_event',rate_limit_info:{status:'rejected',resetsAt:1900000000,rateLimitType:'five_hour'}});
+  out({type:'result',subtype:'success',is_error:true,result:"You've hit your session limit"});
+ });`,
 };
 function start(t,runScript='run'){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agents-service-'));
@@ -58,6 +71,18 @@ test('an agent turn streams deltas, then reports its native session',{timeout:20
  await assert.rejects(s.call('agents.run',{runId:'bad id',sessionId:'local-1',provider:'claude',prompt:'x'}),/run ID/);
  await assert.rejects(s.call('agents.run',{runId:'run-2',sessionId:'local-1',provider:'codex',prompt:'x'}),/Unsupported agent/);
  await assert.rejects(s.call('rooms.list'),/not supported/);
+});
+test('thinking, steps and the reset time of a limit reach the app',{timeout:20000},async t=>{
+ const s=start(t,'busy');
+ await s.call('agents.run',{runId:'run-3',sessionId:'chat-3',memberId:'claude',provider:'claude',model:'m1',effort:'',mode:'write',projectKey:'',approvalMode:'ask',nativeSession:'',prompt:'go',images:[]});
+ const end=await s.waitEvent(e=>e.method==='agents.event'&&e.params.kind==='error');
+ assert.deepEqual([end.params.message,end.params.resetsAt],["You've hit your session limit",1900000000000]);
+ const seen=s.events.filter(e=>e.method==='agents.event'&&['thinking','step','delta'].includes(e.params.kind)).map(e=>e.params);
+ assert.deepEqual(seen.map(e=>e.kind),['thinking','step','step','step','delta']);
+ assert.deepEqual(seen[1].step,{id:'srv1',kind:'web',title:'maplibre markers',state:'running'});
+ assert.deepEqual(seen[2],{runId:'run-3',kind:'step',update:true,step:{id:'srv1',output:'3 results',state:'done'}});
+ // The app ran mobile_exec itself, so only an update for an unknown step arrives, which it ignores.
+ assert.equal(seen[3].update,true);
 });
 test('stopping a running agent ends its turn as interrupted',{timeout:20000},async t=>{
  const s=start(t,'hang');

@@ -116,7 +116,7 @@ for (const permission of ['auto','default','missing']) test('Claude MCP auto rev
  t.after(()=>provider.close());const controller=new AbortController();
  const pending=provider.run({room:{id:'room',runId:'turn-1',mode:'write',projectKey:'p'},
    member:{id:'claude',model:'m',effort:'',approvalMode:'auto-review',session:{id:''}},
-   prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>true});
+   prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:true})});
  const outcome=pending.then(value=>({value}),error=>({error}));
  if(permission==='default'){
    assert.match((await outcome).error.message,/auto-review/i);
@@ -310,17 +310,19 @@ test('actual MCP HTTP endpoint authenticates, gates writes, revokes after cancel
  const tools=[];const provider=new CliProvider('agy',{root,host:async(method,args)=>{tools.push({method,args});return {ok:true};},emit:()=>{}});
  provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});t.after(()=>provider.close());
  const controller=new AbortController();let approved=false;
- const pending=provider.run({room:{id:'room',mode:'write',projectKey:'p'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>approved});
+ const pending=provider.run({room:{id:'room',mode:'write',projectKey:'p'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:approved,note:'use tabs'})});
  await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy'),port=s.server.address().port;
  assert.equal((await httpCall(port,'wrong',{action:'list'})).code,403);
- assert.equal((await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}})).code,403);assert.equal(tools.length,0);
+ const declined=await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}});
+ assert.equal(declined.code,403);assert.equal(declined.body.error,'The user declined the action. They said: use tabs');assert.equal(tools.length,0);
  approved=true;assert.equal((await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}})).code,200);assert.equal(tools.length,1);
+ assert.match(tools[0].args.callId,/^call-[0-9a-f]{16}$/);
  controller.abort();await assert.rejects(pending);await assert.rejects(httpCall(port,s.token,{action:'list'}));
 });
 test('read mode denies writes even when a caller offers approval',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-read-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const provider=new CliProvider('agy',{root,host:async()=>{throw new Error('must not reach host');},emit:()=>{}});provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});t.after(()=>provider.close());
- const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>true});
+ const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:true})});
  await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy');const response=await httpCall(s.server.address().port,s.token,{action:'call',name:'mobile_exec',arguments:{command:'echo bad'}});assert.equal(response.code,403);
  controller.abort();await assert.rejects(pending);
 });

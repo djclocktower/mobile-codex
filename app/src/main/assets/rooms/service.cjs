@@ -8,7 +8,8 @@ const write=value=>{if(!closed)process.stdout.write(JSON.stringify(value)+'\n');
 const emit=(method,params)=>write({method,params});
 const host=(method,params)=>new Promise((resolve,reject)=>{
   if(closed){reject(new Error('The Android connection was closed.'));return;}
-  const id='host-'+(++seq);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('The Android connection timed out.'));},method==='approve'?600000:240000);
+  // Only the user ends a question, and only the app ends a command: neither has a time limit here.
+  const id='host-'+(++seq);const timer=method==='approve'||method==='tool'?null:setTimeout(()=>{pending.delete(id);reject(new Error('The Android connection timed out.'));},240000);
   pending.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
   write({id,method:'host.'+method,params});
 });
@@ -40,17 +41,19 @@ function start(p) {
     await provider.validate(member);
     if(signal.aborted)throw new Error('The reply was stopped.');
     const result=await provider.run({room,member,prompt,images,signal,
-      approve:async(title,detail)=>{if(signal.aborted)return false;const r=await host('approve',{runId,sessionId:room.id,memberId:member.id,title,detail});return r.allow===true;},
+      approve:async(title,detail,callId)=>{if(signal.aborted)return {allow:false};return host('approve',{runId,sessionId:room.id,memberId:member.id,title,detail,callId});},
       event:e=>{if(signal.aborted)return;
         if(e.kind==='session')send('session',{id:e.id});
         if(e.kind==='delta'){const delta=String(e.text||'');if(text.length+delta.length>1000000){controller.abort();return;}text+=delta;send('delta',{text:delta});}
+        if(e.kind==='thinking')send('thinking',{text:String(e.text||'')});
+        if(e.kind==='step')send('step',{update:e.update===true,step:{...e.step,...(e.step.output?{output:e.step.output.slice(-65536)}:{}),...(e.step.diff?{diff:e.step.diff.slice(0,131072)}:{})}});
         if(e.kind==='status')send('status',{status:e.status||'working'});}});
     if(signal.aborted)throw new Error('The reply was stopped.');
     const final=String(result.text||text);
     if(final.length>1000000)throw new Error('The reply exceeded the 1,000,000-character limit.');
     if(!result.sessionId)throw new Error('The provider did not return a session ID.');
     send('final',{text:final,sessionId:result.sessionId});
-  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted,terminationConfirmed:error?.terminationConfirmed===true}))
+  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted,resetsAt:error?.resetsAt||0,terminationConfirmed:error?.terminationConfirmed===true}))
     .finally(()=>runs.delete(runId));
   return {ok:true};
 }

@@ -191,6 +191,7 @@ class CliProvider {
       this.sessions.set(key,s);
       lines(s.child.stdout,e=>{
         const turn=s.turn;if(!turn)return;
+        turn.touch();
         if(this.id==='claude'&&e.type==='system'&&e.subtype==='init') {
           s.nativeAutoReview=e.permissionMode==='auto';
           if(turn.member.approvalMode==='auto-review'&&!s.nativeAutoReview) {
@@ -204,7 +205,8 @@ class CliProvider {
         for(const n of normalize(this.id,e)) {
           if(n.kind==='session'){s.sessionId=n.id;turn.event(n);}
           else if(n.kind==='final'){s.signature=signatureFor(n.sessionId||s.sessionId);turn.resolve({text:n.text,sessionId:n.sessionId||s.sessionId});}
-          else if(n.kind==='error')turn.reject(new Error(n.message));else turn.event(n);
+          else if(n.kind==='limit')turn.resetsAt=n.resetsAt;
+          else if(n.kind==='error')turn.reject(Object.assign(new Error(n.message),{resetsAt:turn.resetsAt}));else turn.event(n);
         }
       },error=>{s.turn?.reject(error);terminate(s.child);});
       // Credentials and raw diagnostics never enter history. The start of them is kept in the
@@ -217,7 +219,7 @@ class CliProvider {
     }
     if(signal.aborted){await this.end(s);throw new Error('The reply was stopped.');}
     return new Promise((resolve,reject)=>{
-      let settled=false;
+      let settled=false,calls=0,timer;
       const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',cancel);s.turn=null;
         // A failed turn may be the first sign of a lost login: don't answer the next check from cache.
         if(error&&!signal.aborted)this.checkedAt=0;
@@ -227,9 +229,11 @@ class CliProvider {
           this.end(s).then(confirmed=>{error.terminationConfirmed=confirmed===true;reject(error);},()=>reject(error));
         }else{s.idleTimer=setTimeout(()=>this.end(s),300000).unref();resolve(value);}};
       const cancel=()=>finish(new Error('The reply was stopped.'));
-      const timer=setTimeout(()=>finish(new Error('The reply took longer than 10 minutes.')),600000);
+      // Work may take hours, but a CLI that says nothing for ten minutes is stuck. Tools and questions to the user don't count.
+      const touch=(change=0)=>{calls+=change;clearTimeout(timer);if(!settled&&!calls)timer=setTimeout(()=>finish(new Error('No answer for 10 minutes.')),600000);};
+      touch();
       const imageKey=this.id==='agy'&&input.images?.length?randomBytes(16).toString('hex'):null;
-      s.turn={...input,imageKey,resolve:value=>finish(null,value),reject:error=>finish(error)};
+      s.turn={...input,imageKey,touch,resolve:value=>finish(null,value),reject:error=>finish(error)};
       signal.addEventListener('abort',cancel,{once:true});
       const data=providerInput(this.id,input.prompt,input.images||[],imageKey);
       s.child.stdin.write(JSON.stringify(data)+'\n',error=>{if(error)finish(error);});
@@ -263,10 +267,17 @@ class CliProvider {
           if(mutating && room.mode!=='write')throw new Error('A read-only room cannot edit files or run commands.');
           if(mutating && member.approvalMode==='auto-review' && (this.id!=='claude'||!s.nativeAutoReview))
             throw new Error('The provider\'s auto-review is not turned on.');
-          if(mutating && !await turn.approve(p.name,JSON.stringify(p.arguments,null,2)))throw new Error('The user declined the action.');
-          if(turn.signal.aborted||s.turn!==turn)throw new Error('The action was stopped.');
-          turn.event({kind:'status',status:'working'});
-          result=await this.host('tool',{roomId:room.id,runId:room.runId,projectKey:room.projectKey,mode:room.mode,name:p.name,arguments:p.arguments||{}});
+          const callId='call-'+randomBytes(8).toString('hex');
+          turn.touch(1);
+          try {
+            if(mutating) {
+              const answer=await turn.approve(p.name,JSON.stringify(p.arguments||{},null,2),callId);
+              if(!answer.allow)throw new Error('The user declined the action.'+(answer.note?' They said: '+answer.note:''));
+            }
+            if(turn.signal.aborted||s.turn!==turn)throw new Error('The action was stopped.');
+            turn.event({kind:'status',status:'working'});
+            result=await this.host('tool',{roomId:room.id,runId:room.runId,projectKey:room.projectKey,mode:room.mode,name:p.name,arguments:p.arguments||{},callId});
+          } finally {turn.touch(-1);}
         }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(result));
       }catch(error){res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({error:error.message}));}
