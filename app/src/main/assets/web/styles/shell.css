@@ -1,0 +1,8 @@
+/* Layout of the whole window, the sidebar and the top bar. */
+.splash { height: 100%; background: var(--bg); }
+.app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; }
+.app.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+.app.with-panel { grid-template-columns: var(--sidebar) minmax(0, 1fr) minmax(20rem, var(--panel-width)); }
+.app.with-panel.sidebar-hidden { grid-template-columns: minmax(0, 1fr) minmax(20rem, var(--panel-width)); }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; }
+@media (max-width: 899.98px) { .app, .app.with-panel, .app.sidebar-hidden, .app.with-panel.sidebar-hidden { grid-template-columns: minmax(0, 1fr); } }

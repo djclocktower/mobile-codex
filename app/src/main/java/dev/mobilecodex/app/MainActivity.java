@@ -43,19 +43,22 @@ public final class MainActivity extends Activity implements Engine.Ui {
         }
     }
     static WebResourceResponse packagedUiResponse(AssetManager assets, Uri uri) {
-        String path = uri.getPath();
-        if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || path == null
-                || !(path.equals("/index.html") || path.equals("/app.css") || path.equals("/visual-system.css") || path.equals("/spacing.css")
-                || path.equals("/ensemble.js") || path.equals("/ensemble.css") || path.equals("/app.js") || path.equals("/ui-core.js") || path.equals("/locale.js") || path.equals("/agents-ui.js") || path.equals("/agents.css") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/reports.js"))) {
-            return deniedResponse();
-        }
-        String mime = path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : "text/html";
+        String path = uri.getPath(), mime = path == null ? null : uiMime(path);
+        if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || mime == null) return deniedResponse();
+        boolean text = mime.startsWith("text/") || mime.equals("application/javascript");
         try {
-            return new WebResourceResponse(mime, "UTF-8", 200, "OK",
-                Map.of("Cache-Control", "no-store", "X-Content-Type-Options", "nosniff"), assets.open("web" + path));
+            return new WebResourceResponse(mime, text ? "UTF-8" : null, 200, "OK",
+                Map.of("Cache-Control", text ? "no-store" : "private, max-age=86400", "X-Content-Type-Options", "nosniff"), assets.open("web" + path));
         } catch (Exception e) {
             return deniedResponse();
         }
+    }
+    /** The type of a packaged screen file, or null. The pattern admits no "..", encoded or hidden names, so nothing outside web/ is reachable. */
+    static String uiMime(String path) {
+        if (path.equals("/index.html")) return "text/html";
+        if (!path.matches("(?:/[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+\\.(?:css|js|woff2|svg|png)")) return null;
+        return path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : path.endsWith(".woff2") ? "font/woff2"
+            : path.endsWith(".svg") ? "image/svg+xml" : "image/png";
     }
     static boolean isBrowserUri(Uri uri, boolean allowHttp) {
         return ("https".equals(uri.getScheme()) || (allowHttp && "http".equals(uri.getScheme())))

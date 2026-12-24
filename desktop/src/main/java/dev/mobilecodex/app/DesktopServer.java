@@ -93,11 +93,11 @@ final class DesktopServer implements DesktopApp.Pages {
     private static String page() throws IOException {
         String html;
         try (InputStream in = new android.content.res.AssetManager().open("web/index.html")) { html = new String(in.readAllBytes(), StandardCharsets.UTF_8); }
-        String policy = "connect-src 'none'", styles = "<link rel=\"stylesheet\" href=\"live.css\">", scripts = "<script src=\"ui-core.js\" defer></script>";
+        String policy = "connect-src 'none'", styles = "<!-- host:styles -->", scripts = "<!-- host:scripts -->";
         if (!html.contains(policy) || !html.contains(styles) || !html.contains(scripts)) throw new IOException("The packaged page no longer matches the PC bridge");
         return html.replace(policy, "connect-src 'self'")
-            .replace(styles, styles + "\n  <link rel=\"stylesheet\" href=\"desktop/desktop.css\">\n  <link rel=\"icon\" href=\"codex-logo.png\">")
-            .replace(scripts, "<script src=\"desktop/shim.js\"></script>\n  " + scripts);
+            .replace(styles, "<link rel=\"stylesheet\" href=\"desktop/desktop.css\">\n  <link rel=\"icon\" href=\"codex-logo.png\">")
+            .replace(scripts, "<script src=\"desktop/shim.js\"></script>");
     }
 
     private void handle(HttpExchange exchange) {
@@ -166,11 +166,11 @@ final class DesktopServer implements DesktopApp.Pages {
             return;
         }
         // Everything else is a packaged asset. The pattern admits no "..", query tricks or absolute paths.
-        if (!path.matches("(?:/[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+\\.(?:css|js|png|webp|json)")) throw new java.io.FileNotFoundException();
+        if (!path.matches("(?:/[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+\\.(?:css|js|woff2|svg|png|webp|json)")) throw new java.io.FileNotFoundException();
         String mime = path.endsWith(".css") ? "text/css; charset=utf-8" : path.endsWith(".js") ? "application/javascript; charset=utf-8"
-            : path.endsWith(".png") ? "image/png" : path.endsWith(".webp") ? "image/webp" : "application/json";
+            : path.endsWith(".png") ? "image/png" : path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".woff2") ? "font/woff2" : path.endsWith(".webp") ? "image/webp" : "application/json";
         try (InputStream in = new android.content.res.AssetManager().open("web" + path)) {
-            stream(exchange, mime, in, path.endsWith(".png") || path.endsWith(".webp") ? "private, max-age=86400" : "no-store");
+            stream(exchange, mime, in, path.endsWith(".png") || path.endsWith(".webp") || path.endsWith(".woff2") ? "private, max-age=86400" : "no-store");
         }
     }
 
