@@ -41,7 +41,7 @@ class TestedBeforeTests(unittest.TestCase):
         for path, content in [('app/src/main/assets/web/app.js', b'changed'),
                               ('app/build.gradle', GRADLE.replace(b'versionCode 52', b'versionCode 52\n        minSdk 30')),
                               ('package-lock.json', LOCK.replace(b'26.1.0', b'27.0.0')),
-                              ('app/src/main/java/Engine.java', b'new'), ('tools/verify_ui_layout.cjs', b'new')]:
+                              ('app/src/main/java/Engine.java', b'new'), ('tests/screen/shell.test.cjs', b'new')]:
             with self.subTest(path=path):
                 changed = self.base(); changed[path] = content
                 self.assertNotEqual(self.fingerprint(self.base()), self.fingerprint(changed))

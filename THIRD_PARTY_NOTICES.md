@@ -31,9 +31,13 @@ PRoot 5.1.107.96 (GPL version 2 `COPYING` file), libtalloc 2.5.0 (LGPL version 3
 
 The optional Arch Linux ARM root filesystem is downloaded only at the user's request from the official Termux proot-distro v4.29.0 release. It is not bundled in the APK. Its URL, SHA-256, size, and provenance are pinned in `app/src/main/assets/linux/manifest.json`. The distribution's packages retain their own licenses and source obligations; their notices and package metadata remain in the installed root filesystem. Upstream: https://github.com/termux/proot-distro/releases/tag/v4.29.0 and https://archlinuxarm.org.
 
-## Chat icon vocabulary and renderer adaptation
+## Screen
 
-The Chat WebView icon renderer uses the vocabulary and category mappings from nokryong/ChatGPT-DCCon-Renderer-Optimized, userscript.js at commit 98e9aee413c2ff6a91531f46f4a92da008b19a95, integrated at the same repository owner's request. Source: https://github.com/nokryong/ChatGPT-DCCon-Renderer-Optimized. Public icon artwork is read from the owner's Firebase Storage bucket with the existing packaged artwork as fallback. No Firebase authentication credentials or SDK are bundled.
+The screen bundles unmodified copies of preact 11.3.0 (MIT), htm 3.1.1 (Apache-2.0), marked 18.4.4 (MIT) and highlight.js 11.13.0 (BSD-3-Clause) in `app/src/main/assets/web/vendor/`, and the fonts Hanken Grotesk and JetBrains Mono (SIL Open Font License 1.1) in `web/fonts/`.
+
+Parts of the sign-in flow, the checkpoints, the timeline and the composer are adapted from T3 Code (MIT, copyright 2026 T3 Tools Inc., https://github.com/pingdotgg/t3code, commit a8c6b102). Files that carry adapted code say so. Ensemble is not affiliated with T3 Code and does not use its name, logo or artwork.
+
+The complete license texts are packaged in `assets/legal/SCREEN-LICENSES.md`.
 
 ## Invited agents
 

@@ -8,9 +8,11 @@ export const NAMES = {claude: 'Claude', codex: 'Codex', gemini: 'Gemini', local:
 const saved = key => { try { return JSON.parse(localStorage.getItem('ensemble.' + key)); } catch { return null; } };
 const persist = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
 
+/** What a snapshot may leave out. */
+const EMPTY = {ready: false, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
 let state = {
   loaded: false,
-  engine: {ready: false, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}},
+  engine: EMPTY,
   ui: {
     sidebar: false,                              // drawer on a phone
     sidebarHidden: !!saved('sidebarHidden'),     // collapsed on a wide screen
@@ -130,7 +132,7 @@ export function applyTheme() {
 
 export function boot() {
   dark?.addEventListener?.('change', applyTheme);
-  on('state', next => setEngine(reconcile(state.engine, {...next, thread: keepHistory(state.engine.thread, next.thread)})));
+  on('state', next => setEngine(reconcile(state.engine, {...EMPTY, ...next, thread: keepHistory(state.engine.thread, next.thread)})));
   on('message.delta', data => delta(data, 'text'));
   on('step.delta', data => delta(data, 'output'));
   on('notice', data => toast(data.message, {tone: data.tone || 'info'}));
@@ -138,7 +140,7 @@ export function boot() {
   on('viewport', data => setUi({keyboard: !!data.keyboardVisible}));
   start();
   applyTheme();
-  call('state').then(next => setEngine(reconcile(state.engine, next)), error => toast(error.message, {tone: 'error'}));
+  call('state').then(next => setEngine(reconcile(state.engine, {...EMPTY, ...next})), error => toast(error.message, {tone: 'error'}));
 }
 
 /* Selections used in several places */

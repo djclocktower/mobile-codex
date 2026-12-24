@@ -1,1 +1,43 @@
-/* connect */
+/* The first screen, and an agent's row wherever it is shown. */
+.connect { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.connect-page { position: relative; display: flex; flex-direction: column; min-height: 100%; width: min(27.5rem, 100%); margin: 0 auto; padding: calc(var(--safe-t) + max(3.5rem, 13vh)) var(--s5) calc(var(--safe-b) + var(--s6)); }
+.connect-back { position: absolute; top: calc(var(--safe-t) + var(--s2)); left: var(--s2); }
+.connect-head { margin-bottom: var(--s8); }
+.connect-head .logo { margin-bottom: var(--s5); }
+.connect-head h1 { font-size: var(--t-2xl); letter-spacing: -.022em; line-height: 1.15; } .connect-head h1:focus-visible { outline: none; }
+.connect-head p { margin-top: var(--s2); color: var(--text-2); font-size: var(--t-read); text-wrap: pretty; }
+.agents { border-top: 1px solid var(--line); }
+.agents > .agent { padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
+.connect-foot { display: grid; gap: var(--s3); margin-top: var(--s6); text-align: center; }
+.connect-foot .btn { min-height: 2.75rem; animation: fade var(--med) var(--ease); }
+.connect-foot p { color: var(--text-2); font-size: var(--t-sm); }
+@media (max-width: 640px) { .connect-page { padding-top: calc(var(--safe-t) + max(3.5rem, 9vh)); } .connect-foot { margin-top: auto; padding-top: var(--s6); } .connect-foot .btn { min-height: 3rem; } }
+
+.agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); min-height: 2.75rem; }
+.agent-who { flex: 1 1 min(7rem, 40vw); min-width: 0; }
+.agent-who h3 { font-size: var(--t-read); } .agent-who p { color: var(--text-2); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.agent-ok, .agent-wait { display: grid; place-items: center; width: var(--control); height: var(--control); color: var(--ok); } .agent-wait { color: var(--text-3); }
+.agent-ok { animation: pop var(--med) var(--ease); } .agent-ok .icon { stroke-width: 2.25; }
+.agent-body { padding-top: var(--s3); animation: fade var(--med) var(--ease); }
+.agents .agent-body { padding-inline-start: 3.25rem; }
+.agent-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
+.agent-steps i { display: block; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.agent-steps b { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--agent); transition: width var(--slow) var(--ease); }
+.agent-steps .waiting b { width: 40%; animation: along 1.6s ease-in-out infinite; }
+.agent-steps span { display: block; margin-top: .375rem; color: var(--text-3); font-size: var(--t-xs); font-weight: 500; } .agent-steps .now span { color: var(--text); font-weight: 600; } .agent-steps .done span { color: var(--text-2); } .agent-steps em { font-style: normal; font-weight: 500; color: var(--text-2); }
+@keyframes along { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .agent-steps .waiting b { animation: none; } }
+.agent-says { margin-top: var(--s3); font-size: var(--t-sm); color: var(--text-2); text-wrap: pretty; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); margin-top: var(--s3); } .agent-actions:empty { display: none; }
+.agent-row .ghost { color: var(--text-2); margin-inline-end: calc(var(--s2) * -1); }
+.agent-actions .ghost { color: var(--text-2); } .agent-actions .ghost:first-child { margin-inline-start: calc(var(--s3) * -1); }
+.agent-log { width: 100%; max-height: 12rem; overflow: auto; margin-top: var(--s1); padding: var(--s3); border-radius: var(--r-md); background: var(--sunken); color: var(--text-2); font-size: var(--t-xs); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-error { color: var(--bad); font-size: var(--t-sm); overflow-wrap: anywhere; text-wrap: pretty; }
+.agent-code { margin-top: var(--s3); } .agent-code label { display: block; margin-bottom: var(--s2); font-size: var(--t-sm); } .agent-code > div { display: flex; gap: var(--s2); }
+
+.choices { border-top: 1px solid var(--line); }
+.choice { display: flex; align-items: center; gap: var(--s4); width: 100%; padding: var(--s4) var(--s1); border-bottom: 1px solid var(--line); }
+.choice:hover b { text-decoration: underline; text-underline-offset: .2em; text-decoration-color: var(--line-strong); }
+.choice > .icon { color: var(--text-2); } .choice > .icon.sm { color: var(--text-3); }
+.choice b, .access b { display: block; font-weight: 600; font-size: var(--t-read); } .choice small, .access p { color: var(--text-2); font-size: var(--t-sm); }
+.access { display: flex; gap: var(--s4); padding: var(--s4) var(--s1); border-block: 1px solid var(--line); } .access > .icon { color: var(--text-2); margin-top: .1875rem; } .access .btn { margin-top: var(--s3); }

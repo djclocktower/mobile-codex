@@ -74,10 +74,9 @@ final class FloatingChat implements Engine.Ui {
     }
     private ImageView faceView(int size) {
         ImageView view = new ImageView(service); view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(Color.WHITE);
-        int inset = Math.max(1, size / 6); view.setPadding(inset, inset, inset, inset);
+        GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(service.getColor(R.color.launcher_background));
         view.setBackground(circle); view.setClipToOutline(true); view.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        view.setImageResource(R.drawable.mobile_codex_logo); return view;
+        view.setImageResource(R.drawable.launcher_foreground); return view;
     }
     /** The app logo stays fixed; the status dot signals activity. */
     private void updateFace() {

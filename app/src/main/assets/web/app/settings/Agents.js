@@ -1,0 +1,63 @@
+/* Accounts, the model for new messages, and what is left of each plan. */
+import {html, useEffect, useState} from '../../vendor/preact.js';
+import {AGENTS, NAMES, act, connected, toast, useStore} from '../store.js';
+import {Button, IconButton, Menu, MenuItem, Switch, ask, useNow} from '../ui.js';
+import {Icon} from '../icons.js';
+import {cls, plural, resets} from '../format.js';
+import {Agent} from '../connect/Agent.js';
+import {Row, Section, Select} from './parts.js';
+
+const EFFORT = {none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Maximum'};
+
+function Usage({usage, now}) {
+  if (!usage?.length) return null;
+  return html`<ul class="limits">${usage.map(({label, remaining, resetsAt}) => { const left = Math.round(remaining); return html`<li key=${label} class=${cls(left < 10 && 'low')}>
+    <span>${label}</span><span class="meter" role="meter" aria-label=${label + ' left'} aria-valuemin="0" aria-valuemax="100" aria-valuenow=${left}><i style=${{width: left + '%'}}/></span><span class="tnum">${left}% left</span><small>${resets(resetsAt, now)}</small></li>`; })}</ul>`;
+}
+/** Some ChatGPT plans come with credits that refill a used-up limit. */
+function Credits() {
+  const [credits, setCredits] = useState(null), [busy, setBusy] = useState(false);
+  const load = () => act('rpc', {method: 'account/rateLimits/read', params: {}}).then(r => setCredits(r?.rateLimitResetCredits || null));
+  useEffect(() => { load(); }, []);
+  const next = [...credits?.credits || []].sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity))[0];
+  if (!(credits?.availableCount > 0) || !next) return null;
+  const use = async () => {
+    if (!await ask({title: 'Refill your Codex limit?', message: 'This uses one of your refills. It cannot be taken back.', confirm: 'Refill'})) return;
+    setBusy(true);
+    const result = await act('rpc', {method: 'account/rateLimitResetCredit/consume', params: {creditId: next.id, idempotencyKey: 'refill-' + next.id}});
+    setBusy(false);
+    if (result) { toast(['reset', 'alreadyRedeemed'].includes(result.outcome || result.status) ? 'Your Codex limit is full again.' : 'There is nothing to refill right now.'); load(); }
+  };
+  return html`<${Row} label="Refill a used-up limit" hint=${plural(credits.availableCount, 'refill') + ' available'}><${Button} size="sm" busy=${busy} onClick=${use}>Use one<//><//>`;
+}
+function Accounts({accounts}) {
+  if (accounts.length < 2) return null;
+  const remove = async ({key, email}) => { if (await ask({title: 'Remove this account?', message: `${email} will be signed out on this device.`, confirm: 'Remove', danger: true})) act('connect.remove', {agent: 'codex', key}); };
+  return html`<ul class="accounts" aria-label="Codex accounts">${accounts.map(a => html`<li key=${a.key}>
+    <button type="button" class="account" role="radio" aria-checked=${String(!!a.active)} onClick=${() => a.active || act('connect.switch', {agent: 'codex', key: a.key})}><i/><span class="truncate">${a.email}</span><small>${a.plan}</small></button>
+    ${!a.active && html`<${IconButton} icon="close" size="sm" label=${'Remove ' + a.email} onClick=${() => remove(a)}/>`}</li>`)}</ul>`;
+}
+function Connected({id}) {
+  const agent = useStore(s => s.engine.agents[id]), now = useNow(true, 60e3), model = agent.models?.find(m => m.id === agent.model) || agent.models?.find(m => m.default), efforts = model?.efforts || [];
+  // Always the full choice, so the engine never has to guess the rest.
+  const choose = patch => act('agent.set', {agent: id, model: agent.model, effort: agent.effort, fast: !!agent.fast, ...patch});
+  const pick = value => { const next = agent.models.find(m => m.id === value); choose({model: value, effort: next.efforts?.includes(agent.effort) ? agent.effort : next.efforts?.includes('medium') ? 'medium' : next.efforts?.[0] || '', fast: !!agent.fast && !!next.fast}); };
+  return html`<div class="agent-body set-agent">
+    ${id === 'codex' && html`<${Accounts} accounts=${agent.accounts || []}/>`}
+    ${agent.models?.length > 0 && html`<${Row} label="Model"><${Select} label=${NAMES[id] + ' model'} value=${model?.id} options=${agent.models.map(m => ({value: m.id, label: m.label}))} onChange=${pick}/><//>`}
+    ${efforts.length > 0 && html`<${Row} label="Effort" hint="Higher thinks longer and uses more of your plan."><${Select} label=${NAMES[id] + ' effort'} value=${agent.effort} options=${efforts.map(e => ({value: e, label: EFFORT[e] || e}))} onChange=${effort => choose({effort})}/><//>`}
+    ${model?.fast && html`<${Row} label="Fast mode" hint="Quicker answers, uses your plan faster."><${Switch} label=${NAMES[id] + ' fast mode'} checked=${agent.fast} onChange=${fast => choose({fast})}/><//>`}
+    <${Usage} usage=${agent.usage} now=${now}/>${id === 'codex' && html`<${Credits} key=${agent.account}/>`}
+  </div>`;
+}
+function More({id}) {
+  const out = async () => { if (await ask({title: `Sign out of ${NAMES[id]}?`, message: 'Your chats stay. You can connect again at any time.', confirm: 'Sign out', danger: true})) act('connect.signOut', {agent: id}); };
+  return html`<${Menu} label=${NAMES[id]} align="end" button=${props => html`<button type="button" class="icon-btn" aria-label=${NAMES[id] + ' account'} title="Account" ...${props}><${Icon} name="more"/></button>`}>${close => html`
+    ${id === 'codex' && html`<${MenuItem} icon="plus" onClick=${() => { close(); act('connect.start', {agent: id, add: true}); }}>Add another account<//>`}
+    <${MenuItem} icon="signout" onClick=${() => { close(); out(); }}>Sign out<//>`}<//>`;
+}
+export function Agents({at}) {
+  const any = useStore(s => connected(s.engine).length > 0);
+  return html`${AGENTS.map(id => html`<${Section} key=${id} id=${id} at=${at}><${Agent} id=${id} quiet=${any} menu=${html`<${More} id=${id}/>`}><${Connected} id=${id}/><//><//>`)}
+    <p class="set-note">These choices are for new messages. You can change the model in a chat too.</p>`;
+}

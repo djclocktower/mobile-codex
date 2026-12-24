@@ -72,7 +72,7 @@
     projects: none ? [] : [project, {key: 'site', name: 'portfolio', path: '/storage/emulated/0/Projects/portfolio', available: true, git: true, branch: 'redesign'}],
     project: none ? null : project, threads: none ? [] : threads, thread: null,
     draft: {members: none ? [] : ['claude', 'codex', 'gemini'], lead: 'claude', access: 'ask'}, approvals: [],
-    terminal: {running: false}, permissions: {allFilesAccess: true},
+    terminal: {id: '', revision: 0, running: false, stopping: false, inputError: '', output: '', exitCode: null}, permissions: {allFilesAccess: true}, phone: query.get('platform') === 'pc' ? null : {connected: true, enabled: false},
   };
   const running = reply('claude', [text('The parser is fine. I want to run the tests before changing anything.')], {status: 'streaming', endedAt: 0});
   if (scene === 'solo') state.thread = thread(solo());
@@ -111,6 +111,23 @@
     } catch { /* cancelled */ }
   }
   const files = {'': [{name: 'src', path: 'src', type: 'directory'}, {name: 'test', path: 'test', type: 'directory'}, {name: 'package.json', path: 'package.json', type: 'file', size: 812}, {name: 'README.md', path: 'README.md', type: 'file', size: 2304}], src: [{name: 'alerts', path: 'src/alerts', type: 'directory'}, {name: 'forecast.js', path: 'src/forecast.js', type: 'file', size: 1290}, {name: 'errors.js', path: 'src/errors.js', type: 'file', size: 310}]};
+  for (const row of Object.values(files).flat()) row.directory = row.type === 'directory';
+  // One command at a time, like the engine. "ask" waits for an answer.
+  const term = (more, name = 'terminal.state') => { Object.assign(state.terminal, more, {revision: state.terminal.revision + 1}); send(name, name === 'terminal.state' ? state.terminal : {id: state.terminal.id, revision: state.terminal.revision, text: more.text}); return {...state.terminal}; };
+  const print = text => { state.terminal.output += text; term({text}, 'terminal.output'); };
+  async function command(line) {
+    if (state.terminal.running) throw Error('A terminal command is running.');
+    const id = uid('t'), started = term({id, running: true, stopping: false, inputError: '', output: '', exitCode: null});
+    (async () => { await wait(120); if (line.startsWith('ask')) return print('Your name: '); if (line.startsWith('lines')) print(Array.from({length: Number(line.split(' ')[1])}, (_, i) => 'line ' + (i + 1) + '\n').join('')); else print('\x1b[32m✓\x1b[0m Hello from the preview.\r\n' + (line === 'false' ? '\x1b[31merror:\x1b[0m it broke\n' : '')); await wait(120); term({running: false, exitCode: line === 'false' ? 1 : 0}); })();
+    return started;
+  }
+  const skills = [{name: 'code-review', description: 'Reviews a change for bugs and risky edits before you commit it.', path: '/skills/code-review', enabled: true}, {name: 'pdf', interface: {displayName: 'PDF'}, description: 'Reads, fills and makes PDF files.', path: '/skills/pdf', enabled: false}];
+  const plugins = [{id: 'github', name: 'github', installed: true, enabled: true, interface: {displayName: 'GitHub', shortDescription: 'Issues, pull requests and reviews'}}, {id: 'figma', name: 'figma', installed: false, enabled: false, interface: {displayName: 'Figma', shortDescription: 'Read designs and their values'}}, {id: 'sentry', name: 'sentry', installed: false, enabled: false, interface: {displayName: 'Sentry', shortDescription: 'Look into errors from your live app'}}];
+  const rpc = {
+    'skills/list': () => ({data: [{cwd: '', skills, errors: []}]}), 'skills/config/write': a => { skills.find(s => s.path === a.path).enabled = a.enabled; return {}; }, 'plugin/list': () => ({marketplaces: [{name: 'store', plugins}]}), 'plugin/read': a => ({plugin: {description: '', skills: [{}, {}], mcpServers: ['x'], hooks: []}}), 'plugin/install': a => { Object.assign(plugins.find(p => p.name === a.pluginName), {installed: true, enabled: true}); return {appsNeedingAuth: []}; }, 'plugin/uninstall': a => { plugins.find(p => p.id === a.pluginId).installed = false; return {}; },
+    'config/read': () => ({config: {mcp_servers: {linear: {url: 'https://example.com/mcp'}}}}), 'mcpServerStatus/list': () => ({data: [{name: 'github', authStatus: 'oAuth', tools: {a: {}, b: {}, c: {}}}, {name: 'linear', authStatus: 'notLoggedIn', tools: {}}]}), 'mcpServer/oauth/login': () => ({authorizationUrl: 'https://example.com/sign-in'}),
+    'account/rateLimits/read': () => ({rateLimitResetCredits: {availableCount: 1, credits: [{id: 'c1', expiresAt: now + 9 * 1440 * min}]}}), 'account/rateLimitResetCredit/consume': () => ({outcome: 'reset'}),
+  };
   const target = () => state.thread || state.draft;
   const actions = {
     state: () => state, 'connect.start': a => { connect(a.agent); }, 'connect.open': () => {}, 'connect.cancel': a => { Object.assign(state.agents[a.agent], {state: 'disconnected', step: '', url: '', detail: ''}); publish(); },
@@ -133,8 +150,12 @@
     'git.status': () => ({git: true, branch: 'main', files: checkpoint.files.map(f => ({...f, staged: false}))}), 'git.diff': () => ({diff}), 'git.commit': () => { send('notice', {message: 'Committed', tone: 'success'}); return {ok: true}; },
     'files.list': a => ({entries: files[a.path || ''] || []}), 'files.search': a => ({entries: Object.values(files).flat().filter(f => f.name.includes(a.query))}), 'files.grep': a => ({matches: [{path: 'src/forecast.js', line: 14, text: '  const res = await fetch(url);'}]}), 'files.read': a => ({path: a.path, content: a.path.endsWith('.md') ? '# Weather app\n\nA small forecast app.\n\n- fast\n- offline\n' : 'import {endpoint} from \'./api.js\';\n\nexport async function forecast(city) {\n  const url = endpoint(city);\n  const res = await fetch(url);\n  return res.json();\n}\n', sha256: 'x'.repeat(64)}),
     'attachments.pick': () => ({attachments: [{id: uid('f'), name: 'screenshot.png', mime: 'image/png', size: 48213, image: true}], errors: [], cancelled: false}),
-    'terminal.run': async a => { state.terminal = {running: true}; send('terminal.state', state.terminal); await wait(200); send('terminal.output', {text: '$ ' + a.command + '\nHello from the preview.\n'}); state.terminal = {running: false, exitCode: 0}; send('terminal.state', state.terminal); return {ok: true}; }, 'terminal.state': () => state.terminal, 'terminal.stop': () => ({ok: true}),
-    'notifications.state': () => ({enabled: true, vibration: true, permission: true}), 'updates.state': () => ({versionName: '1.0.0', status: 'idle', available: false}), 'instructions.read': () => ({content: 'Prefer small changes. Run the tests.', activePath: 'AGENTS.md'}), 'linux.status': () => ({supported: true, installed: true, enabled: true}),
+    'terminal.run': a => command(a.command), 'terminal.state': () => state.terminal, 'terminal.input': a => { print('Hello ' + a.text + '\n'); term({running: false, exitCode: 0}); return {ok: true, queued: true, id: a.id}; }, 'terminal.stop': () => { term({running: false, exitCode: 143}); return state.terminal; },
+    'images.read': a => ({name: a.path, svg: true, url: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#8ab"/><circle cx="220" cy="70" r="30" fill="#fff"/></svg>')}), 'outputs.prepare': a => ({id: uid('f'), name: a.path.split('/').pop()}),
+    rpc: a => rpc[a.method]?.(a.params) || {}, 'ui.textSize': a => ({percent: a.percent || 100}), 'devtools.check': () => ({ok: true, checks: [{name: 'Git', ok: true, output: 'git version 2.48.1'}, {name: 'Node.js', ok: true, output: 'v24.4.0'}, {name: 'Python', ok: true, output: 'Python 3.13.1'}]}),
+    'skills.import': () => { skills.push({name: 'release-notes', description: 'Writes release notes from the last changes.', path: '/skills/release-notes', enabled: true}); return {path: '/skills/release-notes'}; }, 'phone.stop': () => { state.phone.enabled = false; publish(); }, 'ui.phoneEnable': () => { state.phone.enabled = true; publish(); return state.phone; },
+    'connect.remove': a => { state.agents.codex.accounts = state.agents.codex.accounts.filter(x => x.key !== a.key); publish(); }, 'instructions.provider.read': a => ({provider: a.provider, content: 'Prefer small changes. Run the tests.', revision: 'r1'}), 'instructions.save': a => a, 'instructions.provider.save': a => a,
+    'notifications.state': () => ({enabled: true, vibration: true, permission: true}), 'updates.state': () => ({revision: 1, versionName: '1.0.0', status: 'idle', available: false, message: 'You have the latest version.', repository: 'owner/app', prereleases: true}), 'updates.check': () => ({revision: 2, versionName: '1.0.0', status: 'available', available: true, candidate: {versionName: '1.1.0', size: 88e6, sha256: 'abc', notes: 'Faster start.'}, message: 'A new version is ready to download.', repository: 'owner/app', prereleases: true}), 'instructions.read': () => ({content: 'Prefer small changes. Run the tests.', activePath: 'AGENTS.md'}), 'linux.status': () => ({supported: true, installed: true, enabled: true, state: 'ready', busy: false, hasFiles: true, downloadBytes: 210e6}),
   };
   window.Native = {textSize: () => '{"percent":100}', async postMessage(raw) {
     const {id, action, args = {}} = JSON.parse(raw); calls.push({action, args});
