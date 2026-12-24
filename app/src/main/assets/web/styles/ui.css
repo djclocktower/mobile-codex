@@ -89,6 +89,7 @@ button.chip:hover, .chip[aria-expanded='true'] { background: var(--hover); color
 /* Dialogs: centred on a wide screen, a sheet on a phone. */
 .dialog-scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: var(--s4); background: var(--scrim); animation: fade var(--fast); }
 .dialog { display: flex; flex-direction: column; width: min(var(--dialog, 30rem), 100%); max-height: min(44rem, calc(100dvh - 2rem)); border-radius: var(--r-xl); background: var(--bg); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); animation: pop var(--med) var(--ease); overflow: hidden; }
+.dialog:focus-visible, .menu:focus-visible { outline: none; }
 .dialog-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s4) var(--s3) var(--s2) var(--s5); }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: var(--t-lg); }
 .dialog-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s2) var(--s5) var(--s5); overscroll-behavior: contain; }

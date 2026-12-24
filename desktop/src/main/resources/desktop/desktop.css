@@ -1,31 +1,21 @@
-/* PC-only presentation. Controls for phone-only features are hidden rather than left to fail. */
-.desktop-dialog { width: min(640px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); }
-.desktop-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
-.desktop-dialog-body { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
-.desktop-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.desktop-path { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line, #8884); background: transparent; color: inherit; }
-.desktop-places { display: flex; flex-wrap: wrap; gap: 6px; }
-.desktop-folders { display: flex; flex-direction: column; min-height: 180px; max-height: 44vh; overflow: auto; border: 1px solid var(--line, #8884); border-radius: 12px; padding: 4px; }
-.desktop-folder { all: unset; box-sizing: border-box; cursor: pointer; padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; }
-.desktop-folder:hover, .desktop-folder:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
-.desktop-folder:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.desktop-note:empty { display: none; }
-.desktop-approval { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
-.desktop-offline-banner { display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2147483647; padding: 10px 16px; border-radius: 12px; background: #b3261e; color: #fff; box-shadow: 0 6px 24px #0006; }
-.desktop-offline .desktop-offline-banner { display: block; }
+/* What only the PC app shows: its own dialogs, the offline banner and the drop hint. Uses the app's design tokens. */
+.desktop-dialog { width: min(36rem, calc(100vw - 2rem)); max-height: min(42rem, calc(100dvh - 2rem)); padding: 0; border: 0; border-radius: var(--r-xl); background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); overflow: hidden; }
+.desktop-dialog[open] { display: flex; flex-direction: column; animation: pop var(--med) var(--ease); }
+.desktop-dialog::backdrop { background: var(--scrim); }
+.desktop-dialog h2 { padding: var(--s5) var(--s5) var(--s3); font-size: var(--t-lg); }
+.desktop-body { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; padding: 0 var(--s5) var(--s4); overflow: auto; }
+.desktop-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5) var(--s4); border-top: 1px solid var(--line); }
+.desktop-first { margin-inline-end: auto; }
+.desktop-places { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.desktop-folders { flex: 1; min-height: 14rem; max-height: 46vh; padding: var(--s1); border-radius: var(--r-md); background: var(--sunken); overflow: auto; }
+.desktop-folder { display: block; width: 100%; min-height: var(--row); padding: var(--s1) var(--s3); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.desktop-folder:hover { background: var(--hover); }
+.desktop-folder:focus-visible { outline-offset: -2px; }
+.desktop-none { padding: var(--s3); color: var(--text-2); }
+.desktop-note { color: var(--bad); font-size: var(--t-sm); } .desktop-note:empty { display: none; }
+.desktop-question { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
-/* Features that depend on Android itself: dictation, Live voice, phone control, the Linux
-   guest (Claude and Gemini run directly on a PC), APK updates and the report relay. */
-.desktop #voice-input, .desktop #live-start, .desktop #dictation,
-.desktop #phone-stop-banner, .desktop #storage-access, .desktop #storage-status,
-.desktop #linux-environment-card, .desktop .linux-enable-row,
-.desktop .devtools-card:has(#phone-settings), .desktop .devtools-card:has(#linux-voice-row),
-.desktop .devtools-card:has(#devtools-check) > p.muted:last-child,
-.desktop #report-open, .desktop #report-open + p,
-.desktop .provider-account-prerequisite,
-.desktop .text-size-row, .desktop .notification-permission-row,
-.desktop .settings-row:has(#notification-vibration-toggle),
-.desktop [data-settings-tab="updates"], .desktop [data-settings-panel="updates"] { display: none !important; }
-
-/* The sidebar mark is sized for a phone drawer; on a wide window the name sits beside it. */
-.desktop .brand { width: auto; height: auto; gap: 8px; background: none; box-shadow: none; }
+.desktop-banner, .desktop-hint { display: none; position: fixed; left: 50%; transform: translateX(-50%); z-index: 90; padding: var(--s2) var(--s4); border-radius: var(--r-lg); font-size: var(--t-sm); font-weight: 550; box-shadow: var(--shadow-3); }
+.desktop-banner { top: var(--s3); background: var(--bad-bg); color: var(--bad); }
+.desktop-hint { bottom: var(--s12); background: var(--ink); color: var(--on-ink); pointer-events: none; }
+.desktop-offline .desktop-banner, .desktop-drop .desktop-hint { display: block; }
