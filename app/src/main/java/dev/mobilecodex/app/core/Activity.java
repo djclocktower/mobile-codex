@@ -129,7 +129,4 @@ public final class Activity {
     }
     private static String head(String value, int limit) { return value.length() <= limit ? value : value.substring(0, limit) + "\n…"; }
     private static String tail(String value, int limit) { return value.length() <= limit ? value : "…\n" + value.substring(value.length() - limit); }
-    private static void put(JSONObject target, String name, Object value) {
-        try { target.put(name, value); } catch (JSONException impossible) { throw new IllegalArgumentException(impossible); }
-    }
 }

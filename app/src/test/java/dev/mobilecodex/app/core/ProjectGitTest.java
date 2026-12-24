@@ -1,0 +1,74 @@
+package dev.mobilecodex.app.core;
+
+import org.json.*;
+import org.junit.*;
+import org.junit.rules.TemporaryFolder;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import static org.junit.Assert.*;
+
+public class ProjectGitTest {
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+    private File root, home;
+    private ProjectGit git;
+    @Before public void setup() throws Exception {
+        root = temp.newFolder("project"); home = temp.newFolder("home");
+        git = new ProjectGit(this::command);
+    }
+    private ProcessBuilder command(File directory, List<String> arguments) {
+        List<String> argv = new ArrayList<>(List.of("git")); argv.addAll(arguments);
+        ProcessBuilder builder = new ProcessBuilder(argv).directory(directory);
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+        builder.environment().put("HOME", home.getPath()); builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+        return builder;
+    }
+    private String run(String... arguments) throws Exception { return new String(ProcessOutput.run(command(root, List.of(arguments)), 1 << 20, 20), StandardCharsets.UTF_8); }
+    private void write(String path, String text) throws Exception { Path file = root.toPath().resolve(path); Files.createDirectories(file.getParent()); Files.write(file, text.getBytes(StandardCharsets.UTF_8)); }
+    private void identity() throws Exception { run("config", "--global", "user.name", "Sam Doe"); run("config", "--global", "user.email", "sam@example.com"); }
+    private static Map<String, JSONObject> files(JSONObject status) { Map<String, JSONObject> out = new TreeMap<>(); JSONArray rows = status.optJSONArray("files"); for (int i = 0; i < rows.length(); i++) out.put(rows.optJSONObject(i).optString("path"), rows.optJSONObject(i)); return out; }
+
+    @Test public void aFolderWithoutGitIsNotAnError() throws Exception {
+        JSONObject status = git.status(root);
+        assertFalse(status.getBoolean("git")); assertEquals(0, status.getJSONArray("files").length()); assertNull(ProjectGit.branch(root));
+        assertEquals("This project does not use Git.", assertThrows(IOException.class, () -> git.commit(root, "x")).getMessage());
+    }
+    @Test public void showsAndCommitsEverythingUnderTheUsersName() throws Exception {
+        run("init", "-q", "-b", "trunk"); identity();
+        write("a.txt", "one\n"); write("mit leer & ü.txt", "x\ny\n");
+        assertEquals("trunk", git.status(root).getString("branch"));
+        assertEquals(1, files(git.status(root)).get("a.txt").getInt("additions")); // before the first commit
+        assertEquals("trunk", git.commit(root, "First").getString("branch"));
+        assertEquals(0, git.status(root).getJSONArray("files").length());
+        write("a.txt", "one\ntwo\n"); run("add", "a.txt"); write("a.txt", "one\ntwo\nthree\n"); Files.delete(root.toPath().resolve("mit leer & ü.txt")); write("src/new.js", "let a;\n");
+        Map<String, JSONObject> files = files(git.status(root));
+        assertEquals(Set.of("a.txt", "mit leer & ü.txt", "src/new.js"), files.keySet());
+        assertEquals("modified", files.get("a.txt").getString("status")); assertTrue(files.get("a.txt").getBoolean("staged")); assertEquals(2, files.get("a.txt").getInt("additions"));
+        assertEquals("deleted", files.get("mit leer & ü.txt").getString("status")); assertEquals(2, files.get("mit leer & ü.txt").getInt("deletions"));
+        assertEquals("added", files.get("src/new.js").getString("status")); assertFalse(files.get("src/new.js").getBoolean("staged"));
+        assertTrue(git.diff(root, "a.txt").getString("diff").contains("+three")); assertTrue(git.diff(root, "src/new.js").getString("diff").contains("+let a;"));
+        git.commit(root, "Second");
+        assertEquals("Sam Doe <sam@example.com> Second", run("log", "-1", "--format=%an <%ae> %s").trim());
+        assertEquals("There is nothing to commit.", assertThrows(IOException.class, () -> git.commit(root, "Third")).getMessage());
+        assertThrows(Exception.class, () -> git.diff(root, "../outside"));
+    }
+    @Test public void withoutANameNothingIsCommittedOrStaged() throws Exception {
+        run("init", "-q"); write("a.txt", "one\n");
+        assertTrue(assertThrows(IOException.class, () -> git.commit(root, "First")).getMessage().startsWith("Git does not know who you are yet."));
+        assertFalse(files(git.status(root)).get("a.txt").getBoolean("staged"));
+    }
+    @Test public void aHookThatRefusesIsQuoted() throws Exception {
+        run("init", "-q"); identity(); write("a.txt", "one\n");
+        write(".git/hooks/pre-commit", "#!/bin/sh\necho 'Tests are failing.' >&2\nexit 1\n"); assertTrue(new File(root, ".git/hooks/pre-commit").setExecutable(true));
+        assertEquals("Git: Tests are failing.", assertThrows(IOException.class, () -> git.commit(root, "First")).getMessage());
+    }
+    @Test public void aProjectInsideARepositoryOnlyTouchesItsOwnFolder() throws Exception {
+        run("init", "-q"); identity(); write("top.txt", "1\n"); write("app/in.txt", "1\n"); run("add", "top.txt");
+        File top = root, app = new File(root, "app");
+        assertEquals(Set.of("in.txt"), files(git.status(app)).keySet());
+        assertTrue(git.diff(app, "in.txt").getString("diff").contains("+1"));
+        git.commit(app, "App only");
+        assertEquals(Set.of("top.txt"), files(git.status(top)).keySet());
+    }
+}

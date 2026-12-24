@@ -111,7 +111,4 @@ public final class CodexItems {
         }
         return String.join("\n", out);
     }
-    private static void put(JSONObject target, String name, Object value) {
-        try { target.put(name, value); } catch (JSONException impossible) { throw new IllegalArgumentException(impossible); }
-    }
 }
