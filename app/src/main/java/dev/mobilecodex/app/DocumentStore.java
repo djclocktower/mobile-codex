@@ -17,13 +17,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 import dev.mobilecodex.app.core.ProjectRegistry;
+import dev.mobilecodex.app.core.TextEdit;
+import dev.mobilecodex.app.core.TextSearch;
+import dev.mobilecodex.app.core.ToolArgs;
+import dev.mobilecodex.app.core.ToolCatalog;
 import dev.mobilecodex.app.core.WorkspacePath;
 import static dev.mobilecodex.app.core.Json.*;
 
 /** SAF operations, with verified local-volume mapping for the shell working directory. */
 public final class DocumentStore {
     public static final int TEXT_LIMIT = 1024 * 1024;
-    private static final int BACKUP_LIMIT = 32 * 1024 * 1024;
+    private static final int BACKUP_LIMIT = 32 * 1024 * 1024, GREP_LIMIT = 20000;
     private final Context context;
     private Uri tree;
     private String label = "Codex";
@@ -506,7 +510,58 @@ public final class DocumentStore {
         byte[] data = bytes(resolve(path), TEXT_LIMIT);
         return obj("path", path, "content", decode(data), "sha256", WorkspacePath.hash(data));
     }
+    /** Finds text inside files. A folder the device can open directly is walked as files, others through their provider. */
+    public synchronized JSONObject grep(JSONObject args) throws IOException {
+        ToolArgs.check(ToolCatalog.find("mobile_grep"), args);
+        requireWorkspaceAvailable();
+        String path = args.optString("path");
+        if (path.equals(".") || path.equals("./")) path = "";
+        TextSearch search = new TextSearch(args.optString("query"), args.optBoolean("regex"), args.optBoolean("ignore_case"), args.optString("glob"));
+        File root = directDirectory();
+        if (root != null) {
+            for (String segment : WorkspacePath.segments(path)) {
+                root = new File(root, segment);
+                if (Files.isSymbolicLink(root.toPath())) throw new IOException(t("Symbolic links cannot be searched."));
+            }
+            if (!root.exists()) throw new FileNotFoundException(t("File not found: ") + path);
+        }
+        ArrayDeque<Map.Entry<String, Object>> pending = new ArrayDeque<>();
+        pending.add(Map.entry(path, root != null ? root : resolve(path)));
+        for (int visited = 0; !pending.isEmpty() && !search.full(); visited++) {
+            if (visited >= GREP_LIMIT) { search.truncated = true; break; }
+            Map.Entry<String, Object> next = pending.remove();
+            String at = next.getKey();
+            if (next.getValue() instanceof File file) {
+                if (Files.isSymbolicLink(file.toPath())) continue;
+                File[] children = file.isDirectory() ? file.listFiles() : null;
+                if (children != null) {
+                    Arrays.sort(children);
+                    for (File child : children) if (!TextSearch.SKIPPED.contains(child.getName())) pending.add(Map.entry(child(at, child.getName()), child));
+                } else if (file.isFile() && file.length() <= TEXT_LIMIT && search.wants(at)) grepFile(search, at, () -> localBytes(file, TEXT_LIMIT));
+            } else if (next.getValue() instanceof Node node) {
+                if (node.directory()) { for (Node child : children(node)) if (!TextSearch.SKIPPED.contains(child.name)) pending.add(Map.entry(child(at, child.name), child)); }
+                else if (node.size <= TEXT_LIMIT && search.wants(at)) grepFile(search, at, () -> bytes(node, TEXT_LIMIT));
+            }
+        }
+        return obj("matches", search.matches, "truncated", search.truncated);
+    }
+    private static String child(String parent, String name) { return parent.isEmpty() ? name : parent + "/" + name; }
+    private interface Source { byte[] read() throws IOException; }
+    /** A file that is unreadable or not text has no matches; it must not end the search. */
+    private void grepFile(TextSearch search, String path, Source source) {
+        String text;
+        try { text = decode(source.read()); } catch (IOException ignored) { return; }
+        search.add(path, text);
+    }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
+        if (operation.equals("mobile_edit")) {
+            // The version of the text that was just read guards the write, so a change in between is refused.
+            ToolArgs.check(ToolCatalog.find(operation), args);
+            JSONObject now = read(args.getString("path"));
+            return prepare("mobile_write", obj("path", args.getString("path"), "expectedSha256", now.getString("sha256"),
+                "content", TextEdit.apply(args.getString("path"), now.getString("content"), args.getString("old_string"),
+                    args.getString("new_string"), args.optBoolean("replace_all"))));
+        }
         if (generalSelected()) return prepareLocal(operation, args);
         requireTree();
         String path = args.getString("path");

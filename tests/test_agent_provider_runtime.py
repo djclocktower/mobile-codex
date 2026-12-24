@@ -54,6 +54,30 @@ class RoomProviderRuntimeTests(unittest.TestCase):
             self.assertEqual(json.loads(output.getvalue())['result'], selected)
             self.assertTrue(relay.call_args.args[1]['attachmentServer'])
 
+    def test_mobile_mcp_delivers_notes_of_teammates_next_to_any_result(self):
+        relay_spec = importlib.util.spec_from_file_location('room_mcp', Path(runtime.__file__).with_name('mobile-mcp.py'))
+        mcp = importlib.util.module_from_spec(relay_spec)
+        relay_spec.loader.exec_module(mcp)
+        cases = [({'path': 'ä.txt'}, ['{"path": "ä.txt"}']),
+                 ({'path': 'a', 'teamNotes': 'Gemini: metric units'}, ['{"path": "a"}', 'Gemini: metric units']),
+                 ({'teamText': 'Sent to Codex.'}, ['Sent to Codex.']),
+                 ({'teamText': 'Sent.', 'teamNotes': 'Hi'}, ['Sent.', 'Hi'])]
+        with tempfile.TemporaryDirectory() as root:
+            config = Path(root) / 'run.json'
+            config.write_text('{"mcp": {}}', encoding='utf-8')
+            calls = ''.join(json.dumps({'id': n, 'method': 'tools/call', 'params': {'name': 'mobile_read', 'arguments': {}}}) + '\n' for n in range(5))
+            output = StringIO()
+            with patch.object(sys, 'argv', ['mobile-mcp.py', str(config)]), patch.object(sys, 'stdin', StringIO(calls)), \
+                 patch.object(sys, 'stdout', output), \
+                 patch.object(mcp, 'relay', side_effect=[dict(value) for value, _ in cases] + [RuntimeError('src/a.js is being changed by Codex')]):
+                mcp.main()
+        results = [json.loads(line)['result'] for line in output.getvalue().splitlines()]
+        for (_, texts), result in zip(cases, results):
+            self.assertEqual([part['text'] for part in result['content']], texts)
+            self.assertNotIn('isError', result)
+        self.assertTrue(results[-1]['isError'])
+        self.assertEqual(results[-1]['content'][0]['text'], 'src/a.js is being changed by Codex')
+
     def test_native_auto_review_is_detected_from_this_clis_permission_choices(self):
         help_text = '--permission-mode <mode> choices: default, acceptEdits, auto, dontAsk\n  --model <model>'
         self.assertTrue(runtime.supports_auto_review('claude', help_text))

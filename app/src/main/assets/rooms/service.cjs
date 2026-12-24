@@ -25,7 +25,7 @@ function start(p) {
   const prompt=String(p.prompt||'');if(!prompt||prompt.length>200000)throw new Error('The context for the agent is empty or too long.');
   const images=turnImages(p.images);
   // The CLI provider calls this pair a room and a member; here the room is one chat.
-  const room={id:p.sessionId,runId,mode:p.mode||'chat',projectKey:p.projectKey||''};
+  const room={id:p.sessionId,runId,mode:p.mode||'chat',team:p.team===true,projectKey:p.projectKey||''};
   const member={id:p.memberId,model:String(p.model||''),effort:String(p.effort||''),approvalMode:p.approvalMode||'ask',session:{id:String(p.nativeSession||'')}};
   const controller=new AbortController(),signal=controller.signal;let text='';
   const send=(kind,data={})=>emit('agents.event',{runId,kind,...data});

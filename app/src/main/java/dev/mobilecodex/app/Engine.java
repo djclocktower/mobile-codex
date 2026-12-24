@@ -3612,6 +3612,7 @@ public final class Engine {
                     JSONObject result = switch (tool) {
                         case "mobile_list" -> documents.list(args.optString("path", ""));
                         case "mobile_search" -> documents.search(args.getString("query"));
+                        case "mobile_grep" -> documents.grep(args);
                         case "mobile_read" -> documents.read(args.getString("path"));
                         default -> throw new IOException(t("Unknown file tool."));
                     };
@@ -3972,7 +3973,7 @@ public final class Engine {
             documents.requireWorkspaceAvailable();
             if(ToolCatalog.WRITE.contains(tool))return documents.commit(documents.prepare(tool,args));
             if(PhoneToolCatalog.NAMES.contains(tool))return PhoneUseService.execute(context,tool,args);
-            return switch(tool){case "mobile_read"->documents.read(args.getString("path"));case "mobile_list"->documents.list(args.optString("path"));case "mobile_search"->documents.search(args.getString("query"));default->throw new IOException("Unsupported mobile tool");};
+            return switch(tool){case "mobile_read"->documents.read(args.getString("path"));case "mobile_list"->documents.list(args.optString("path"));case "mobile_search"->documents.search(args.getString("query"));case "mobile_grep"->documents.grep(args);default->throw new IOException("Unsupported mobile tool");};
         });
         if(!read)event("files.changed",obj("roomId",roomId));reply.complete(result,null);
     }
