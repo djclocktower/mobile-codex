@@ -55,8 +55,8 @@ class UpdateRuntimeTests(unittest.TestCase):
         lock = json.loads(update_runtime.LOCK.read_text())
         upstream = lock.get('upstreamVersion', lock['version'])
         self.assertIsNotNone(update_runtime.version_key(upstream))
-        html = (update_runtime.ROOT / 'app/src/main/assets/web/index.html').read_text(encoding='utf-8')
-        self.assertIn(f"Android Codex port {upstream}", html)
+        notices = (update_runtime.ROOT / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
+        self.assertIn(f'codex-cli-termux@{upstream}', notices)
 
     def test_stock_runtime_cannot_replace_a_patched_build(self):
         lock = dict(LOCK, patchSha256='verified-source-patch')

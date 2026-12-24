@@ -1,0 +1,44 @@
+/* The screen's store: what keeps long, streaming chats cheap to draw. */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+globalThis.window = {matchMedia: () => null};
+globalThis.localStorage = {getItem: () => null, setItem() {}};
+globalThis.document = {hidden: true, documentElement: {dataset: {}}};
+const {reconcile, patchPart} = await import('../app/src/main/assets/web/app/store.js');
+const {plural, duration, bytes} = await import('../app/src/main/assets/web/app/format.js');
+
+const chat = () => [{id: 'a', role: 'user', text: 'Hi'}, {id: 'b', role: 'assistant', parts: [{id: 'p', type: 'text', text: 'He'}]}];
+test('an identical snapshot keeps every object, so nothing is drawn again', () => {
+  const before = {messages: chat(), ready: true};
+  assert.equal(reconcile(before, {messages: chat(), ready: true}), before);
+});
+test('only the changed message and its parents are replaced', () => {
+  const before = {messages: chat()}, after = {messages: chat()};
+  after.messages[1].parts[0].text = 'Hello';
+  const next = reconcile(before, after);
+  assert.notEqual(next, before); assert.equal(next.messages[0], before.messages[0]); assert.equal(next.messages[1].parts[0].text, 'Hello');
+});
+test('messages are matched by id when older ones are dropped from the front', () => {
+  const before = chat(), next = reconcile(before, [chat()[1]]);
+  assert.equal(next.length, 1); assert.equal(next[0], before[1]);
+});
+test('removed fields and shorter lists do not survive', () => {
+  assert.deepEqual(reconcile({a: 1, b: 2}, {a: 1}), {a: 1});
+  assert.deepEqual(reconcile([1, 2], [1]), [1]);
+  assert.deepEqual(reconcile({a: [1]}, {a: null}), {a: null});
+});
+test('streamed text is appended to its part and other messages are untouched', () => {
+  const before = chat(), next = patchPart(before, {id: 'b', partId: 'p', delta: 'llo'}, 'text');
+  assert.equal(next[1].parts[0].text, 'Hello'); assert.equal(next[0], before[0]); assert.equal(before[1].parts[0].text, 'He');
+});
+test('a part that is not known yet is created at the end', () => {
+  const next = patchPart(chat(), {id: 'b', partId: 'new', delta: 'x'}, 'text');
+  assert.deepEqual(next[1].parts.at(-1).text, 'x'); assert.equal(next[1].parts.length, 2);
+});
+test('text for a message that is not on screen is ignored', () => {
+  const before = chat(); assert.equal(patchPart(before, {id: 'gone', partId: 'p', delta: 'x'}, 'text'), before);
+});
+test('numbers read naturally', () => {
+  assert.equal(plural(1, 'file'), '1 file'); assert.equal(plural(3, 'file'), '3 files');
+  assert.match(duration(4200), /4/); assert.match(bytes(2048), /2/);
+});

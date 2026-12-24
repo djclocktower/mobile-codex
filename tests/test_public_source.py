@@ -19,10 +19,10 @@ class PublicSourceTests(unittest.TestCase):
                 self.assertIsNotNone(package, relative)
                 self.assertEqual(package.group(1).replace('.', '/'), str(Path(relative).parent).replace('\\', '/'))
 
-    def test_default_application_identity_is_neutral(self):
+    def test_default_application_identity_belongs_to_this_app(self):
         gradle = (ROOT / 'app/build.gradle').read_text(encoding='utf-8')
         self.assertIn("namespace 'dev.mobilecodex.app'", gradle)
-        self.assertIn("applicationId 'dev.mobilecodex.app'", gradle)
+        self.assertIn("applicationId 'dev.djclocktower.ensemble'", gradle)
 
     def test_source_and_docs_do_not_embed_developer_home_paths(self):
         roots = [ROOT / 'app/src', ROOT / 'docs', ROOT / 'tools', ROOT / '.github']

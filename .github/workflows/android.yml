@@ -60,7 +60,7 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           sudo apt-get install -y fonts-noto-cjk
-          npm run test:layout
+          npm run test:screen
       # Diagnostic screenshots only when a check failed; successful runs must not spend artifact quota.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure() && steps.reuse.outputs.reused != 'true'
@@ -68,11 +68,7 @@ jobs:
         with:
           name: ui-check-reports
           path: |
-            artifacts/ui-preview/
-            artifacts/ui-review/
-            artifacts/project-identity-preview/
-            artifacts/chat-switch-preview/
-            artifacts/text-size-preview/
+            artifacts/screen/
           retention-days: 7
   build:
     name: Build verified APK once

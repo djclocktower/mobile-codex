@@ -11,7 +11,7 @@ function job(name) {
 test('required checks gate Android work; only trusted private artifact uploads tolerate quota failures',()=>{
  const checks=job('checks'),build=job('build');
  assert.match(checks,/npm test/);
- assert.match(checks,/npm run test:layout/);
+ assert.match(checks,/npm run test:screen/);
  assert.match(checks,/unittest discover/);
  assert.doesNotMatch(checks,/setup-android|gradlew|prepare_runtime|sdkmanager/);
  assert.match(build,/^    needs: checks$/m);
