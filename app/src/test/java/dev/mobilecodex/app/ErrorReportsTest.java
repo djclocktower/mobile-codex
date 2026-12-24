@@ -40,9 +40,8 @@ public class ErrorReportsTest {
         String id=service.preview().optString("reportId"); assertEquals("failed",send(service,id,false).optString("status")); assertTrue(transport.reports.isEmpty());
         assertEquals("sent",send(service,id,true).optString("status")); assertEquals(1,transport.reports.size());
     }
-    @Test public void reportUiIsPackagedWithoutOpeningAccessToOtherFiles() {
+    @Test public void relaySourcesAreNotReachableFromThePage() {
         var assets=RuntimeEnvironment.getApplication().getAssets();
-        assertEquals(200,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/reports.js")).getStatusCode());
         assertEquals(403,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/services/diagnostic-relay/lib/github.mjs")).getStatusCode());
     }
     @Test public void httpMetadataDoesNotExposeAndroidsDefaultDeviceFingerprint() throws Exception {

@@ -1,0 +1,5 @@
+<resources>
+    <color name="launcher_background">#111315</color>
+    <!-- The page background of styles/tokens.css, so that starting up shows no flash. -->
+    <color name="page">#FAFBFC</color>
+</resources>

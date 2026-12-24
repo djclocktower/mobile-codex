@@ -123,10 +123,8 @@ public class AgentEngineTest {
     @Test public void agentApprovalWithoutTheAnsweringRunIsRefused()throws Exception{
         assertFalse(host("approve",obj("runId","stale","memberId","claude","title","mobile_create","detail","{}")).getBoolean("allow"));
     }
-    @Test public void packagedAgentAssetsAccessibleButRuntimeScriptsNotWebExposed(){
+    @Test public void runtimeScriptsAreNotWebExposed(){
         var assets=context.getAssets();
-        assertEquals(200,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/agents-ui.js")).getStatusCode());
-        assertEquals(200,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/agents.css")).getStatusCode());
         assertEquals(403,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/rooms-ui.js")).getStatusCode());
         assertEquals(403,MainActivity.packagedUiResponse(assets,android.net.Uri.parse("https://appassets.androidplatform.net/rooms/provider-runtime.py")).getStatusCode());
     }

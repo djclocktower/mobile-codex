@@ -28,20 +28,6 @@ import java.util.Set;
 import static dev.mobilecodex.app.core.Json.*;
 
 public final class MainActivity extends Activity implements Engine.Ui {
-    static boolean isPackagedLogoPath(String path) {
-        return "/codex-logo.png".equals(path);
-    }
-    static WebResourceResponse packagedLogoResponse(AssetManager assets, Uri uri) {
-        if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || !isPackagedLogoPath(uri.getPath())) {
-            return deniedResponse();
-        }
-        try {
-            return new WebResourceResponse("image/png", null, 200, "OK",
-                Map.of("Cache-Control", "private, max-age=86400", "X-Content-Type-Options", "nosniff"), assets.open("web/codex-logo.png"));
-        } catch (Exception e) {
-            return deniedResponse();
-        }
-    }
     static WebResourceResponse packagedUiResponse(AssetManager assets, Uri uri) {
         String path = uri.getPath(), mime = path == null ? null : uiMime(path);
         if (!"https".equals(uri.getScheme()) || !HOST.equals(uri.getHost()) || mime == null) return deniedResponse();
@@ -151,7 +137,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         dictation = new InlineDictation(this, value -> event("voice.state", value));
         web = new WebView(this);
         web.setOnDragListener(this::onFileDrop);
-        web.setBackgroundColor(Color.WHITE);
+        web.setBackgroundColor(getColor(R.color.page));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -174,9 +160,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         return new WebResourceResponse(engine.images.mime(id), null, 200, "OK",
                             Map.of("Cache-Control", "private, max-age=86400", "X-Content-Type-Options", "nosniff"), engine.images.open(id));
                     } catch (Exception e) { return denied(); }
-                }
-                if (isPackagedLogoPath(path)) {
-                    return packagedLogoResponse(getAssets(), uri);
                 }
                 return packagedUiResponse(getAssets(), uri);
             }
@@ -376,7 +359,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         boolean dark = "dark".equals(choice) || ("system".equals(choice)
             && (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES);
-        int background = Color.parseColor(dark ? "#101012" : "#fafafa");
+        int background = Color.parseColor(dark ? "#111315" : "#FAFBFC");
         root.setBackgroundColor(background); web.setBackgroundColor(background);
         var controller = WindowCompat.getInsetsController(getWindow(), web);
         controller.setAppearanceLightStatusBars(!dark);

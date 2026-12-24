@@ -167,7 +167,7 @@ def jpackageTask = { String taskName, List<String> extra ->
             if (!os.windows) fileTree(new File(input.get().asFile, 'tools')).matching { include 'node/bin/node', 'codex/bin/*', 'codex/codex-path/*', 'codex/codex-resources/**' }.each { it.setExecutable(true, false) }
         }
         executable = new File(launcher.metadata.installationPath.asFile, os.windows ? 'bin/jpackage.exe' : 'bin/jpackage')
-        args = ['--name', 'Ensemble', '--app-version', packageVersion,
+        args = ['--name', 'Ensemble', '--app-version', packageVersion, '--icon', file('packaging/icon/ensemble.' + (os.windows ? 'ico' : os.macOsX ? 'icns' : 'png')).path,
             '--input', input.get().asFile.path, '--main-jar', 'ensemble-desktop.jar',
             '--main-class', 'dev.mobilecodex.app.DesktopMain', '--dest', output.get().asFile.path,
             '--add-modules', 'java.base,java.desktop,jdk.httpserver,jdk.crypto.ec,jdk.charsets',

@@ -82,9 +82,9 @@ public class DesktopStorageTest {
         assertFalse(new JsonPreferences(file).contains("mode"));
     }
 
-    @Test public void imageBoundsAreReadFromPackagedArtwork() throws Exception {
+    @Test public void imageBoundsAreReadFromTheHeader() throws Exception {
         BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
-        try (InputStream in = new android.content.res.AssetManager().open("web/codex-logo.png")) { BitmapFactory.decodeStream(in, null, bounds); }
+        try (InputStream in = Files.newInputStream(java.nio.file.Path.of("packaging/icon/ensemble.png"))) { BitmapFactory.decodeStream(in, null, bounds); }
         assertEquals("image/png", bounds.outMimeType);
         assertTrue(bounds.outWidth > 0 && bounds.outHeight > 0);
         // WebP bounds come from the container header (VP8X: 24-bit width-1 and height-1).

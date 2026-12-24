@@ -96,7 +96,7 @@ final class DesktopServer implements DesktopApp.Pages {
         String policy = "connect-src 'none'", styles = "<!-- host:styles -->", scripts = "<!-- host:scripts -->";
         if (!html.contains(policy) || !html.contains(styles) || !html.contains(scripts)) throw new IOException("The packaged page no longer matches the PC bridge");
         return html.replace(policy, "connect-src 'self'")
-            .replace(styles, "<link rel=\"stylesheet\" href=\"desktop/desktop.css\">\n  <link rel=\"icon\" href=\"codex-logo.png\">")
+            .replace(styles, "<link rel=\"stylesheet\" href=\"desktop/desktop.css\">\n  <link rel=\"icon\" href=\"icon.svg\">")
             .replace(scripts, "<script src=\"desktop/shim.js\"></script>");
     }
 
