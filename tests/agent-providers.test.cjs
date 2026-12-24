@@ -327,6 +327,24 @@ test('read mode denies writes even when a caller offers approval',async t=>{
  controller.abort();await assert.rejects(pending);
 });
 
+test('team tools need a team turn but no approval, also in a read-only chat',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-team-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const calls=[],asked=[];const provider=new CliProvider('agy',{root,host:async(method,args)=>{calls.push(args.name);return {teamText:'ok'};},emit:()=>{}});let launches=0;
+ provider.launch=async()=>{launches++;return spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});};t.after(()=>provider.close());
+ const member={id:'agy',model:'',effort:'',session:{id:''}},approve=async name=>{asked.push(name);return false;};
+ const call=(name,args={})=>{const s=provider.sessions.get('room-agy');return httpCall(s.server.address().port,s.token,{action:'call',name,arguments:args});};
+ const turn=async(team,check)=>{const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read',team},member,prompt:'wait',signal:controller.signal,event:()=>{},approve});
+  await new Promise(r=>setTimeout(r,50));await check();controller.abort();await assert.rejects(pending);};
+ await turn(true,async()=>{assert.equal((await call('team_note',{to:'all',text:'x'})).code,200);assert.equal((await call('mobile_grep',{query:'x'})).code,200);assert.equal((await call('mobile_edit',{path:'x'})).code,403);});
+ await turn(false,async()=>assert.equal((await call('team_note',{to:'all',text:'x'})).code,403));
+ assert.deepEqual(calls,['team_note','mobile_grep']);assert.deepEqual(asked,[]);
+ // A warm CLI keeps its tool list, so joining a team starts a fresh one.
+ const solo=await provider.run({room:{id:'room',mode:'read'},member,prompt:'one',signal:new AbortController().signal,event:()=>{}});member.session.id=solo.sessionId;
+ const before=launches;
+ await provider.run({room:{id:'room',mode:'read'},member,prompt:'two',signal:new AbortController().signal,event:()=>{}});assert.equal(launches,before);
+ await provider.run({room:{id:'room',mode:'read',team:true},member,prompt:'three',signal:new AbortController().signal,event:()=>{}});assert.equal(launches,before+1);
+});
+
 // Stops must work through PRoot, which ignores SIGTERM and whose children can keep our pipes.
 const {terminate,settleOnExit}=require('../app/src/main/assets/rooms/providers.cjs');
 const posix=process.platform!=='win32';

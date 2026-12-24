@@ -16,6 +16,12 @@ def relay(config, payload):
     except urllib.error.HTTPError as error:
         raise RuntimeError(json.load(error).get('error', 'Tool access denied')) from None
 
+def content(value):
+    """What teammates said since the last call travels with any result, as a text of its own."""
+    notes = value.pop('teamNotes', '')
+    text = value['teamText'] if 'teamText' in value else json.dumps(value, ensure_ascii=False)
+    return [{'type': 'text', 'text': part} for part in (text, notes) if part]
+
 def main():
     if os.name == 'nt':
         # MCP messages are UTF-8; Windows would otherwise read and write the system's legacy code page.
@@ -43,7 +49,7 @@ def main():
                 params = request.get('params', {})
                 value = relay(config, {'action': 'call', 'name': params.get('name'),
                                        'arguments': params.get('arguments', {}), 'attachmentServer': attachment_server})
-                result = value if attachment_server else {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
+                result = value if attachment_server else {'content': content(value)}
             else:
                 raise RuntimeError('Unsupported MCP method')
             response = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}

@@ -171,7 +171,8 @@ class CliProvider {
   async setupStop() {const child=this.setup;this.setup=null;await terminate(child,3000,15000);return {ok:true};}
   async run(input) {
     const {room,member,signal}=input, key=room.id+'-'+member.id;
-    const signatureFor=id=>JSON.stringify([room.mode,room.projectKey,member.model,member.effort,member.approvalMode||'ask',id]);
+    // CLIs read the tool list once, so joining or leaving a team needs a fresh one.
+    const signatureFor=id=>JSON.stringify([room.mode,room.team===true,room.projectKey,member.model,member.effort,member.approvalMode||'ask',id]);
     const signature=signatureFor(member.session.id);
     let s=this.sessions.get(key);
     // Stop and immediate resend can arrive before the previous process exits.
@@ -262,8 +263,10 @@ class CliProvider {
         if(p.action==='list')result=await this.host('tools',{roomId:room.id,runId:room.runId,mode:room.mode});
         else {
           if(room.mode==='chat')throw new Error('Tools are not available in a chat-only room.');
-          const read=['mobile_read','mobile_list','mobile_search','mobile_phone_status','mobile_phone_apps','mobile_phone_screen'];
-          const mutating=!read.includes(p.name);
+          const team=String(p.name).startsWith('team_');
+          if(team && !room.team)throw new Error('Team tools are only available while working in a team.');
+          const read=['mobile_read','mobile_list','mobile_search','mobile_grep','mobile_phone_status','mobile_phone_apps','mobile_phone_screen'];
+          const mutating=!team&&!read.includes(p.name);
           if(mutating && room.mode!=='write')throw new Error('A read-only room cannot edit files or run commands.');
           if(mutating && member.approvalMode==='auto-review' && (this.id!=='claude'||!s.nativeAutoReview))
             throw new Error('The provider\'s auto-review is not turned on.');
