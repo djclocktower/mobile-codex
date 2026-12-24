@@ -13,6 +13,8 @@ function createServer() {
       if (url.pathname === '/' || url.pathname === '/index.html') return send(200, fs.readFileSync(path.join(web, 'index.html'), 'utf8').replace('<!-- host:scripts -->', '<script src="/mock.js"></script>'), 'text/html');
       if (url.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
       if (url.pathname === '/mock.js') return send(200, fs.readFileSync(path.join(__dirname, 'mock.js')), 'application/javascript');
+      // Pictures the mock engine talks about: any id gives the same small drawing.
+      if (url.pathname.startsWith('/images/')) return send(200, '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#9db7c9"/><circle cx="590" cy="180" r="70" fill="#f6e3a1"/><path d="M0 600V430l220-150 180 130 160-90 240 170v110z" fill="#4f6b62"/></svg>', 'image/svg+xml');
       const file = path.normalize(path.join(web, decodeURIComponent(url.pathname)));
       if (!file.startsWith(web + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(404, 'Not found');
       return send(200, fs.readFileSync(file), types[path.extname(file)] || 'application/octet-stream');
