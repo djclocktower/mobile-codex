@@ -1,7 +1,7 @@
 """What the stand-ins for `claude`, `agy` and `codex` do in a chat. The message itself says what, one instruction a line:
 
   say TEXT | think TEXT           stream an answer, or a thought
-  wait SECONDS
+  wait SECONDS | PATH             do nothing for a time, or until the file exists
   run COMMAND                     run a shell command
   write PATH TEXT                 create or replace a file (\\n starts a new line)
   edit PATH OLD => NEW            replace text in a file
@@ -36,6 +36,14 @@ from pathlib import Path
 
 WORD = re.compile(r'^(say|think|wait|run|write|edit|read|grep|tool|web|ask|prompt|memory|limit|fail)\b ?(.*)$')
 OUT = threading.Lock()
+
+
+def pause(what, sleep):
+    if not what.startswith('/'):
+        return sleep(float(what))
+    for _ in range(400):
+        if os.path.exists(what) or sleep(0.05):
+            return
 
 
 def send(value):
@@ -144,7 +152,7 @@ def answer(turn, prompt, session):
             for piece in re.findall(r'\s*\S+', rest):
                 turn.thought(piece)
         elif word == 'wait':
-            time.sleep(float(rest))
+            pause(rest, time.sleep)
         elif word == 'run':
             result('The command', turn.tools('mobile_exec', command=rest))
         elif word == 'write':
@@ -383,7 +391,7 @@ class Codex:
                 send({'method': 'item/reasoning/summaryTextDelta', 'params': {**about, 'itemId': item['id'], 'summaryIndex': 0, 'delta': piece}})
             event('completed', {**item, 'type': 'reasoning', 'summary': [rest], 'content': []})
         elif word == 'wait':
-            turn['stopped'].wait(float(rest))
+            pause(rest, turn['stopped'].wait)
         elif word in ('run', 'grep'):
             self.run(turn, about, event, {**item, 'type': 'commandExecution', 'cwd': str(folder), 'command': "/bin/bash -lc '" + (rest if word == 'run' else 'grep -rn ' + rest + ' .') + "'"})
         elif word in ('write', 'edit'):

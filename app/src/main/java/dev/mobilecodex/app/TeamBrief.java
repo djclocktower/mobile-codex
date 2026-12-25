@@ -211,7 +211,7 @@ final class TeamBrief {
         };
     }
     private static String files(TeamRun.Task task) { return task.files.isEmpty() ? "" : " (changed " + list(task.files) + ")"; }
-    private static String list(Collection<String> paths) {
+    static String list(Collection<String> paths) {
         return String.join(", ", paths.stream().limit(30).toList()) + (paths.size() > 30 ? " and " + (paths.size() - 30) + " more" : "");
     }
     private static String others(TeamRun run, String self) {

@@ -10,6 +10,7 @@
     "test:first-run": "node tools/test_first_run.cjs",
     "test:sign-in": "node tools/test_sign_in.cjs",
     "test:chats": "node --test tools/test_chats.cjs",
+    "test:team": "node --test tools/test_team.cjs",
     "preview": "node tools/preview/server.cjs",
     "preview:shots": "node tools/preview/shots.cjs"
   },

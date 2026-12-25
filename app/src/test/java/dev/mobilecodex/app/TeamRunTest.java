@@ -297,13 +297,17 @@ public class TeamRunTest {
         edits(run, "gemini", "b.js");
         long since = ++now;
         run.changed(turn(run, "gemini"), List.of("b.js"), ++now);
-        take(run.commandChanged(turn(run, "codex"), since, List.of("a.js", "b.js"), ++now));
+        take(run.commandChanged(turn(run, "codex"), since, List.of("a.js", "b.js"), List.of(), ++now));
         assertEquals("Gemini's own edit in the meantime is not Codex's", Set.of("a.js"), run.task("t1").files);
         assertEquals("", run.takeNotes(turn(run, "gemini")));
         since = ++now;
-        take(run.commandChanged(turn(run, "codex"), since, List.of("b.js"), ++now));
-        assertTrue(run.takeNotes(turn(run, "gemini")).contains("command from Codex changed b.js"));
-        assertTrue(run.takeNotes(turn(run, "codex")).contains("also changed b.js"));
+        take(run.commandChanged(turn(run, "codex"), since, List.of("b.js"), List.of(), ++now));
+        assertTrue(run.takeNotes(turn(run, "gemini")).contains("command from Codex changed files you are working on: b.js"));
+        assertTrue(run.takeNotes(turn(run, "codex")).contains("also changed files Gemini is working on: b.js"));
+        take(run.commandChanged(turn(run, "gemini"), ++now, List.of("b.js", "new.js"), List.of("codex"), ++now));
+        String unsure = run.takeNotes(turn(run, "gemini"));
+        assertTrue(unsure, unsure.contains("your command and one of Codex were running: b.js. Read"));
+        take(run.commandChanged(turn(run, "gemini"), ++now, List.of("b.js"), List.of(), ++now)); assertEquals("", run.takeNotes(turn(run, "gemini")));
         assertThrows("a.js now belongs to Codex", IllegalArgumentException.class, () -> run.claim(turn(run, "gemini"), List.of("a.js")));
     }
 
@@ -556,7 +560,7 @@ public class TeamRunTest {
                     case 0 -> apply(run.tool(turn.turnId(), "team_note", obj("to", random.nextInt(4) == 0 ? "all" : run.members.get(random.nextInt(run.members.size())), "text", random.nextBoolean() ? "Why?" : "So."), now).commands(), running, log, random);
                     case 1 -> { if (turn.phase().equals("review")) run.tool(turn.turnId(), "team_review", obj("verdict", random.nextInt(3) == 0 ? "changes" : "approve", "notes", "n"), now); }
                     case 2, 3 -> { List<String> path = List.of("f" + random.nextInt(6)); run.claim(turn.turnId(), path); run.changed(turn.turnId(), path, now); }
-                    case 4 -> apply(run.commandChanged(turn.turnId(), now - 3, List.of("f" + random.nextInt(6)), now), running, log, random);
+                    case 4 -> apply(run.commandChanged(turn.turnId(), now - 3, List.of("f" + random.nextInt(6)), random.nextBoolean() ? List.of() : List.of(run.members.get(0)), now), running, log, random);
                     default -> {
                         JSONArray tasks = new JSONArray();
                         List<String> titles = new ArrayList<>();

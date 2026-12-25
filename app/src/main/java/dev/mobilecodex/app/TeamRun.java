@@ -177,20 +177,23 @@ final class TeamRun {
      * After a command: what changed in the project while it ran, from comparing snapshots. Commands cannot
      * claim files beforehand, so free files become the turn's own now. A file that a teammate has and did
      * not touch since the command began was overwritten: both are told.
+     * @param others teammates whose commands ran at that moment too, so that it could have been them
      */
-    List<Command> commandChanged(String turnId, long since, List<String> paths, long now) {
+    List<Command> commandChanged(String turnId, long since, List<String> paths, List<String> others, long now) {
         Turn turn = turn(turnId);
         if (turn == null) return List.of();
-        List<String> own = new ArrayList<>();
+        List<String> own = new ArrayList<>(), unsure = new ArrayList<>(); Map<String, List<String>> taken = new LinkedHashMap<>();
         for (String path : paths) {
-            FileClaims.Claim other = claims.blocking(path, turn.agent);
-            if (other == null) { claims.take(path, turn.agent, turn.taskId); own.add(path); }
-            else if (other.changedAt < since) {
-                own.add(path);
-                tell(other.owner, "A command from " + TeamBrief.name(turn.agent) + " changed " + path + " while you are working on it. Read it again before you go on.");
-                tell(turn.agent, "Your command also changed " + path + ", which " + TeamBrief.name(other.owner) + " is working on. It has been told. Avoid commands that rewrite files outside your task.");
-            }
+            FileClaims.Claim claim = claims.blocking(path, turn.agent), mine = claim == null ? claims.blocking(path, "") : null;
+            if (claim == null) { claims.take(path, turn.agent, turn.taskId); own.add(path); if (mine != null && mine.changedAt < since) unsure.add(path); }
+            else if (claim.changedAt < since) { own.add(path); taken.computeIfAbsent(claim.owner, key -> new ArrayList<>()).add(path); }
         }
+        if (!others.isEmpty() && !unsure.isEmpty())
+            tell(turn.agent, "Files you are working on changed while your command and one of " + String.join(" and ", others.stream().map(TeamBrief::name).toList()) + " were running: " + TeamBrief.list(unsure) + ". Read them again if your own command did not do that.");
+        taken.forEach((owner, files) -> {
+            tell(owner, "A command from " + TeamBrief.name(turn.agent) + " changed files you are working on: " + TeamBrief.list(files) + ". Read them again before you go on.");
+            tell(turn.agent, "Your command also changed files " + TeamBrief.name(owner) + " is working on: " + TeamBrief.list(files) + ". It has been told. Avoid commands that rewrite files outside your task.");
+        });
         changed(turnId, own, now);
         return drain();
     }

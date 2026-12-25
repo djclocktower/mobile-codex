@@ -88,7 +88,15 @@ final class Rewind {
         File root = engine.documents.directory(watch.key); String id = watch.since.getNow("");
         worker.execute(() -> {
             Map<String, Long> changed = new LinkedHashMap<>(); long before = watch.last.at();
-            if (root != null && !id.isEmpty()) try { for (HostCommand command : settled) command.await(3); watch.last = checkpoints.look(watch.key, root, id, watch.last.tree()); for (String path : watch.last.changed()) changed.put(path, new File(root, path).lastModified()); }
+            if (root != null && !id.isEmpty()) try {
+                for (HostCommand command : settled) command.await(3);
+                String tree = watch.last.tree();
+                // A file that is written during the look may be seen as it was before: then its time says nothing, and it is looked at again.
+                for (int tries = 0; tries == 0 || tries < 3 && changed.values().stream().anyMatch(time -> time >= watch.last.at()); tries++) {
+                    watch.last = checkpoints.look(watch.key, root, id, tree); changed.clear();
+                    for (String path : watch.last.changed()) changed.put(path, new File(root, path).lastModified());
+                }
+            }
             catch (Exception unavailable) { /* Then nobody is told. */ }
             engine.later(() -> done.accept(changed, before));
         });

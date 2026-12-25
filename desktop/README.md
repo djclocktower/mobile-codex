@@ -121,6 +121,7 @@ so they need no account and send nothing anywhere:
 npm run test:first-run   # the real screen: connect, folder, question, approval, undo
 npm run test:sign-in
 npm run test:chats
+npm run test:team
 ```
 
 `ENSEMBLE_LIVE_TESTS=1 ./gradlew -p desktop test --tests '*DesktopLiveTest*'` installs

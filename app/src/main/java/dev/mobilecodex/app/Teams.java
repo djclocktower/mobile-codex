@@ -265,22 +265,26 @@ final class Teams {
         for (long[] command : member.commands) if (command[1] == Long.MAX_VALUE) { command[1] = System.currentTimeMillis(); break; }
         look(member, List.of(), () -> {});
     }
+    private record Change(Member who, long written, List<String> others) {}
     /** Finds out what commands changed since the last look, and tells whoever is working on those files. */
     private void look(Member member, Collection<HostCommand> commands, Runnable then) {
         Live live = member.live;
         engine.rewind.look(live.watch, List.copyOf(commands), (found, last) -> {
             if (lives.get(live.local) == live) {
-                Map<Member, Map<Long, List<String>>> changes = new LinkedHashMap<>();
+                Map<Change, List<String>> changes = new LinkedHashMap<>();
                 found.entrySet().stream().limit(MOST_FILES).forEach(file -> {
                     // The time a file was written tells apart commands of several members. A copied file can carry an older one.
                     long written = file.getValue() >= last ? file.getValue() : last;
                     if (live.edited.entrySet().stream().anyMatch(edit -> edit.getValue() >= written && (file.getKey().equals(edit.getKey()) || file.getKey().startsWith(edit.getKey() + "/")))) return;
                     List<Member> running = live.members.values().stream().filter(other -> file.getValue() >= last && other.commands.stream().anyMatch(command -> command[0] <= written && written <= command[1])).toList();
-                    changes.computeIfAbsent(running.size() == 1 ? running.get(0) : member, key -> new LinkedHashMap<>()).computeIfAbsent(written, key -> new ArrayList<>()).add(file.getKey());
+                    // When it can have been several, it is most likely the one who works on the file.
+                    FileClaims.Claim claim = running.size() < 2 ? null : live.run.claims.blocking(file.getKey(), "");
+                    Member who = running.size() == 1 ? running.get(0) : running.stream().filter(other -> claim != null && other.turn.agent.equals(claim.owner)).findFirst().orElse(member);
+                    changes.computeIfAbsent(new Change(who, written, running.stream().filter(other -> other != who).map(other -> other.turn.agent).toList()), key -> new ArrayList<>()).add(file.getKey());
                 });
                 live.edited.values().removeIf(at -> at < last);
                 List<TeamRun.Command> next = new ArrayList<>();
-                changes.forEach((who, times) -> times.forEach((written, paths) -> next.addAll(live.run.commandChanged(who.id, written, paths, System.currentTimeMillis()))));
+                changes.forEach((change, paths) -> next.addAll(live.run.commandChanged(change.who.id, change.written, paths, change.others, System.currentTimeMillis())));
                 if (!changes.isEmpty()) act(live, next);
             }
             then.run();
