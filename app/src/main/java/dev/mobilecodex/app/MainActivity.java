@@ -223,7 +223,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
             return;
         }
         if (!loaded) { moveTaskToBack(true); return; }
-        web.evaluateJavascript("window.mobileCodexBack ? window.mobileCodexBack() : false", handled -> {
+        web.evaluateJavascript("window.ensembleBack ? window.ensembleBack() : false", handled -> {
             if (!"true".equals(handled) && !isDestroyed()) moveTaskToBack(true);
         });
     }
