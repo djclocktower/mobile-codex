@@ -21,6 +21,8 @@ final class Turns {
     static final List<String> AGENTS = List.of("claude", "codex", "gemini");
     private static final Set<String> LOOKING = Set.of("mobile_phone_status", "mobile_phone_apps", "mobile_phone_screen");
     private static final int INLINE_FILE = 60_000, QUEUE = 20;
+    /** A turn may take as long as it needs, but not without any sign of life. The same holds in providers.cjs. */
+    private static final long SILENCE = 600_000;
 
     static final class Turn {
         final String id, local, agent, key, access;
@@ -46,7 +48,7 @@ final class Turns {
         Consumer<Turn> done = turn -> {};
         String codexTurn = "";
         AgentErrors.Kind failure = AgentErrors.Kind.OTHER;
-        long resetsAt;
+        long resetsAt, heard;
         boolean ended, retried, unseen;
         Turn(String id, String local, String agent, String key, String access, String question, String brief, boolean foreign) {
             this.id = id; this.local = local; this.agent = agent; this.key = key; this.access = access; this.question = question; this.brief = brief; this.foreign = foreign;
@@ -208,9 +210,19 @@ final class Turns {
         });
         turn.codexTurn = started == null ? "" : started.optString("id");
         if (turn.codexTurn.isEmpty()) throw new IOException(t("Codex did not start. Try again."));
-        engine.runningTurns.put(turn.local, turn.codexTurn);
+        engine.runningTurns.put(turn.local, turn.codexTurn); turn.heard = System.currentTimeMillis(); listen(turn);
         told(turn); engine.syncCurrentTurn(); engine.persist(); engine.publish();
         if (turn.member != null) teams.deliver(turn.member);
+    }
+    /** Ends a Codex turn that says nothing any more. Steps that run and requests that wait for the user are not silence. */
+    private void listen(Turn turn) {
+        engine.timer.schedule(() -> engine.later(() -> {
+            if (turn.ended) return;
+            long now = System.currentTimeMillis();
+            if (approvals.waiting(turn.local) || turn.activity.running()) turn.heard = now;
+            if (now - turn.heard < SILENCE) { listen(turn); return; }
+            interrupt(turn.local, turn.codexTurn); fail(turn, "No answer for 10 minutes.");
+        }), SILENCE / 20, TimeUnit.MILLISECONDS);
     }
     /**
      * Codex enforces the chat's access itself: with its sandbox, and by asking before anything it does not know to be harmless.
@@ -351,11 +363,14 @@ final class Turns {
     }
     void stop(Turn turn) {
         if (turn.ended) return;
-        String remote = turn.codexTurn; JSONObject chat = engine.session(turn.local);
+        String remote = turn.codexTurn;
         finish(turn, "interrupted", "");
         if (!turn.agent.equals("codex")) engine.stopAgent(turn.id);
-        else if (!remote.isEmpty()) try { engine.call("turn/interrupt", obj("threadId", engine.codexThreadId(chat), "turnId", remote), 10); }
-            catch (Exception gone) { /* It ended by itself, or the service did. */ }
+        else if (!remote.isEmpty()) interrupt(turn.local, remote);
+    }
+    private void interrupt(String local, String codexTurn) {
+        try { engine.call("turn/interrupt", obj("threadId", engine.codexThreadId(engine.session(local)), "turnId", codexTurn), 10); }
+        catch (Exception gone) { /* It ended by itself, or the service did. */ }
     }
     void stopAll() { teams.stopAll(); for (Turn turn : new ArrayList<>(turns.values())) stop(turn); }
     /** The Codex service is gone, and its turns with it. */
@@ -470,6 +485,7 @@ final class Turns {
     void item(String local, String method, JSONObject p) throws Exception {
         Turn turn = codex(local, p.optString("turnId"));
         if (turn == null) return;
+        turn.heard = System.currentTimeMillis();
         JSONObject item = p.optJSONObject("item"); String id = item == null ? p.optString("itemId") : item.optString("id"), delta = p.optString("delta");
         if (turn.message == null) { if (item != null && Set.of("userMessage", "reasoning").contains(item.optString("type"))) return; adopt(turn, id); }
         switch (method) {

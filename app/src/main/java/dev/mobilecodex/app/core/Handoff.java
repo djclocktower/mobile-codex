@@ -10,6 +10,8 @@ import java.util.regex.*;
  */
 public final class Handoff {
     private static final Pattern MENTION = Pattern.compile("(?<![\\p{L}\\p{N}_@/.])@(?:\"([^\"\\n]+)\"|([^\\s\"@]+))");
+    /** What a team does among itself. The report and the finished tasks tell others what came of it. */
+    private static final Set<String> INTERNAL = Set.of("plan", "review", "reply");
     private static final int BUDGET = 60_000, LONG = 6_000, RECENT = 4;
     private Handoff() {}
 
@@ -24,7 +26,7 @@ public final class Handoff {
         int size = 0; boolean omitted = false;
         for (int i = upTo - 1; i >= from; i--) {
             JSONObject message = messages.optJSONObject(i);
-            if (message == null || remembers && agent.equals(author(message)) && "complete".equals(message.optString("status", "complete"))) continue;
+            if (message == null || INTERNAL.contains(message.optString("phase")) || remembers && agent.equals(author(message)) && "complete".equals(message.optString("status", "complete"))) continue;
             String line = line(message, upTo - i <= RECENT ? LONG : LONG / 4);
             if (line.isEmpty()) continue;
             if (size + line.length() > BUDGET) { omitted = true; break; }

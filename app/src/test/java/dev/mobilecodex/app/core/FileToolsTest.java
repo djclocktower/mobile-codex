@@ -100,7 +100,9 @@ public class FileToolsTest {
         for (int i = 0; i < ToolCatalog.all().length(); i++) assertFalse(team.contains(ToolCatalog.all().optJSONObject(i).optString("name")));
     }
     @Test public void notesTravelNextToAResult() {
-        assertEquals(1, ToolCatalog.result(true, "ok", "").optJSONArray("contentItems").length());
-        assertEquals("hello", ToolCatalog.result(true, "ok", "hello").optJSONArray("contentItems").optJSONObject(1).optString("text"));
+        assertEquals(1, ToolCatalog.result(obj("revision", "r")).optJSONArray("contentItems").length());
+        JSONArray said = ToolCatalog.result(obj("revision", "r", "teamNotes", "hello")).optJSONArray("contentItems");
+        assertEquals("{\"revision\":\"r\"}", said.optJSONObject(0).optString("text")); assertEquals("hello", said.optJSONObject(1).optString("text"));
+        assertEquals("Done.", ToolCatalog.result(obj("teamText", "Done.")).optJSONArray("contentItems").optJSONObject(0).optString("text"));
     }
 }

@@ -27,4 +27,9 @@ public class AgentErrorsTest {
         assertEquals("Claude stopped unexpectedly. Try again.", say("Claude", "{\"code\":1}", 0));
         assertEquals("The model does not exist.", say("Claude", "\u001b[31mThe model does not exist.\u001b[0m", 0));
     }
+    @Test public void onlyLimitsAndLostAccountsMoveWorkToSomeoneElse() {
+        for (String limit : new String[]{"usageLimitExceeded null", "RESOURCE_EXHAUSTED", "You've hit your weekly limit"}) assertEquals(limit, AgentErrors.Kind.LIMIT, AgentErrors.kind(limit));
+        assertEquals(AgentErrors.Kind.SIGNED_OUT, AgentErrors.kind("Not logged in. Please run /login"));
+        for (String other : new String[]{"connection timed out", "contextWindowExceeded", "HTTP 429", "", null}) assertEquals(other, AgentErrors.Kind.OTHER, AgentErrors.kind(other));
+    }
 }

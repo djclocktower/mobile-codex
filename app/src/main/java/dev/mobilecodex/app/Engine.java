@@ -123,11 +123,6 @@ public final class Engine {
         permissionMode = fullTeamAccess ? "danger-full-access" : prefs.getString("permissions", "workspace-write");
         approvalMode = fullTeamAccess ? "allow-all" : prefs.getString("approvalMode", "ask");
     }
-    private JSONObject effectiveMember(JSONObject member) {
-        if (!fullTeamAccess || member == null || !Set.of("claude","gemini").contains(member.optString("id"))) return member;
-        try { return new JSONObject(member.toString()).put("mode","write").put("approvalMode","allow-all"); }
-        catch (JSONException e) { throw new IllegalStateException(e); }
-    }
     private final TerminalSession terminal = new TerminalSession((name, data) -> {
         event(name, data);
         if (name.equals("terminal.state") && !data.optBoolean("running") && !io.isShutdown()) io.execute(this::stopServiceIfIdle);
@@ -144,7 +139,6 @@ public final class Engine {
     private PendingLogin pendingLogin;
     private JSONObject rateLimits = new JSONObject();
     private long codexQuotaObservedAt;
-    private String codexQuotaAccount="";
     /** Do not publish a staged target until account/rate-limit validation passes. */
     private boolean suppressStatePublish;
     private boolean stagedSwitchValidation;
@@ -183,72 +177,7 @@ public final class Engine {
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
     /** Tool permission keyed by a unique agent turn, never shared between participants. */
     final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
-    private volatile Process roomCommand;
-    private volatile String roomCommandRunId = "";
-    /** Agents invited before a new chat's first message creates its session. */
-    private JSONArray draftAgents = new JSONArray();
     private JSONArray agentProviders = new JSONArray();
-    /** A parallel reply batch; explicit follow-ups start after the batch finishes. */
-    private static final class AgentTurn {
-        final String id, runId = UUID.randomUUID().toString(), cursorId;
-        final JSONObject message;
-        String status = "responding";
-        private long workStarted = SystemClock.elapsedRealtime(), workMs;
-        private boolean workEnded;
-        boolean sideEffectsPossible;
-        long workTime() {
-            return workMs + (workStarted < 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - workStarted));
-        }
-        boolean clockRunning() { return workStarted >= 0 && !workEnded; }
-        void setStatus(String next) {
-            if (!workEnded) {
-                if ("waiting".equals(next) || "approval".equals(next)) {
-                    workMs = workTime(); workStarted = -1;
-                } else if (workStarted < 0) workStarted = SystemClock.elapsedRealtime();
-            }
-            status = next;
-        }
-        void finishWork() {
-            if (workEnded) return;
-            workMs = workTime(); workStarted = -1; workEnded = true;
-            try { message.put("workMs", workMs); } catch (Exception ignored) {}
-        }
-        AgentTurn(String id, JSONObject message, String cursorId) {
-            this.id = id; this.message = message; this.cursorId = cursorId;
-        }
-    }
-    private static final class GroupRun {
-        final String local;
-        TeamPlan plan;
-        final Set<String> queue = new LinkedHashSet<>();
-        final Map<String, Set<String>> queueCallers = new LinkedHashMap<>();
-        JSONArray codexCallers = new JSONArray().put("user");
-        final Map<String, AgentTurn> active = new LinkedHashMap<>();
-        JSONArray context;
-        int codexFrom = -1; boolean cancelled, codexRunning, initialDispatch = true, failed;
-        String current = "", model = "", effort = "", codexCursor = "", writer = "";
-        JSONArray invitedImages;
-        final Set<String> attempted=new LinkedHashSet<>();
-        boolean quotaEnabled,delegationUsed,codexSideEffectsPossible,heldPhase;
-        int quotaThreshold=10;
-        String quotaAccount="",delegatedSource="",delegatedTarget="",delegationReason="",delegationProgress="";
-        String rootText="",initialServiceTier;
-        JSONArray initialCodexInput;
-        QuotaHandoff pendingHandoff;
-        GroupRun(String local) { this.local = local; }
-    }
-    private record QuotaHandoff(String source,String target,String runId) {}
-    private record AgentConsent(GroupRun group, AgentTurn turn, JSONObject params, Reply reply) {}
-    private final ArrayDeque<AgentConsent> agentConsents = new ArrayDeque<>();
-    private volatile GroupRun group;
-    // Only explicitly armed queues may run automatically in this process.
-    // Restored queues require a user action; a crashed delivery is never replayed.
-    private final Set<String> armedChatQueues = new HashSet<>();
-    private static final int MAX_QUEUED_MESSAGES = 20;
-    private static final int MAX_INVOCATIONS = 200;
-    private record CodexInvocation(String id, String turnId, long started) {}
-    private final Map<String, CodexInvocation> codexInvocations = new HashMap<>();
-    private AgentConsent activeAgentConsent;
     private String addAccountRestoreKey = "";
     /** Debug-build ADB task intake (see docs/adb-task-intake.md). Null in release builds: no mailbox exists. */
     private final DelegationMailbox delegation;
@@ -269,226 +198,9 @@ public final class Engine {
     }
 
     String currentDraft(){return array(documents.key(),threadId.isEmpty()?"new":threadId).toString().replace("\\/","/");}
-    private final Notebook notebook;
-    private volatile ScheduledFuture<?> taskTimer;
-    private String runningCard="";
-    private long checkedScheduledUsage;
-    private boolean checkingScheduledUsage;
-    private static int scheduledUsed(JSONObject chat){
-        return chat!=null&&java.time.LocalDate.now().toString().equals(chat.optString("boardDate"))?chat.optInt("boardUsed"):0;
-    }
-    private int scheduledUsed(){ return scheduledUsed(active); }
-    private boolean debitScheduledCall(GroupRun run,JSONObject owner,String next){
-        if(runningCard.isEmpty())return true;
-        if(owner==null){run.plan.stop("The scheduled task's chat is no longer available");return false;}
-        // Invited agents keep working in the background; Codex can only run in the open chat.
-        if(active!=owner&&AgentGroup.CODEX.equals(next)){run.plan.stop("Another chat was opened during this scheduled task. Reopen its chat and run it again.");return false;}
-        int used=scheduledUsed(owner);
-        if(used>=owner.optInt("boardCap",12)){run.plan.stop("Daily task budget reached");return false;}
-        try{
-            owner.put("boardDate",java.time.LocalDate.now().toString()).put("boardUsed",used+1);
-            persistSessions(sessions);
-            return true;
-        }catch(Exception e){run.plan.stop("Unable to record the scheduled call");return false;}
-    }
-    private boolean refreshingScheduledUsage(long now)throws Exception{
-        if(checkingScheduledUsage&&now-checkedScheduledUsage<120000)return true;
-        if(testTransport!=null||now-checkedScheduledUsage<60000)return false;
-        checkedScheduledUsage=now;
-        readRateLimits();
-        if(account.length()==0)throw new IOException("Sign in before running tasks.");
-        if(!AgentGroup.grouped(active))return false;
-        checkingScheduledUsage=true;
-        try{
-            agentRequest("agents.providers.check",obj("force",true),(result,error)->io.execute(()->{
-                checkingScheduledUsage=false;
-                if(error==null&&result!=null)mergeAgentProviders(result.optJSONArray("providers"));
-                publish();tickBoard();
-            }));
-        }catch(Exception e){checkingScheduledUsage=false;throw e;}
-        return true;
-    }
-    private String memory(TeamPlan plan,String id)throws Exception{
-        if(!plan.settings.has("budget"))return "";
-        return Notebook.context(notebook.list(accountProfiles.activeKey(),documents.key()),id);
-    }
-    private String profiledEffort(TeamPlan plan,String provider,String model,String current){
-        if(plan.profile.equals("balanced"))return current;
-        JSONArray catalog=models;
-        if(!provider.equals("codex")){
-            catalog=null;
-            for(int i=0;i<agentProviders.length();i++){
-                JSONObject cap=agentProviders.optJSONObject(i);
-                if(cap!=null&&provider.equals(cap.optString("id")))catalog=cap.optJSONArray("models");
-            }
-        }
-        for(int i=0;catalog!=null&&i<catalog.length();i++){
-            JSONObject row=catalog.optJSONObject(i);
-            if(row!=null&&model.equals(row.optString("model",row.optString("id"))))
-                return Workload.effort(plan.profile,current,row.optJSONArray(provider.equals("codex")?"supportedReasoningEfforts":"efforts"));
-        }
-        return current;
-    }
-    private boolean overLimit(TeamPlan plan,JSONObject owner,String id){
-        if(!plan.settings.has("ceiling"))return false;
-        QuotaDelegation.Peer peer=quotaPeer(owner,id);
-        return peer!=null&&Double.isFinite(peer.remaining())&&100-peer.remaining()>=plan.ceiling;
-    }
-    private Set<String> candidates(JSONObject owner,TeamPlan plan,boolean ignoreLimit){
-        Set<String> eligible=new LinkedHashSet<>();
-        for(String id:AgentGroup.participants(owner)){
-            QuotaDelegation.Peer peer=quotaPeer(owner,id);
-            if(peer==null||!peer.available()||(!ignoreLimit&&overLimit(plan,owner,id)))continue;
-            if(plan.settings.optBoolean("code")&&peer.access()==0)continue;
-            if(!ignoreLimit&&!runningCard.isEmpty()){
-                JSONObject card=TaskBoard.find(owner,runningCard);
-                if(card!=null&&card.optBoolean("waitingReset")&&!Double.isFinite(peer.remaining()))continue;
-            }
-            eligible.add(id);
-        }
-        return eligible;
-    }
-    private String taskLock(){
-        return array(accountProfiles.activeKey(),documents.key(),permissionMode,approvalMode,agentsView()).toString();
-    }
-    private JSONObject boardAction(JSONObject args)throws Exception{
-        requireChatScope(args);
-        if(active==null||!documents.key().equals(active.optString("workspaceKey")))throw new IOException("Send a message in this project first.");
-        String cmd=args.optString("action");
-        if(cmd.equals("cap")){
-            int old=active.optInt("boardCap",12);
-            try{active.put("boardCap",Math.min(60,Math.max(1,args.getInt("value"))));persistSessions(sessions);}
-            catch(Exception e){active.put("boardCap",old);throw e;}
-            publish();
-        }else if(!cmd.equals("list")){
-            long now=System.currentTimeMillis();
-            JSONArray before=new JSONArray(TaskBoard.rows(active).toString());
-            try{
-                if(cmd.equals("add")){
-                    JSONObject team=args.getJSONObject("team");
-                    new TeamPlan(team,AgentGroup.participants(active));
-                    if(!team.has("budget"))throw new IOException("Set a call budget first.");
-                    TaskBoard.add(active,args,taskLock(),now);
-                }else TaskBoard.change(active,args.getString("id"),cmd,taskLock(),now);
-                if(TaskBoard.armed(active))context.startForegroundService(new Intent(context,EngineService.class));
-                persistSessions(sessions);
-            }catch(Exception e){active.put("board",before);throw e;}
-            publish();
-        }
-        return obj("rows",uiJsonCopy(TaskBoard.rows(active)),"used",scheduledUsed(),"cap",active.optInt("boardCap",12));
-    }
-    private void scheduleBoard(){
-        if(autoRestorePaused||!TaskBoard.armed(active)){
-            if(taskTimer!=null)taskTimer.cancel(false);
-            taskTimer=null;
-        }else if(taskTimer==null){
-            taskTimer=timer.scheduleWithFixedDelay(()->{
-                if(!io.isShutdown())io.execute(this::tickBoard);
-            },2,15,TimeUnit.SECONDS);
-        }
-    }
-    private void endCard(GroupRun run,String status){
-        if(runningCard.isEmpty())return;
-        JSONObject card=TaskBoard.find(session(run.local),runningCard);
-        runningCard="";
-        if(card!=null)try{card.remove("waitingReset");TaskBoard.finish(card,status,run.plan.reason,System.currentTimeMillis());}catch(Exception ignored){}
-    }
-    private long quotaReset(String id,TeamPlan plan,long now){
-        UsageWidgetData data=null;
-        if("codex".equals(id))data=UsageWidgetData.codex(rateLimits,codexQuotaObservedAt);
-        else for(int i=0;i<agentProviders.length();i++){
-            JSONObject cap=agentProviders.optJSONObject(i);
-            if(cap!=null&&AgentGroup.agent(id)[1].equals(cap.optString("id")))data=UsageWidgetData.provider(cap);
-        }
-        if(data==null)return 0;
-        return data.current(now).stream().filter(r->100-r.remaining()>=plan.ceiling&&r.resetsAt()>now)
-            .mapToLong(UsageWidgetData.Limit::resetsAt).max().orElse(0);
-    }
-    private void tickBoard(){
-        long now=System.currentTimeMillis();
-        if(active==null||!runningCard.isEmpty()||busy||loginInProgress||autoRestorePaused||terminal.busy()
-            ||!turns.idle()||!armedChatQueues.isEmpty()||!addAccountRestoreKey.isBlank())return;
-        try{ensureEngineIdle();}catch(IOException wait){return;}
-        JSONObject task=TaskBoard.due(active,now);
-        if(task==null)return;
-        try{
-            if(scheduledUsed()>=active.optInt("boardCap",12)){
-                long tomorrow=java.time.LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
-                task.put("due",tomorrow).put("note","Daily task budget reached. Waiting until tomorrow.");
-                persist();publish();return;
-            }
-            if(!taskLock().equals(task.optString("lock"))||!documents.key().equals(active.optString("workspaceKey"))){
-                TaskBoard.finish(task,"paused","Account, project, access or team changed. Review before resuming.",now);
-                persist();publish();return;
-            }
-            try{
-                documents.requireWorkspaceAvailable();
-                start();
-                if(account.length()==0)throw new IOException("Sign in before running tasks.");
-                if(refreshingScheduledUsage(now))return;
-            }catch(Exception e){
-                TaskBoard.retryBeforeDispatch(task,e.getMessage(),now);persist();publish();return;
-            }
-            JSONObject settings=task.getJSONObject("team");
-            TeamPlan plan=new TeamPlan(settings,AgentGroup.participants(active));
-            String text=task.getString("text");
-            boolean weighted=plan.auto()&&AgentGroup.mentions(text,active).isEmpty();
-            Collection<String> needed=weighted?candidates(active,plan,true):plan.managed()?AgentGroup.participants(active):AgentGroup.targets(text,active);
-            long reset=weighted?Long.MAX_VALUE:0;
-            boolean blocked=false;
-            boolean mustVerify=task.optBoolean("waitingReset");
-            if(mustVerify&&weighted)blocked=true;
-            for(String id:needed){
-                if(weighted&&settings.optJSONObject("weights")!=null&&settings.optJSONObject("weights").optInt(id)==0)continue;
-                QuotaDelegation.Peer peer=quotaPeer(active,id);
-                if(mustVerify&&(peer==null||!Double.isFinite(peer.remaining()))){
-                    if(weighted){blocked=true;continue;}
-                    blocked=true;reset=0;break;
-                }
-                if(!overLimit(plan,active,id)){
-                    if(weighted){blocked=false;break;}
-                    continue;
-                }
-                blocked=true;
-                long until=quotaReset(id,plan,now);
-                if(weighted)reset=Math.min(reset,until>0?until:Long.MAX_VALUE);
-                else reset=Math.max(reset,until);
-            }
-            if(blocked){
-                boolean resume=task.optBoolean("resumeQuota")&&reset>now&&reset<Long.MAX_VALUE;
-                task.put("waitingReset",resume).put("status",resume?"queued":"paused").put("note",resume?"Waiting for reported reset":"Usage threshold reached");
-                if(resume)task.put("due",reset+15000);
-                persist();publish();return;
-            }
-            task.put("started",now).put("status","running").put("note","").put("checkpoint",lastMessageId(active.getJSONArray("messages")));
-            persistSessions(sessions);
-            runningCard=task.getString("id");
-            send(text,task.optString("model"),task.optString("effort"),null,null,null,false,false,null,settings);
-        }catch(Exception e){
-            runningCard="";
-            try{TaskBoard.finish(task,"failed",e.getMessage(),now);}catch(Exception ignored){}
-            persist();publish();
-            taskNotification("failed",t("Scheduled task paused"),t("Check Tasks before retrying."),threadId,"");
-        }
-    }
-    private void intervene(JSONObject args)throws Exception{
-        requireChatScope(args);
-        GroupRun run=group;
-        String id=args.getString("id");
-        if(run==null||!threadId.equals(run.local)||!AgentGroup.participants(active).contains(id))throw new IOException("This run ended.");
-        if(args.has("text")){
-            String text=args.getString("text").trim();
-            if(text.isEmpty()||text.length()>2000)throw new IOException("Enter up to 2,000 characters.");
-            run.plan.direction.put(id,text);
-        }else if(args.optBoolean("paused"))run.plan.paused.add(id);
-        else run.plan.paused.remove(id);
-        checkpoint(run,"running");persist();publish();
-        if(!run.plan.paused.contains(id)&&run.queue.contains(id))advanceGroup(run);
-    }
 
     public Engine(Context context) { this(context, "android", ""); }
     public Engine(Context context, String platform, String version) {
-        notebook=new Notebook(context);
         this.context = context; this.platform = platform; this.version = version;
         usageWidgets = new UsageWidgetStore(context);
         loadTeamAccess();
@@ -518,8 +230,6 @@ public final class Engine {
         if (!sessionStore.recoveryRequired()) {
             restoreSessionProjects();
             for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i));
-            try{for(int i=0;i<sessions.length();i++)TaskBoard.recover(sessions.optJSONObject(i));}
-            catch(org.json.JSONException e){throw new IllegalStateException(e);}
         }
         // The installed debuggable flag is exactly what makes run-as possible; release builds get no mailbox.
         DelegationMailbox mailbox = null;
@@ -607,11 +317,7 @@ public final class Engine {
             "threadId", threadId, "turnId", turnId, "live", obj("key", liveKey, "threadId", liveLocal,
                 "model", liveConfiguredModel, "reroutedModel", liveReroutedModel), "proBusy", (pendingConsultation != null && pendingConsultation.localThread.equals(threadId)) || (active != null && active.optJSONObject("proOperation") != null),
             "fastMode", active != null && active.optBoolean("fastMode"),
-            "agents", connections.snapshot(), "invited", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
-            "teamSettings",active==null?null:uiJsonCopy(active.optJSONObject("teamSettings")),
-            "localModels", providerSettings.localProfiles(), "quotaDelegation",providerSettings.delegation(),
-            "codexAlias", active==null?providerSettings.preference("codex").optString("alias"):active.optString("codexAlias"),
-            "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(),
+            "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders), "localModels", providerSettings.localProfiles(),
             "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
             "fullTeamAccess", fullTeamAccess, "approvalMode", approvalMode, "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
@@ -627,7 +333,6 @@ public final class Engine {
         return value;
     }
     void publish() {
-        scheduleBoard();
         // A turn in the background briefly works with another project; the screen must not see it.
         if (borrowed > 0) { publishLater = true; return; }
         if (!suppressStatePublish) {
@@ -830,10 +535,9 @@ public final class Engine {
         return moved;
     }
     public void updatesChanged(JSONObject data) { event("updates.changed", data); }
-    public boolean canInstallUpdate() { return liveRemote.isBlank() && (agentBridge == null || !agentBridge.busy()) && (roomCommand == null || !roomCommand.isAlive()) && roomLeases.isEmpty() && group == null && runningTurns.isEmpty() && !hasProOperations() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
+    public boolean canInstallUpdate() { return liveRemote.isBlank() && (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !hasProOperations() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
     public void voiceInputChanged() { event("voice.changed", obj()); }
     void liveAudioChanged(JSONObject state) { event("live.audio", state); }
-    public void stopLiveFromActivity() { io.execute(this::stopLive); }
     private JSONObject startLive(JSONObject args) throws Exception {
         ensureEngineIdle();
         String key = args.getString("key"), sdp = args.optString("sdp");
@@ -881,8 +585,7 @@ public final class Engine {
                 threadId = "local-" + UUID.randomUUID();
                 active = obj("id", threadId, "sessionVersion", 2, "title", t("Voice conversation"), "workspace", sessionWorkspaceName(),
                     "workspaceKey", documents.key(), "model", model, "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1);
-                if (draftAgents.length() > 0) active.put("agents", new JSONArray(draftAgents.toString()));
-                draftAgents = new JSONArray(); sessions.put(active);
+                sessions.put(active);
             }
             active.put("codexThreadId", remote); serverThreadId = remote;
         } else {
@@ -928,7 +631,7 @@ public final class Engine {
                 throw failure;
             // An absent rollout alone does not make a saved chat disposable.
             JSONArray messages = active.optJSONArray("messages");
-            if (messages != null && messages.length() == 0 && queuedChats(active).length() == 0
+            if (messages != null && messages.length() == 0
                     && !active.optBoolean("deletionPending") && !active.optBoolean("approvalPending")
                     && active.optString("turnDiff").isBlank() && !loginInProgress && stagedSwitchKey.isBlank()
                     && !accountProfiles.hasPendingAddLogin() && processHome.equals(codexHome.root()))
@@ -1226,15 +929,13 @@ public final class Engine {
             String model = delegationModel();
             DelegationMailbox.set(receipt, "model", model);
             // A dedicated chat in the selected project, like chat.new; never a user's existing thread.
-            clearActive(); draftAgents = new JSONArray();
+            clearActive();
             long acceptedAt = System.currentTimeMillis();
-            send(request.prompt(), model, providerSettings.preference("codex").optString("effort"), null, null, null, null, false, policy, null);
+            sendDelegated(request.prompt(), model, providerSettings.preference("codex").optString("effort"), policy);
             String turn = runningTurns.getOrDefault(threadId, "");
-            if (active != null) {
-                active.put("title", "[ADB] " + active.optString("title"));
-                active.put("delegation", obj("id", request.id()));
-                persist();
-            }
+            active.put("title", "[ADB] " + active.optString("title"));
+            active.put("delegation", obj("id", request.id()));
+            persist();
             DelegationMailbox.set(receipt, "threadId", threadId); DelegationMailbox.set(receipt, "acceptedAtMs", acceptedAt);
             if (turn.isBlank()) {
                 // The runtime accepted the turn without a receipt we can correlate: never resubmit.
@@ -1256,6 +957,33 @@ public final class Engine {
             try { delegation.publish(receipt); } catch (IOException ignored) { /* The work file remains; restart reconciliation reports it. */ }
             publish();
         }
+    }
+    /** Starts the chat of a delegated task. The policy limits this one turn, and the server has to confirm it. */
+    private void sendDelegated(String text, String model, String effort, DelegatedTurnPolicy policy) throws Exception {
+        if (!liveRemote.isBlank()) throw new IOException(t("Send your message from the voice screen or end the voice conversation."));
+        documents.requireWorkspaceAvailable();
+        if (text.isBlank()) throw new IOException(t("Add a message or attachment."));
+        if (text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
+        if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
+        String actualModel = resolvedModel(model), approval = policy.approvalPolicy(approvalPolicy());
+        JSONObject thread = call("thread/start", threadStartParams(actualModel, policy)).getJSONObject("thread");
+        DelegatedTurnPolicy.verifyServerResponse(thread, approval, permissionMode);
+        String remote = thread.getString("id"), local = "local-" + UUID.randomUUID();
+        busy = true; status = t("Working"); publish();
+        try {
+            JSONObject params = obj("threadId", remote, "input", array(obj("type", "text", "text", text, "text_elements", new JSONArray())),
+                "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approval, "approvalsReviewer", approvalsReviewer());
+            if (!actualModel.isEmpty()) params.put("model", actualModel);
+            if (!effort.isEmpty()) params.put("effort", effort);
+            JSONObject turn = call("turn/start", params).optJSONObject("turn");
+            JSONObject question = obj("role", "user", "text", text, "id", UUID.randomUUID().toString(), "createdAt", System.currentTimeMillis());
+            active = obj("id", local, "sessionVersion", 2, "codexThreadId", remote, "title", titleFor(text, null), "workspace", sessionWorkspaceName(),
+                "workspaceKey", documents.key(), "model", actualModel, "effort", effort, "messages", array(question), "signedHostTask", true,
+                "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1);
+            threadId = local; serverThreadId = remote; sessions.put(active);
+            if (turn != null && !turn.optString("id").isBlank()) runningTurns.put(local, turn.optString("id"));
+            syncCurrentTurn(); persist(); publish();
+        } catch (Exception e) { syncCurrentTurn(); status = t("Request failed"); publish(); throw e; }
     }
     /** Exactly one terminal receipt per accepted id, written on the engine queue. */
     private void finishDelegatedTask(String status, String code, String reason, String turn) {
@@ -1312,7 +1040,7 @@ public final class Engine {
             bridgeRequest(action, args, reply);
             return;
         }
-        if (action.startsWith("chat.pro.") || ((action.equals("chat.send") || action.equals("chat.steer")) && args.optBoolean("consultPro"))) {
+        if (action.startsWith("chat.pro.")) {
             reply.complete(null, new IOException(t("This feature has been removed."))); return;
         }
         // Never queue consent revocation behind a slow engine/tool operation.
@@ -1325,29 +1053,21 @@ public final class Engine {
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
                     throw new DiagnosticFailure.StorageFailure(t("Chat history cannot be saved until recovery. The original is preserved."), null);
-                if (Set.of("changes.restore", "recovery.restore").contains(action) && (!roomLeases.isEmpty() || (roomCommand != null && roomCommand.isAlive())))
-                    throw new IOException(t("Stop the invited agent's work before changing files or running commands."));
-                if (!forGroups(action, args) && chats.handle(action, args, reply)) return;
+                if (Set.of("changes.restore", "recovery.restore").contains(action) && !roomLeases.isEmpty())
+                    throw new IOException(t("Stop the agents' work before you change files."));
+                if (chats.handle(action, args, reply)) return;
                 switch (action) {
                     case "ensemble.files","ensemble.preview" -> {
                         requireScope(args);requireChatScope(args);
                         Artifacts browser=new Artifacts(context,documents);
                         reply.complete(action.equals("ensemble.files")?browser.browse(args.optString("query")):browser.preview(args),null);
                     }
-                    case "ensemble.tasks" -> reply.complete(boardAction(args),null);
-                    case "ensemble.agent" -> {intervene(args);reply.complete(obj(),null);}
-                    case "ensemble.notes" -> {
-                        requireChatScope(args);
-                        String accountKey=accountProfiles.activeKey(),project=documents.key();
-                        if(args.optString("action").equals("edit"))notebook.edit(accountKey,project,args);
-                        reply.complete(obj("rows",notebook.list(accountKey,project),"matches",Notebook.search(sessions,project,args.optString("query"))),null);
-                    }
                     case "sessions.storage" -> reply.complete(sessionStore.status(), null);
                     case "sessions.recover" -> {
                         ensureRuntimeSettingsIdle();
                         if (!args.optBoolean("acceptOlderSnapshot")) throw new IOException(t("Confirm restoring the older history."));
                         sessions = sessionStore.recover(args.getString("sha256"));
-                        active = null; threadId = ""; serverThreadId = ""; draftAgents = new JSONArray();
+                        active = null; threadId = ""; serverThreadId = "";
                         restoreSessionProjects(); publish(); reply.complete(sessionStore.status(), null);
                     }
                     case "live.voices" -> { startVoiceEngine(); reply.complete(call("thread/realtime/listVoices", obj()), null); }
@@ -1469,7 +1189,6 @@ public final class Engine {
                     case "settings.local.add" -> { ensureEngineIdle(); providerSettings.addLocal(args); publish(); reply.complete(snapshot(),null); }
                     case "settings.local.remove" -> { ensureEngineIdle(); providerSettings.removeLocal(args.getString("key")); publish(); reply.complete(snapshot(),null); }
                     case "settings.widgets.set" -> { ensureEngineIdle(); providerSettings.setWidgets(args.getBoolean("enabled")); serverThreadId=""; publish(); reply.complete(snapshot(),null); }
-                    case "settings.delegation.save" -> { ensureEngineIdle(); providerSettings.saveDelegation(args); publish(); reply.complete(snapshot(),null); }
                     case "instructions.provider.read" -> {
                         if(!linux.status().optBoolean("installed"))throw new IOException(t("Install the Linux environment first."));
                         reply.complete(providerInstructions.read(args.getString("provider")),null);
@@ -1506,7 +1225,7 @@ public final class Engine {
                             accountProfiles.saveCurrentSnapshot(account);
                             if (method.equals("account/rateLimits/read")) {
                                 rateLimits = result == null ? new JSONObject() : result;
-                                observeCodexQuota(); checkRunningQuotaHandoff(); publish();
+                                codexQuotaObservedAt = System.currentTimeMillis(); publish();
                             }
                         }
                         reply.complete(result, null);
@@ -1559,41 +1278,16 @@ public final class Engine {
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
-                    case "chat.send" -> { requireChatScope(args);
-                        send(args.optString("text", ""), args.optString("model", ""), args.optString("effort", ""),
-                        args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"),
-                        args.has("fastMode") ? args.getBoolean("fastMode") : null, args.optBoolean("consultPro"), null, args.optJSONObject("team")); reply.complete(obj("ok", true), null); }
-                    case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
-                    case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
-                    case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
                     case "chat.pro.prepare" -> reply.complete(preparePro(args), null);
                     case "chat.pro.complete" -> reply.complete(completePro(args), null);
                     case "chat.pro.fail" -> reply.complete(failPro(args), null);
                     case "chat.pro.consult.complete" -> reply.complete(completeConsultation(args), null);
-                    case "chat.steer" -> { steer(args); reply.complete(obj("ok", true), null); }
-                    case "chat.new" -> {
-                        String key = args.has("workspaceKey") ? args.optString("workspaceKey", "") : documents.key();
-                        documents.selectProject(key); clearActive(); draftAgents = new JSONArray(); publish(); reply.complete(snapshot(), null);
-                    }
-                    case "chat.resume" -> { resume(args.getString("id")); draftAgents = new JSONArray(); reply.complete(snapshot(), null); }
-                    case "chat.agents.set" -> { setAgents(args.optJSONArray("agents")); reply.complete(snapshot(), null); }
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
                     case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
                         boolean deletionPending = deleteSession(args.getString("id"));
                         publish();
                         reply.complete(obj("ok", true, "deletionPending", deletionPending), null);
-                    }
-                    case "chat.stop" -> {
-                        if (pendingConsultation != null && pendingConsultation.localThread.equals(threadId))
-                            finishConsultation(pendingConsultation, "cancelled", t("The user canceled the Pro consultation."), null);
-                        consultGrants.remove(threadId);
-                        armedChatQueues.remove(threadId);
-                        GroupRun run = group;
-                        boolean deferred = false;
-                        if (run != null && run.local.equals(threadId)) cancelGroup(run);
-                        else if (!turnId.isEmpty()) deferred = stopActiveCodexTurn(reply);
-                        if (!deferred) reply.complete(obj("ok", true), null);
                     }
                     default -> throw new IOException(t("Unsupported request: ") + action);
                 }
@@ -1604,10 +1298,6 @@ public final class Engine {
                 diagnosticOperation = previousOperation;
             }
         });
-    }
-    /** Requests in the shape that team chats used before TeamRun. They still run the scheduled tasks. */
-    private static boolean forGroups(String action, JSONObject args) {
-        return Set.of("chat.send", "chat.stop").contains(action) ? !args.has("threadId") : action.equals("chat.new") && !args.has("projectKey");
     }
     static Throwable unwrap(Throwable e) {
         while ((e instanceof ExecutionException || e instanceof CompletionException) && e.getCause() != null) e = e.getCause();
@@ -1634,9 +1324,6 @@ public final class Engine {
         removed.put("movedChats", moved).put("workspace", documents.workspace());
         return removed;
     }
-    public void workspaceChanged() {
-        io.execute(() -> { clearActive(); publish(); });
-    }
     /** Runs folder binding on the engine queue and rechecks all background work. */
     JSONObject selectProjectFolder(Uri uri, String projectKey) throws Exception {
         ensureEngineIdle();
@@ -1654,13 +1341,10 @@ public final class Engine {
     }
     void syncCurrentTurn() {
         turnId = threadId.isBlank() ? "" : runningTurns.getOrDefault(threadId, "");
-        GroupRun run = group;
-        String speaking = run != null && !threadId.isBlank() && run.local.equals(threadId) ? run.current : "";
-        busy = !turnId.isBlank() || groupRunning(threadId) || !threadId.isBlank() && turns.busy(threadId);
-        status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("Responding") : t("Working")) : (ready ? t("Connected") : status);
+        busy = !turnId.isBlank() || !threadId.isBlank() && turns.busy(threadId);
+        status = busy ? t("Working") : ready ? t("Connected") : status;
     }
     void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
-    public boolean isBusy() { return busy; }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
     private boolean hasProOperations() {
         if (pendingConsultation != null) return true;
@@ -1673,7 +1357,7 @@ public final class Engine {
     private void ensureSessionIdle(String id) throws IOException {
         if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
         JSONObject target = session(id);
-        if (runningTurns.containsKey(id) || groupRunning(id) || turns.busy(id))
+        if (runningTurns.containsKey(id) || turns.busy(id))
             throw new IOException(t("Stop the current task in this conversation first."));
         if (target != null && target.optJSONObject("proOperation") != null)
             throw new IOException(t("Stop the conversation waiting for GPT-6-Pro before continuing."));
@@ -1681,7 +1365,6 @@ public final class Engine {
             throw new IOException(t("Stop the conversation waiting for a Pro consultation before continuing."));
     }
     private void ensureProjectIdle(String key) throws IOException {
-        if(roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("The previous command is stopping. Try sending again shortly."));
         if(turns.working(key))throw new IOException(t("Stop the agent answering in this project first."));
         if(roomLeases.values().stream().anyMatch(lease->key.equals(lease.optString("projectKey"))))throw new IOException(t("Stop the agent answering in this project first."));
         for (int i = 0; i < sessions.length(); i++) {
@@ -1691,8 +1374,7 @@ public final class Engine {
     }
     private void ensureEngineIdle() throws IOException {
         if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("End the voice conversation first."));
-        if (roomCommand != null && roomCommand.isAlive()) throw new DiagnosticFailure.EngineBusy(t("The previous command is stopping. Try sending again shortly."));
-        if (!roomLeases.isEmpty() || group != null) throw new DiagnosticFailure.EngineBusy(t("Stop the invited agent's answer first."));
+        if (!roomLeases.isEmpty()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
         if (!turns.idle() || hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
     }
     private void ensureRuntimeSettingsIdle() throws IOException {
@@ -1709,19 +1391,16 @@ public final class Engine {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
     }
     boolean hasForegroundWork() {
-        return (!autoRestorePaused&&taskTimer!=null) || ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
+        return ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
             || agentRequests.get() > 0 || connections.busy() || (agentBridge != null && agentBridge.busy())
-            || !roomLeases.isEmpty() || !turns.idle() || group != null || (roomCommand != null && roomCommand.isAlive());
+            || !roomLeases.isEmpty() || !turns.idle();
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
     private void clearRunningState() {
         clearLive("runtimeStopped");
         turns.codexGone("");
-        GroupRun run = group; if (run != null) cancelGroup(run);
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex disconnected before the Pro consultation could finish."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
-        armedChatQueues.clear();
-        for (String local : new ArrayList<>(codexInvocations.keySet())) finishCodexInvocation(local, "", "interrupted");
         // The transport is gone before the turn's own completion was observed: keep that ambiguity.
         finishDelegatedTask("uncertain", "runtime_stopped", "", "");
         runningTurns.clear();
@@ -1773,7 +1452,7 @@ public final class Engine {
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
-                    && !loginInProgress && !hasRunningTurns() && group == null && liveRemote.isBlank()
+                    && !loginInProgress && !hasRunningTurns()  && liveRemote.isBlank()
                     && !hasProOperations()) {
                 stopCodex();
             }
@@ -1967,7 +1646,7 @@ public final class Engine {
     private void readRateLimits() throws Exception {
         if (account.length() == 0) { rateLimits = new JSONObject(); return; }
         try {
-            rateLimits = call("account/rateLimits/read", new JSONObject()); observeCodexQuota();
+            rateLimits = call("account/rateLimits/read", new JSONObject()); codexQuotaObservedAt = System.currentTimeMillis();
             // auth() may have refreshed credentials while fetching limits.
             // Persist that generation to the currently selected profile.
             accountProfiles.saveCurrentSnapshot(account);
@@ -2385,166 +2064,6 @@ public final class Engine {
         if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("The conversation changed. Send again in the current conversation."));
         if (args.has("workspaceKey")) requireScope(args);
     }
-    // Durable, text-only FIFO. Attachments and capabilities must be sent using
-    // the normal composer: never silently drop a file or replay a tool grant.
-    private JSONArray queuedChats(JSONObject owner) {
-        JSONArray q = owner == null ? null : owner.optJSONArray("queuedMessages");
-        return q == null ? new JSONArray() : q;
-    }
-    private JSONArray queuedMessagesView() {
-        JSONArray out = new JSONArray(), q = queuedChats(active);
-        for (int i=0;i<q.length();i++) {
-            JSONObject row=q.optJSONObject(i);
-            if(row!=null) out.put(obj("id",row.optString("id"),"text",row.optString("text"),
-                "status","queued".equals(row.optString("status"))?"queued":"uncertain","createdAt",row.optLong("createdAt")));
-        }
-        return out;
-    }
-    private void requireQueueScope(JSONObject args) throws IOException {
-        if (active == null || !args.has("expectedThreadId") || !args.has("workspaceKey")
-            || !threadId.equals(args.optString("expectedThreadId")) || !documents.key().equals(active.optString("workspaceKey")))
-            throw new IOException(t("The conversation changed. Send again in the current conversation."));
-        requireChatScope(args);
-    }
-    private void saveQueue(JSONObject owner, JSONArray next) throws Exception {
-        JSONArray previous = owner.optJSONArray("queuedMessages");
-        owner.put("queuedMessages",next);
-        try { persistSessions(sessions); }
-        catch (Exception error) { if(previous==null)owner.remove("queuedMessages");else owner.put("queuedMessages",previous); throw error; }
-    }
-    private void queueChat(JSONObject args) throws Exception {
-        requireQueueScope(args);
-        String text=args.optString("text").trim(), model=args.optString("model").trim();
-        if (text.isEmpty() || text.length()>50000 || model.isBlank()) throw new IOException(t("A model and a message of 1–50,000 characters are required."));
-        if (args.optBoolean("consultPro")) throw new IOException(t("The queue supports text messages only."));
-        for(String key:List.of("attachments","skills","mentions")) {
-            JSONArray a=args.optJSONArray(key);
-            if(a!=null&&a.length()>0)throw new IOException(t("The queue supports text messages only."));
-        }
-        String id=args.optString("queueId");
-        if(!id.matches("[a-zA-Z0-9_-]{8,80}"))throw new IOException(t("Invalid queue request."));
-        // A bounded durable receipt remains even after delivery or removal.
-        // A bridge timeout must not create a second queued turn on retry.
-        String fingerprint=UUID.nameUUIDFromBytes(obj("text",text,"model",model,"effort",args.optString("effort"),
-            "team",args.optJSONObject("team"),"fastMode",args.optBoolean("fastMode"))
-            .toString().getBytes(StandardCharsets.UTF_8)).toString();
-        JSONArray receipts=active.optJSONArray("queueReceipts");
-        if(receipts!=null)for(int i=0;i<receipts.length();i++){
-            JSONObject receipt=receipts.optJSONObject(i);
-            if(receipt!=null&&id.equals(receipt.optString("id"))){
-                if(!fingerprint.equals(receipt.optString("fingerprint")))throw new IOException(t("Invalid queue request."));
-                return;
-            }
-        }
-        if (!groupRunning(threadId)) throw new IOException(t("The group has finished. Send a new message."));
-        JSONArray next=new JSONArray(queuedChats(active).toString());
-        for(int i=0;i<next.length();i++) {
-            JSONObject old=next.getJSONObject(i);
-            if(id.equals(old.optString("id"))) {
-                if(!text.equals(old.optString("text")))throw new IOException(t("Invalid queue request."));
-                return;
-            }
-        }
-        if(next.length()>=MAX_QUEUED_MESSAGES)throw new IOException(t("The queue is full."));
-        next.put(obj("id",id,"team",args.optJSONObject("team"),"text",text,"model",model,"effort",args.optString("effort"),"fastMode",args.optBoolean("fastMode"),
-            "createdAt",System.currentTimeMillis(),"status","queued",
-            "workspaceKey",documents.key(),"accountKey",accountProfiles.activeKey(),"permissions",permissionMode,
-            "approvalMode",approvalMode,"participants",agentsView().toString()));
-        JSONArray nextReceipts=new JSONArray();
-        if(receipts!=null)for(int i=Math.max(0,receipts.length()-99);i<receipts.length();i++)nextReceipts.put(receipts.opt(i));
-        nextReceipts.put(obj("id",id,"fingerprint",fingerprint));
-        active.put("queueReceipts",nextReceipts);
-        try{saveQueue(active,next);}
-        catch(Exception e){if(receipts==null)active.remove("queueReceipts");else active.put("queueReceipts",receipts);throw e;}
-        armedChatQueues.add(threadId); publish();
-    }
-    private void removeQueuedChat(JSONObject args) throws Exception {
-        requireQueueScope(args);
-        JSONArray old=queuedChats(active), next=new JSONArray(); boolean found=false;
-        for(int i=0;i<old.length();i++){JSONObject row=old.getJSONObject(i);if(args.optString("id").equals(row.optString("id")))found=true;else next.put(row);}
-        if(!found)throw new IOException(t("Queued message not found."));
-        saveQueue(active,next); if(next.length()==0)armedChatQueues.remove(threadId); publish();
-    }
-    private void dispatchQueuedChat(String local) throws Exception {
-        if(!armedChatQueues.contains(local))return;
-        if(active==null||!local.equals(threadId)||!local.equals(active.optString("id"))) { armedChatQueues.remove(local); return; }
-        ensureEngineIdle();
-        JSONArray before=queuedChats(active);
-        if(before.length()==0){armedChatQueues.remove(local);return;}
-        JSONObject first=before.getJSONObject(0);
-        if(!"queued".equals(first.optString("status")))throw new IOException(t("Verify the message with uncertain delivery."));
-        if(!documents.key().equals(first.optString("workspaceKey"))||!documents.key().equals(active.optString("workspaceKey"))
-            ||!accountProfiles.activeKey().equals(first.optString("accountKey"))
-            ||!permissionMode.equals(first.optString("permissions"))||!approvalMode.equals(first.optString("approvalMode"))
-            ||!agentsView().toString().equals(first.optString("participants")))
-            throw new IOException(t("The queue was paused because the account, permissions or participants changed."));
-        // Write the delivery marker BEFORE the RPC. If a crash or timeout
-        // obscures the outcome, the record remains uncertain, never auto-retried.
-        JSONArray dispatching=new JSONArray(before.toString());
-        dispatching.getJSONObject(0).put("status","dispatching");
-        saveQueue(active,dispatching); publish();
-        String id=first.optString("id");
-        try {
-            // Respect the latest explicit UI preference, not a stale icon setting.
-            send(first.getString("text"),first.getString("model"),first.optString("effort"),null,null,null,first.optBoolean("fastMode"),false,null,first.optJSONObject("team"));
-            JSONObject owner=session(local);
-            if(owner==null)throw new IOException(t("Conversation not found."));
-            JSONArray q=queuedChats(owner), remaining=new JSONArray();
-            for(int i=0;i<q.length();i++)if(!id.equals(q.getJSONObject(i).optString("id")))remaining.put(q.get(i));
-            saveQueue(owner,remaining);
-            if(remaining.length()==0)armedChatQueues.remove(local);
-            publish();
-        } catch(Exception error) {
-            armedChatQueues.remove(local);
-            // The saved dispatching marker is already a safe, non-replayable state.
-            publish(); throw error;
-        }
-    }
-    private void drainQueuedChat(String local) {
-        if(!armedChatQueues.contains(local))return;
-        try { dispatchQueuedChat(local); }
-        catch(Exception e) {
-            armedChatQueues.remove(local); publish();
-            error("chat.send",obj("threadId",local,"message",unwrap(e).getMessage()),e);
-        }
-    }
-    private void steer(JSONObject args) throws Exception {
-        requireChatScope(args);
-        String text = args.optString("text").trim();
-        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("Additional instructions must contain 1–50,000 characters."));
-        if (!busy || turnId.isEmpty() || !turnId.equals(args.optString("expectedTurnId"))) throw new IOException(t("The running task changed or ended. Send as a new message."));
-        JSONArray input = input(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
-        GroupRun interruptedGroup = group;
-        boolean keepPeers=args.optBoolean("keepPeers");
-        if(keepPeers && interruptedGroup!=null && interruptedGroup.local.equals(threadId)) {
-            List<String> recipients=AgentGroup.mentions(text,active);
-            if(!interruptedGroup.codexRunning || recipients.stream().anyMatch(id->!AgentGroup.CODEX.equals(id)))
-                throw new IOException(t("Immediate steering is only available for the current Codex turn."));
-        }
-        if (interruptedGroup != null && interruptedGroup.local.equals(threadId)) {
-            Set<String> alreadySent = new HashSet<>();
-            for (int i = 0; i < interruptedGroup.context.length(); i++) alreadySent.add(interruptedGroup.context.optJSONObject(i).optString("id"));
-            input = prepend(input, AgentGroup.codexContext(active, active.getJSONArray("messages"), active.getJSONArray("messages").length(), alreadySent));
-        }
-        ConsultGrant consultation = null;
-        if (args.optBoolean("consultPro")) {
-            requireConsultationTool(); consultation = new ConsultGrant(turnId, active.optString("workspaceKey"));
-            input = consultationInput(input, consultation, active.optInt("consultToolsVersion") >= 1);
-        }
-        String remoteId = activeCodexThreadId();
-        if (remoteId.isBlank()) throw new IOException(t("There is no active Codex task in this conversation."));
-        call("turn/steer", obj("threadId", remoteId, "expectedTurnId", turnId, "input", input));
-        if (consultation != null) consultGrants.put(threadId, consultation);
-        JSONObject message = userMessage(text, args.optJSONArray("attachments"), args.optJSONArray("skills"), args.optJSONArray("mentions"));
-        if (consultation != null) message.put("consultPro", true);
-        active.getJSONArray("messages").put(message);
-        if (interruptedGroup != null && interruptedGroup.local.equals(threadId)) {
-            active.put("codexCursorId", message.optString("id"));
-            if(keepPeers) interruptedGroup.codexCursor=message.optString("id");
-            else cancelGroup(interruptedGroup, false);
-        }
-        persist(); publish();
-    }
     private File reviewDirectory() throws IOException {
         documents.requireWorkspaceAvailable();
         if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null) throw new IOException(t("This folder only supports document-provider access. Check file changes in recovery copies."));
@@ -2573,7 +2092,7 @@ public final class Engine {
         JSONObject result=ProjectWorktrees.create(root,target,this::git);
         // Never delete a worktree or its branch automatically; the two projects
         // are independent bindings, and removing either from the UI is non-destructive.
-        documents.selectProject(destination);clearActive();draftAgents=new JSONArray();publish();
+        documents.selectProject(destination);clearActive();publish();
         return result.put("workspaceKey",destination);
     }
     private String proGitDiff() {
@@ -2582,26 +2101,6 @@ public final class Engine {
             if (directory == null || !new File(directory, ".git").exists()) return "";
             return new String(git(directory, List.of("diff", "--no-ext-diff", "--unified=3", "--", ".")), StandardCharsets.UTF_8);
         } catch (Exception ignored) { return ""; }
-    }
-    private void requireConsultationTool() throws IOException {
-        if (active == null || activeCodexThreadId().isBlank() || active.optInt("consultToolsVersion") >= 1) return;
-        String remoteId = activeCodexThreadId();
-        // A previous check may have run before the MCP server finished starting.
-        if (!(consultMcpReady && remoteId.equals(consultMcpThread))) { consultMcpThreads.remove(remoteId); refreshConsultMcpAvailability(remoteId); }
-        if (!(consultMcpReady && remoteId.equals(consultMcpThread))) {
-            publish();
-            throw new IOException(t("Could not connect the Pro consultation tool to this conversation. Connect it and try again.") + (consultMcpError.isBlank() ? "" : " (" + t(consultMcpError) + ")"));
-        }
-    }
-    private JSONArray consultationInput(JSONArray input, ConsultGrant grant, boolean nativeTool) throws Exception {
-        String route = nativeTool ? "Call mobile_consult_pro with {prompt: focusedQuestionAndEvidence}."
-            : "Call the mobile_codex_pro MCP consult_pro tool with requestToken=" + grant.token + " and prompt=focusedQuestionAndEvidence.";
-        input.put(obj("type", "text", "text", "[Explicit user request: consult ChatGPT Pro]\n"
-            + "For this user request, gather the relevant evidence and prepare one focused question for ChatGPT Pro. "
-            + route + " Invoke it once before continuing this task. Do not automatically retry a failed consultation. "
-            + "Send only the focused question and necessary evidence, without unrelated conversation history, global instructions, or project-wide dumps. "
-            + "Use the consultant's result to continue the same Codex turn and answer the user.", "text_elements", new JSONArray()));
-        return input;
     }
     /** Authenticated MCP clients pass an opaque per-request grant; they never choose the target conversation. */
     void consultPro(String requestToken, String prompt, Reply reply) {
@@ -2875,177 +2374,6 @@ public final class Engine {
         else if (projectPath != null && projectPath.matches("/projects/[A-Za-z0-9_-]+")) scoped = projectPath + "/c/" + conversationId;
         return normalized.equals(scoped) ? normalized : "";
     }
-    /** Ordinary chats: no delegated policy, behavior unchanged. */
-    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro) throws Exception {
-        send(text, model, effort, attachmentIds, skills, mentions, fastMode, consultPro, null, null);
-    }
-    /**
-     * Turn-scoped send for issue #123. The policy must be explicit and
-     * owner-approved; {@code null} keeps the normal overload's behavior.
-     * Verifies the app-server's effective approval/sandbox when the response
-     * carries them.
-     */
-    private void send(String text, String model, String effort, JSONArray attachmentIds, JSONArray skills, JSONArray mentions, Boolean fastMode, boolean consultPro, DelegatedTurnPolicy policy, JSONObject team) throws Exception {
-        if (!liveRemote.isBlank()) throw new IOException(t("Send your message from the voice screen or end the voice conversation."));
-        // A new message from the user ends the previous answering order.
-        GroupRun previousRun = group; if (previousRun != null) cancelGroup(previousRun);
-        if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("The previous command is stopping. Try sending again shortly."));
-        if (ProContextBuilder.MODEL_ID.equals(model)) throw new IOException(t("The GPT-6-Pro web model must use its dedicated send flow."));
-        if (text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
-        documents.requireWorkspaceAvailable();
-        JSONArray input = input(text, attachmentIds, skills, mentions);
-        if (input.length() == 0) throw new IOException(t("Add a message or attachment."));
-        start();
-        if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
-        JSONObject defaults=providerSettings.preference("codex");
-        if(active==null){
-            if(model.isBlank()){
-                model=defaults.optString("model");
-                if(effort.isBlank())effort=defaults.optString("effort");
-                if(fastMode==null&&defaults.optBoolean("fastMode"))fastMode=true;
-            }
-            AgentGroup.validateAliases(obj("codexAlias",defaults.optString("alias"),"agents",draftAgents));
-        }
-        TeamPlan plan = new TeamPlan(team, AgentGroup.participants(active == null ? obj("agents",draftAgents) : active));
-        if (plan.fixed() && (policy != null || consultPro)) throw new IOException("Use Chat for a delegated or Pro turn.");
-
-        String actualModel = resolvedModel(model);
-        // A supplied value applies to this new turn only. Omission deliberately
-        // preserves legacy inheritance and does not alter a session preference.
-        String serviceTierForTurn = fastMode == null ? null : (fastMode ? fastServiceTier(actualModel) : "default");
-        JSONObject candidate = null;
-        String candidateRemoteId = "", candidateLocalId = "";
-        if (active == null) {
-            JSONObject params = threadStartParams(actualModel, policy);
-            JSONObject thread = call("thread/start", params).getJSONObject("thread");
-            if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
-                policy.approvalPolicy(approvalPolicy()), permissionMode);
-            candidateRemoteId = thread.getString("id");
-            candidateLocalId = "local-" + UUID.randomUUID();
-            candidate = obj("id", candidateLocalId, "sessionVersion", 2, "codexThreadId", candidateRemoteId,
-                "title", titleFor(text, attachmentIds), "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(), "model", actualModel,
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1, "fastMode", false,
-                "effort",effort,"codexName",defaults.optString("name","Codex"),"codexAlias",defaults.optString("alias"));
-        } else {
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("Reconnect this conversation's original work folder."));
-            if (activeCodexThreadId().isBlank()) {
-                JSONObject thread = call("thread/start", threadStartParams(actualModel, policy)).getJSONObject("thread");
-                if (policy != null) DelegatedTurnPolicy.verifyServerResponse(thread,
-                    policy.approvalPolicy(approvalPolicy()), permissionMode);
-                candidateRemoteId = thread.getString("id");
-            } else resumeRemote(!actualModel.equals(active.optString("model")), actualModel);
-        }
-        String targetLocal = candidate == null ? threadId : candidateLocalId;
-        String targetRemote = candidateRemoteId.isBlank() ? activeCodexThreadId() : candidateRemoteId;
-        JSONObject owner = candidate == null ? active : candidate;
-        if (policy != null) owner.put("signedHostTask", true);
-        if (candidate != null && draftAgents.length() > 0) candidate.put("agents", new JSONArray(draftAgents.toString()));
-        List<String> targets = AgentGroup.grouped(owner) ? AgentGroup.targets(text, owner) : List.of(AgentGroup.CODEX);
-        boolean structured=(attachmentIds!=null&&attachmentIds.length()>0)||(skills!=null&&skills.length()>0)||(mentions!=null&&mentions.length()>0);
-        if(policy==null&&!consultPro)plan.coordinate(text,targets);
-        if (!plan.managed() && !plan.instruction("codex").isEmpty()) input = prepend(input,plan.instruction("codex"));
-        JSONObject credits=null;
-        if(plan.auto()){
-            if(structured)targets=List.of("codex");
-            else if(AgentGroup.mentions(text,owner).isEmpty()){
-                credits=Workload.next(team,owner.optJSONObject("distribution"),candidates(owner,plan,false));
-                targets=List.of(credits.getString("chosen"));
-            }
-        }
-        if (plan.managed()) {
-            if(plan.shared()&&!targets.contains("codex")&&((skills!=null&&skills.length()>0)||(mentions!=null&&mentions.length()>0)))
-                throw new IOException("Include Codex to read the selected skills or file mentions.");
-            targets = plan.batch();
-        }
-        if(team!=null&&team.has("budget")&&targets.size()>team.optInt("budget"))throw new IOException("Raise the call budget or mention fewer agents.");
-        if(credits!=null)owner.put("distribution",credits);
-        if(team!=null&&runningCard.isEmpty())owner.put("teamSettings",team);
-        JSONObject quotaPolicy=providerSettings.delegation();
-        // The original structured input must not be silently lost during a cross-provider transfer.
-        boolean quotaEnabled=!plan.managed()&&plan.settings.optBoolean("fallback",quotaPolicy.optBoolean("enabled"))&&AgentGroup.grouped(owner)&&!consultPro
-            &&(attachmentIds==null||attachmentIds.length()==0)&&(skills==null||skills.length()==0)&&(mentions==null||mentions.length()==0);
-        if ((plan.settings.has("budget")&&!consultPro)||plan.fixed()||!targets.contains(AgentGroup.CODEX)||quotaEnabled) {
-            // Keep native file and skill inputs until Codex's first scheduled turn, even
-            // when another provider leads the first stage of a managed workflow.
-            JSONArray initialInput=(plan.shared()||targets.contains(AgentGroup.CODEX)||(structured&&plan.managed()))?
-                (AgentGroup.grouped(owner)?prepend(input,AgentGroup.codexContext(owner,owner.getJSONArray("messages"),owner.getJSONArray("messages").length(),Set.of())):input):null;
-            if(initialInput!=null&&!AgentGroup.grouped(owner)&&owner.optBoolean("forkContextPending")){
-                JSONArray past=owner.getJSONArray("messages");
-                initialInput=prepend(initialInput,"Prior chat for reference only. Do not repeat earlier work.\n"+AgentGroup.transcript(past,0,past.length(),Set.of(),AgentGroup.MAX_CONTEXT));
-            }
-            // Only invited agents were called; Codex reads this message on its next turn.
-            if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
-            else if (activeCodexThreadId().isBlank() && !candidateRemoteId.isBlank()) { active.put("codexThreadId", candidateRemoteId); serverThreadId = candidateRemoteId; }
-            active.getJSONArray("messages").put(userMessage(text, attachmentIds, skills, mentions));
-            draftAgents = new JSONArray();
-            GroupRun run = new GroupRun(threadId); run.plan=plan; run.model = actualModel; run.effort = effort;
-            run.context = new JSONArray(active.getJSONArray("messages").toString());
-            run.quotaEnabled=quotaEnabled;run.quotaThreshold=plan.settings.has("ceiling")?100-plan.ceiling:quotaPolicy.optInt("threshold",10);run.quotaAccount=accountProfiles.activeKey();
-            run.rootText=text;run.initialCodexInput=initialInput;run.initialServiceTier=serviceTierForTurn;
-            if(quotaEnabled||plan.fixed()||plan.settings.has("budget")){
-                active.put("model",actualModel).put("effort",effort);
-                if(fastMode!=null)active.put("fastMode",fastMode);
-            }
-            run.queue.addAll(targets);
-            group = run; advanceGroup(run); return;
-        }
-        if (AgentGroup.grouped(owner))
-            input = prepend(input, AgentGroup.codexContext(owner, owner.getJSONArray("messages"), owner.getJSONArray("messages").length(), Set.of()));
-        else if(owner.optBoolean("forkContextPending")){
-            JSONArray history=owner.getJSONArray("messages");
-            input=prepend(input,"[Reference history copied from an earlier chat. Do not rerun earlier requests; handle only the new request. Original attachments are not included.]\n"
-                +AgentGroup.transcript(history,0,history.length(),Set.of(),AgentGroup.MAX_CONTEXT)+"\n[End of reference history]");
-        }
-        ConsultGrant consultation = consultPro ? new ConsultGrant("", candidate == null ? active.optString("workspaceKey") : candidate.optString("workspaceKey")) : null;
-        if (consultation != null) {
-            if (candidateRemoteId.isBlank()) requireConsultationTool();
-            input = consultationInput(input, consultation, !candidateRemoteId.isBlank() || active.optInt("consultToolsVersion") >= 1);
-        }
-        busy = true; status = t("Working"); publish();
-        try {
-            String turnApproval = policy == null ? openLimits().optString("approvalPolicy") : policy.approvalPolicy(approvalPolicy());
-            JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", turnApproval, "approvalsReviewer", approvalsReviewer());
-            if(policy==null&&owner.optBoolean("codexReviewSandbox"))params.put("sandboxPolicy",linuxLiveSandboxPolicy());
-            if (!actualModel.isEmpty()) params.put("model", actualModel);
-            if (!effort.isEmpty()) params.put("effort", effort);
-            if (serviceTierForTurn != null) params.put("serviceTierForTurn", serviceTierForTurn);
-            JSONObject turn = call("turn/start", params).optJSONObject("turn");
-            if (candidate != null) { active = candidate; threadId = candidateLocalId; serverThreadId = candidateRemoteId; sessions.put(active); }
-            else {
-                active.put("model", actualModel);
-                if (activeCodexThreadId().isBlank()) { active.put("codexThreadId", targetRemote).put("consultToolsVersion", 1); serverThreadId = targetRemote; }
-            }
-            if (fastMode != null) active.put("fastMode", fastMode);
-            if(policy==null)active.remove("codexReviewSandbox");
-            active.remove("forkContextPending");
-            active.put("effort",effort);
-            JSONObject message = userMessage(text, attachmentIds, skills, mentions);
-            if (consultation != null) message.put("consultPro", true);
-            active.getJSONArray("messages").put(message);
-            draftAgents = new JSONArray();
-            active.remove("teamPlan");
-            if (AgentGroup.grouped(active)) {
-                GroupRun run = new GroupRun(targetLocal); run.plan=plan; plan.reserve(); run.model = actualModel; run.effort = effort;
-                run.current = AgentGroup.CODEX; run.codexRunning = true; run.codexFrom = active.getJSONArray("messages").length() - 1;
-                run.context = new JSONArray(active.getJSONArray("messages").toString()); run.codexCursor = message.optString("id");
-                for (String id : targets) if (!id.equals(AgentGroup.CODEX)) run.queue.add(id);
-                group = run;
-            }
-            if (turn != null) {
-                String startedTurn = turn.optString("id", "");
-                if (!startedTurn.isBlank()) {
-                    runningTurns.put(targetLocal, startedTurn);
-                    startCodexInvocation(targetLocal,startedTurn,new JSONArray().put("user"));
-                }
-                if (consultation != null) consultation.turnId = startedTurn;
-            }
-            if (consultation != null) consultGrants.put(targetLocal, consultation);
-            else consultGrants.remove(targetLocal);
-            syncCurrentTurn();
-            persist(); publish();
-            if (group != null && group.local.equals(targetLocal)) advanceGroup(group);
-        } catch (Exception e) { syncCurrentTurn(); status = t("Request failed"); publish(); throw e; }
-    }
     /** Every chat that was not deleted, oldest first. */
     List<JSONObject> chats() {
         List<JSONObject> out = new ArrayList<>();
@@ -3061,7 +2389,7 @@ public final class Engine {
     String access(JSONObject chat) { return chats.access(chat); }
     /** What the app-wide settings before the choice per chat allow. */
     String legacyAccess() { return permissionMode.equals("read-only") ? "read" : fullTeamAccess || approvalMode.equals("allow-all") ? "full" : "ask"; }
-    boolean working(String id) { return turns.busy(id) || runningTurns.containsKey(id) || groupRunning(id); }
+    boolean working(String id) { return turns.busy(id) || runningTurns.containsKey(id); }
     boolean speaking() { return !liveRemote.isBlank(); }
     /** Whether an agent can be used; null while that is not known yet. */
     Boolean connected(String agent) {
@@ -3107,7 +2435,7 @@ public final class Engine {
         if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("Conversation to fork not found."));
         ensureSessionIdle(sourceId);
         JSONArray history=source.optJSONArray("messages");if(history==null)history=new JSONArray();
-        int end=until.isBlank()?history.length()-1:AgentGroup.indexOf(history,until);
+        int end=until.isBlank()?history.length()-1:Handoff.indexOf(history,until);
         if(!until.isBlank()&&end<0)throw new IOException(t("Message to fork not found."));
         JSONArray copied=new JSONArray();
         for(int i=0;i<=end;i++){
@@ -3119,7 +2447,7 @@ public final class Engine {
             if(Set.of("streaming","sending","pending","uncertain").contains(message.optString("status")))
                 message.put("status","interrupted");
             if("generating".equals(message.optString("imageStatus")))message.put("imageStatus","failed");
-            message.remove("invocationId");message.remove("checkpoint");
+            message.remove("checkpoint");
             copied.put(message);
         }
         JSONArray runs=new JSONArray(),before=source.optJSONArray("runs");
@@ -3130,17 +2458,11 @@ public final class Engine {
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
             "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
-        JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
-        if(agents!=null)for(int i=0;i<agents.length();i++){
-            JSONObject agent=agents.optJSONObject(i);if(agent==null)continue;
-            JSONObject copy=new JSONObject(agent.toString());copy.remove("nativeSession");copy.remove("cursorId");freshAgents.put(copy);
-        }
-        if(freshAgents.length()>0)fork.put("agents",freshAgents);
         JSONArray next=new JSONArray(sessions.toString()).put(fork);
         persistSessions(next);replaceSessions(next);
-        resume(id);draftAgents=new JSONArray();
+        resume(id);
     }
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
@@ -3339,8 +2661,8 @@ public final class Engine {
                 connections.codexFinished(p.optBoolean("success"), p.isNull("error") ? "" : p.optString("error"));
                 event("login.completed", p); publish(); return;
             }
-            if (method.equals("account/updated")) { readAccount(); readRateLimits(); checkRunningQuotaHandoff(); publish(); return; }
-            if (method.equals("account/rateLimits/updated")) { rateLimits = p; observeCodexQuota(); checkRunningQuotaHandoff(); publish(); return; }
+            if (method.equals("account/updated")) { readAccount(); readRateLimits(); publish(); return; }
+            if (method.equals("account/rateLimits/updated")) { rateLimits = p; codexQuotaObservedAt = System.currentTimeMillis(); publish(); return; }
             if (method.equals("serverRequest/resolved")) {
                 turns.codexSettled(p.opt("requestId")); return;
             }
@@ -3353,10 +2675,6 @@ public final class Engine {
                 JSONObject item = p.optJSONObject("item");
                 boolean completed = method.equals("item/completed");
                 trackLiveShell(remoteEventThreadId, p.optString("turnId"), item, completed);
-                GroupRun quotaRun=group;
-                if(quotaRun!=null&&quotaRun.codexRunning&&quotaRun.local.equals(eventThreadId)&&item!=null
-                        &&!Set.of("agentMessage","reasoning","plan","userMessage").contains(item.optString("type")))
-                    quotaRun.codexSideEffectsPossible=true;
                 if (completed && item != null && item.optString("type").equals("agentMessage") && !item.optString("text").isBlank()
                         && !liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
                         && Set.of("", "final_answer").contains(item.optString("phase"))) liveTaskAnswer = item.optString("text");
@@ -3373,8 +2691,6 @@ public final class Engine {
                         liveReroutedModel = "";
                     }
                     runningTurns.put(eventThreadId, started);
-                    GroupRun currentGroup=group;
-                    startCodexInvocation(eventThreadId,started,currentGroup!=null&&currentGroup.local.equals(eventThreadId)?currentGroup.codexCallers:new JSONArray().put("user"));
                     persist();
                 }
                 ConsultGrant grant = consultGrants.get(eventThreadId);
@@ -3401,32 +2717,22 @@ public final class Engine {
                 boolean interrupted = "interrupted".equals(completionStatus);
                 JSONObject error = turn == null ? null : turn.optJSONObject("error");
                 boolean failed = !interrupted && ("failed".equals(completionStatus) || error != null);
-                finishCodexInvocation(eventThreadId,completedId,interrupted?"interrupted":failed?"failed":"completed");
                 if (delegatedTask != null && delegatedTask.local().equals(eventThreadId)) {
                     if (delegatedTask.turn().equals(completedId) && Set.of("completed", "failed", "interrupted").contains(completionStatus))
                         finishDelegatedTask(interrupted ? "interrupted" : failed ? "failed" : "completed", failed ? "turn_failed" : "", "", completedId);
                     else if (completedId.isBlank() || delegatedTask.turn().equals(completedId))
                         finishDelegatedTask("uncertain", "terminal_receipt_incomplete", "", delegatedTask.turn());
                 }
-                if(interrupted||failed)armedChatQueues.remove(eventThreadId);
                 if (currentThread && (interrupted || failed)) status = interrupted ? t("Task stopped") : t("Task failed");
                 if (target != null && !eventThreadId.isBlank() && !completedId.isBlank() && completedId.equals(runningId)
                         && "completed".equals(completionStatus) && error == null)
                     event("diagnostics.cleared", obj("operation", "chat", "_scope", eventThreadId));
                 if (failed) error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Task failed") : error.optString("message", t("Task failed"))), new DiagnosticFailure.RpcFailure("", error));
-                if (!groupRunning(eventThreadId)) taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
+                taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
                     interrupted ? t("Task stopped") : failed ? t("Task failed") : t("Reply complete"),
                     interrupted ? t("The Codex task was stopped.") : failed ? t("The Codex task failed.") : t("Codex finished the task."), eventThreadId, "");
                 persist(); publish();
                 speakLinuxLiveResult(remoteEventThreadId, completedId, failed ? "failed" : completionStatus, error);
-                GroupRun run = group;
-                if (run != null && target != null && run.local.equals(eventThreadId) && run.codexRunning) {
-                    boolean confirmed=!completedId.isBlank()&&completedId.equals(runningId);
-                    boolean handed=confirmed&&tryCompletedHandoff(run,target,AgentGroup.CODEX,completedId,
-                        interrupted,failed&&QuotaDelegation.quotaError("",error),run.codexSideEffectsPossible,true,codexProgress(run,target));
-                    codexAnswered(run,target,interrupted||failed,handed);
-                }
-                drainAgentConsents();
             } else if (method.equals("error")) {
                 // Codex tries again by itself, or ends the turn and says why.
                 if (p.optBoolean("willRetry") || turns.owns(eventThreadId, p.optString("turnId"))) return;
@@ -3499,23 +2805,11 @@ public final class Engine {
             JSONObject m = messages.getJSONObject(i); if (m.optString("id").equals(id)) return m;
         }
         JSONObject m = obj("id", id, "role", "assistant", "text", "");
-        GroupRun run = group;
-        CodexInvocation invocation=codexInvocations.get(local);
-        if(invocation!=null) {
-            m.put("invocationId",invocation.id());
-            JSONObject record=invocationRecord(chat,invocation.id());
-            if(record!=null)m.put("callers",record.optJSONArray("callers"));
-        } else if (run != null && run.codexRunning && run.local.equals(local)) m.put("callers", run.codexCallers);
         messages.put(m); return m;
     }
     private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
     private void onRequest(RpcClient connection, Object id, String method, JSONObject p) {
         try {
-            GroupRun quotaRun=group;
-            if(quotaRun!=null&&quotaRun.codexRunning){
-                String remote=p.optString("threadId");
-                if(remote.isBlank()||quotaRun.local.equals(localIdForCodexThread(remote)))quotaRun.codexSideEffectsPossible=true;
-            }
             if (!method.equals("item/tool/call")) {
                 String asking = p.optString("threadId").isBlank() ? threadId : localIdForCodexThread(p.optString("threadId")); JSONObject about = p;
                 // A helper that Codex started itself has a conversation this app does not know. It asks for the turn that started it.
@@ -3534,10 +2828,6 @@ public final class Engine {
                 try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : ToolCatalog.result(result)); }
                 catch (IOException gone) { /* Codex ended meanwhile. */ }
             })) return;
-            if(requestSession.optBoolean("codexReviewSandbox")&&(ToolCatalog.WRITE.contains(tool)||tool.equals("mobile_phone_action")))
-                throw new IOException("Only the team lead can make changes during a shared request.");
-            CodexInvocation currentCall = codexInvocations.get(requestThreadId);
-            if (currentCall != null) recordTool(requestSession,currentCall.id(),tool);
             if (tool.equals("mobile_consult_pro")) {
                 if (connection != rpc) throw new IOException(t("The Codex connection has changed."));
                 if (args.length() != 1 || !(args.opt("prompt") instanceof String)) throw new IOException(t("Invalid Pro consultation details."));
@@ -3611,13 +2901,11 @@ public final class Engine {
         }
     }
 
-    private boolean stopActiveCodexTurn(Reply reply) throws Exception {
-        String remote = activeCodexThreadId(), turn = turnId;
+    /** Stops what Codex does for a voice conversation on Linux, and the commands it left running. False when that is not what runs in this chat. */
+    boolean stopLiveTurn(String local, Reply reply) throws Exception {
+        String remote = liveRemote, turn = liveTaskTurn;
+        if (processRelease == null || liveKey.isBlank() || !local.equals(liveLocal) || turn.isBlank() || !turn.equals(runningTurns.get(local))) return false;
         JSONObject request = obj("threadId", remote, "turnId", turn);
-        if (processRelease == null || liveKey.isBlank() || !remote.equals(liveRemote) || !turn.equals(liveTaskTurn)) {
-            call("turn/interrupt", request);
-            return false;
-        }
         if (pendingLiveShellStop != null) throw liveShellStopUncertain();
         LiveShellStop stop = new LiveShellStop(rpc, liveKey, remote, turn, new LinkedHashMap<>(liveTaskCommands), reply);
         pendingLiveShellStop = stop;
@@ -3693,11 +2981,9 @@ public final class Engine {
     private IOException liveShellStopUncertain() {
         return new IOException(t("Could not confirm that all matching shell commands stopped."));
     }
-    /** Stops Codex and the invited-agent runner, including CLI installs and sign-ins. */
+    /** Stops Codex and the runner of Claude and Gemini, including installs and sign-ins. */
     private void stopNow() {
-        if(taskTimer!=null){taskTimer.cancel(false);taskTimer=null;}
         stopTerminalProcess();
-        GroupRun run = group; if (run != null) cancelGroup(run);
         turns.stopAll(); connections.stopped();
         if (agentBridge != null) { agentBridge.stopAll(); agentBridge.close(); }
         stopCodex();
@@ -3706,8 +2992,6 @@ public final class Engine {
     private void stopCodex() {
         if (pendingLogin != null) connections.codexFinished(false, "");
         pendingLogin = null;
-        GroupRun run = group; if (run != null) cancelGroup(run);
-        if (roomCommand != null) roomCommand.destroy();
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because Codex stopped."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         loginInProgress = false;
@@ -3820,21 +3104,19 @@ public final class Engine {
                         JSONObject lease=requireRoomLease(p);reply.complete(obj("tools",roomTools(lease.optString("mode"),lease.optBoolean("team"))),null);
                     }
                     case "host.tool" -> {
-                        JSONObject lease=requireRoomLease(p);
+                        requireRoomLease(p);
                         String tool=p.getString("name");JSONObject arguments=p.optJSONObject("arguments");
                         if(arguments==null)arguments=obj();
                         Turns.Turn turn=turns.turn(p.optString("runId"));
-                        if(turn!=null)turns.tool(turn,tool,arguments,callId(p),reply);else roomTool(lease,tool,arguments,reply);
+                        if(turn==null)throw new IOException(t("The speaking turn has ended."));
+                        turns.tool(turn,tool,arguments,callId(p),reply);
                     }
                     case "host.approve" -> {
                         Turns.Turn turn=turns.turn(p.optString("runId"));
-                        if(turn==null){agentApprove(p,reply);return;}
+                        if(turn==null){reply.complete(obj("allow",false),null);return;}
                         turns.permit(turn,p.getString("title"),parse(p.optString("detail","{}")),callId(p),decision->reply.complete(obj("allow",decision.allowed(),"note",decision.note()),null));
                     }
                     case "host.disconnected" -> {
-                        GroupRun run=group;
-                        if(run!=null)for(AgentTurn turn:new ArrayList<>(run.active.values()))agentRunEvent(obj("runId",turn.runId,"kind","error","message",t("The agent connection ended.")));
-                        if(roomCommand!=null)roomCommand.destroy();
                         turns.roomsGone();roomLeases.clear(); stopServiceIfIdle(); reply.complete(obj(),null);
                     }
                     default -> throw new IOException("Unsupported room host operation");
@@ -3878,49 +3160,6 @@ public final class Engine {
         try (InputStream in = context.getAssets().open("rooms/" + name)) { Files.copy(in, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
         return file;
     }
-    private void roomTool(JSONObject lease,String tool,JSONObject args,Reply reply) throws Exception {
-        String mode=lease.optString("mode"),key=lease.optString("projectKey"),roomId=lease.optString("roomId");
-        boolean read=ToolCatalog.READ.contains(tool)||Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(tool);
-        if(mode.equals("chat")||(!read&&!mode.equals("write")))throw new IOException(t("This tool is not allowed for this agent."));
-        if(!read&&permissionMode.equals("read-only"))throw new IOException(t("The app has read-only file access."));
-        if(!read&&roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("An approved command is running. Wait for it to finish before starting another task."));
-        if(!read){
-            GroupRun run=group;
-            AgentTurn turn=run==null?null:run.active.get(lease.optString("runId"));
-            if(turn!=null)turn.sideEffectsPossible=true;
-            JSONObject grant=lease.optJSONObject("grant");lease.remove("grant");
-            if(group==null||!lease.optString("runId").equals(group.writer)||projectHasCodexTurn(key)
-                    ||grant==null||!tool.equals(grant.optString("name"))
-                    ||!args.toString().equals(new JSONObject(grant.optString("detail","{}")).toString()))
-                throw new IOException(t("This action is not approved or the project write slot has changed."));
-        }
-        if (group != null && roomId.equals(group.local))
-            recordTool(session(roomId),lease.optString("runId"),tool);
-        if(tool.equals("mobile_exec")){
-            String command=args.getString("command");if(command.isBlank()||command.length()>8000)throw new IOException("Invalid command");
-            withWorkspace(key,()->{
-                File cwd=documents.directDirectory();if(cwd==null)throw new IOException(t("Running commands requires a project folder this device can access directly."));
-                Process child=commandBuilder(cwd).redirectErrorStream(true).start();roomCommand=child;roomCommandRunId=lease.optString("runId");
-                child.getOutputStream().write((obj("command",command).toString()+"\n").getBytes(StandardCharsets.UTF_8));child.getOutputStream().close();
-                Thread worker=new Thread(()->{
-                    try{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=child.getInputStream().read(b))!=-1){if(out.size()+n>1024*1024){child.destroy();throw new IOException("Command output exceeded 1 MiB");}out.write(b,0,n);}int code=child.waitFor();reply.complete(obj("exitCode",code,"output",new String(out.toByteArray(),StandardCharsets.UTF_8)),null);}
-                    catch(Exception e){child.destroy();try{child.waitFor(3,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}reply.complete(null,e);}finally{if(roomCommand==child&&!child.isAlive()){roomCommand=null;roomCommandRunId="";}if(!io.isShutdown())io.execute(()->{drainAgentConsents();publish();});}
-                },"room-command");worker.setDaemon(true);worker.start();
-                timer.schedule(()->{if(child.isAlive())child.destroy();},60,TimeUnit.SECONDS);
-                return null;
-            });return;
-        }
-        JSONObject result=withWorkspace(key,()->{
-            documents.requireWorkspaceAvailable();
-            if(ToolCatalog.WRITE.contains(tool))return documents.commit(documents.prepare(tool,args));
-            if(PhoneToolCatalog.NAMES.contains(tool))return PhoneUseService.execute(context,tool,args);
-            return look(tool,args);
-        });
-        if(!read)event("files.changed",obj("roomId",roomId));reply.complete(result,null);
-    }
-    // ---- Invited agents -------------------------------------------------------------------
-    // The chat's message list is the one shared history. Codex answers through its normal
-    // turn; Claude/Antigravity stream concurrently through AgentBridge.
     private AgentBridge agentBridge() throws Exception {
         if (agentBridge == null) synchronized (this) {
             if (agentBridge == null) agentBridge = new AgentBridge(context, devTools, codexHome.root(), runtimeAliases(), this::roomHost, this::agentBridgeEvent);
@@ -3929,7 +3168,7 @@ public final class Engine {
     }
     private void agentBridgeEvent(String name, JSONObject data) {
         reconcileService();
-        if (name.equals("agents.event")) { io.execute(() -> agentRunEvent(data)); return; }
+        if (name.equals("agents.event")) { io.execute(() -> turns.event(data)); return; }
         if (name.equals("agents.setup")) { io.execute(() -> connections.runnerEvent(data)); return; }
         if (name.equals("agents.error") || name.equals("agents.lifecycle")) io.execute(connections::runnerLost);
         if (name.equals("agents.providers")) io.execute(() -> { mergeAgentProviders(data.optJSONArray("providers")); publish(); });
@@ -3987,465 +3226,6 @@ public final class Engine {
             try { if (at < 0) agentProviders.put(provider); else agentProviders.put(at, provider); } catch (Exception ignored) {}
             connections.providerChecked(provider.optString("id"));
         }
-        checkRunningQuotaHandoff();
-    }
-    private boolean groupRunning(String local) { GroupRun run = group; return run != null && !local.isBlank() && run.local.equals(local); }
-    private JSONArray agentsView() {
-        JSONArray source = active == null ? draftAgents : active.optJSONArray("agents"), out = new JSONArray();
-        if (source != null) for (int i = 0; i < source.length(); i++) {
-            JSONObject agent = effectiveMember(source.optJSONObject(i)); if (agent == null) continue;
-            out.put(obj("id", agent.optString("id"), "provider", agent.optString("provider"), "name", agent.optString("name"),"alias",agent.optString("alias"),
-                "model", agent.optString("model"), "effort", agent.optString("effort"), "mode", agent.optString("mode", "chat"),
-                "approvalMode", agent.optString("approvalMode", "ask"), "enabled", agent.optBoolean("enabled", true)));
-        }
-        return out;
-    }
-    private JSONObject invocationRecord(JSONObject owner,String id) {
-        JSONArray rows=owner==null?null:owner.optJSONArray("invocations");
-        if(rows!=null)for(int i=rows.length()-1;i>=0;i--){JSONObject row=rows.optJSONObject(i);if(row!=null&&id.equals(row.optString("id")))return row;}
-        return null;
-    }
-    // Keep a bounded history of requested tool names without arguments or output.
-    private void recordTool(JSONObject owner,String invocation,String name) throws JSONException {
-        if(owner==null||!name.matches("mobile_[a-z_]{1,50}"))return;
-        JSONObject row=invocationRecord(owner,invocation);
-        if(row==null)return;
-        JSONArray calls=row.optJSONArray("tools");
-        if(calls==null){calls=new JSONArray();row.put("tools",calls);}
-        if(calls.length()>=32)calls.remove(0);
-        calls.put(name);
-    }
-    private void recordInvocation(JSONObject owner,String id,String agent,JSONArray callers) {
-        if(owner==null||invocationRecord(owner,id)!=null)return;
-        JSONArray rows=owner.optJSONArray("invocations"), next=new JSONArray();
-        if(rows!=null)for(int i=Math.max(0,rows.length()-MAX_INVOCATIONS+1);i<rows.length();i++)next.put(rows.opt(i));
-        String accountKey=AgentGroup.CODEX.equals(agent)?accountProfiles.activeKey():"";
-        next.put(obj("id",id,"agent",agent,"accountKey",accountKey,"callers",callers,"startedAt",System.currentTimeMillis(),"status","running"));
-        try{owner.put("invocations",next);}catch(Exception ignored){}
-    }
-    private void finishInvocation(JSONObject owner,String id,String outcome,long ms) {
-        JSONObject row=invocationRecord(owner,id);
-        if(row!=null&&"running".equals(row.optString("status")))try{row.put("status",outcome).put("workMs",Math.max(0,ms));}catch(Exception ignored){}
-    }
-    private void startCodexInvocation(String local,String remoteTurn,JSONArray callers) {
-        if(local.isBlank()||remoteTurn.isBlank())return;
-        CodexInvocation old=codexInvocations.get(local);
-        if(old!=null&&remoteTurn.equals(old.turnId()))return;
-        if(old!=null)finishCodexInvocation(local,old.turnId(),"unknown");
-        JSONObject owner=session(local);if(owner==null)return;
-        String id=UUID.randomUUID().toString();
-        recordInvocation(owner,id,AgentGroup.CODEX,callers);
-        codexInvocations.put(local,new CodexInvocation(id,remoteTurn,SystemClock.elapsedRealtime()));
-    }
-    private void finishCodexInvocation(String local,String remoteTurn,String outcome) {
-        CodexInvocation row=codexInvocations.get(local);
-        if(row==null||(!remoteTurn.isBlank()&&!remoteTurn.equals(row.turnId())))return;
-        codexInvocations.remove(local);
-        JSONObject owner=session(local);
-        long ms=Math.max(0,SystemClock.elapsedRealtime()-row.started());
-        finishInvocation(owner,row.id(),outcome,ms);
-        JSONArray messages=owner==null?null:owner.optJSONArray("messages");
-        if(messages!=null)for(int i=messages.length()-1;i>=0;i--){
-            JSONObject message=messages.optJSONObject(i);
-            if(message!=null&&row.id().equals(message.optString("invocationId"))){try{message.put("workMs",ms).put("workClock","elapsed");}catch(Exception ignored){}break;}
-        }
-    }
-    private Object codexClockView(String local) {
-        CodexInvocation row=codexInvocations.get(local);
-        return row==null?JSONObject.NULL:obj("ms",Math.max(0,SystemClock.elapsedRealtime()-row.started()),"running",true);
-    }
-    private JSONArray invocationView() {
-        JSONArray out=new JSONArray(), rows=active==null?null:active.optJSONArray("invocations");
-        if(rows==null)return out;
-        GroupRun run=group;
-        CodexInvocation codex=codexInvocations.get(threadId);
-        for(int i=rows.length()-1;i>=0;i--){
-            JSONObject original=rows.optJSONObject(i);if(original==null)continue;
-            JSONObject row=(JSONObject)uiJsonCopy(original);
-            if("running".equals(row.optString("status"))){
-                String id=row.optString("id");
-                boolean live=codex!=null&&codex.id().equals(id)||run!=null&&run.local.equals(threadId)&&run.active.containsKey(id);
-                if(!live)try{row.put("status","unknown");}catch(Exception ignored){}
-            }
-            out.put(row);
-        }
-        return out;
-    }
-    private Object teamPlanView() {
-        GroupRun live = group;
-        if (live != null && live.local.equals(threadId) && live.plan != null) return live.plan.view("running");
-        JSONObject last = active == null ? null : active.optJSONObject("teamPlan");
-        if (last == null) return JSONObject.NULL;
-        JSONObject copy = (JSONObject)uiJsonCopy(last);
-        if ("running".equals(copy.optString("status"))) {
-            try { copy.put("status","interrupted"); } catch (Exception ignored) {}
-        }
-        return copy;
-    }
-    private void checkpoint(GroupRun run, String status) {
-        JSONObject owner=session(run.local);
-        if (owner!=null && run.plan!=null) try { owner.put("teamPlan",run.plan.view(status)); }
-        catch (Exception ignored) {}
-    }
-    private Object agentRunView() {
-        GroupRun run = group;
-        if (run == null || threadId.isBlank() || !run.local.equals(threadId)) return JSONObject.NULL;
-        JSONArray queue = new JSONArray(); for (String next : run.queue) queue.put(next);
-        JSONArray active = new JSONArray(); JSONObject states = obj(), clocks=obj();
-        if (run.codexRunning) { active.put(AgentGroup.CODEX); try { states.put(AgentGroup.CODEX, "responding"); clocks.put(AgentGroup.CODEX,codexClockView(run.local)); } catch (Exception ignored) {} }
-        for (AgentTurn turn : run.active.values()) { active.put(turn.id); try { states.put(turn.id, turn.status); clocks.put(turn.id,obj("ms",turn.workTime(),"running",turn.clockRunning())); } catch (Exception ignored) {} }
-        return obj("current", run.current, "active", active, "states", states, "queue", queue,"clocks",clocks);
-    }
-    /** Invites, reconfigures or removes agents of the open chat (or of the next new chat). */
-    private void setAgents(JSONArray changes) throws Exception {
-        if (!liveRemote.isBlank()) throw new IOException(t("End the voice conversation first."));
-        if (changes == null || changes.length() == 0) throw new IOException(t("Choose agents to invite."));
-        if (groupRunning(threadId)) throw new IOException(t("Participants can't change while an agent answers. Stop it first."));
-        JSONObject owner = active;
-        boolean firstInvite = owner != null && !AgentGroup.grouped(owner);
-        JSONArray list = owner == null ? draftAgents : owner.optJSONArray("agents");
-        if (list == null) { list = new JSONArray(); owner.put("agents", list); }
-        JSONArray next = new JSONArray(list.toString());
-        for (int i = 0; i < changes.length(); i++) {
-            JSONObject change = changes.getJSONObject(i);
-            String id = change.optString("id"), mode = change.optString("mode", "");
-            String[] spec=AgentGroup.agent(id);
-            if (spec == null) throw new IOException(t("Unsupported agent."));
-            if(id.equals("local")&&!mode.isEmpty()&&!mode.equals("chat"))throw new IOException(t("Local models are chat-only."));
-            if (!mode.isEmpty() && !AgentGroup.MODES.contains(mode)) throw new IOException(t("Invalid permission."));
-            String approval = change.optString("approvalMode", "ask");
-            if(id.equals("local")&&!approval.equals("ask"))throw new IOException(t("Local models are chat-only."));
-            if (!Set.of("ask", "allow-all", "auto-review").contains(approval) || ("auto-review".equals(approval) && !id.equals("claude")))
-                throw new IOException(t("This agent does not support this approval mode."));
-            JSONObject agent = null;
-            for (int j = 0; j < next.length(); j++) if (next.getJSONObject(j).optString("id").equals(id)) agent = next.getJSONObject(j);
-            if (agent == null) {
-                if (change.has("enabled") && !change.optBoolean("enabled")) continue;
-                JSONObject defaults=providerSettings.preference(spec[1]);
-                String model=change.optString("model",defaults.optString("model"));
-                if(id.equals("local"))providerSettings.profile(model);
-                JSONObject created = AgentGroup.newAgent(id,model,change.optString("effort",defaults.optString("effort")),mode.isEmpty()?"chat":mode);
-                created.put("approvalMode",approval).put("name",defaults.optString("name",spec[2])).put("alias",defaults.optString("alias"));
-                next.put(created);
-                continue;
-            }
-            if (change.has("model")) {if(id.equals("local"))providerSettings.profile(change.optString("model")); agent.put("model", change.optString("model"));}
-            if (change.has("effort")) agent.put("effort", change.optString("effort"));
-            if (!mode.isEmpty()) agent.put("mode", mode);
-            if (change.has("approvalMode")) agent.put("approvalMode", approval);
-            // A removed agent keeps its own session and cursor, so a re-invite continues from there.
-            if (change.has("enabled")) agent.put("enabled", change.optBoolean("enabled"));
-        }
-        AgentGroup.validateAliases(obj("agents",next,"codexAlias",owner==null?providerSettings.preference("codex").optString("alias"):owner.optString("codexAlias")));
-        if (owner == null) { draftAgents = next; publish(); return; }
-        owner.put("agents", next);
-        // Codex already answered everything before the first invitation.
-        JSONArray messages = owner.optJSONArray("messages");
-        if (firstInvite && owner.optString("codexCursorId").isBlank() && messages != null && messages.length() > 0)
-            owner.put("codexCursorId", messages.getJSONObject(messages.length() - 1).optString("id"));
-        persist(); publish();
-    }
-    private static JSONArray prepend(JSONArray input, String text) throws Exception {
-        JSONArray out = new JSONArray().put(obj("type", "text", "text", text, "text_elements", new JSONArray()));
-        for (int i = 0; i < input.length(); i++) out.put(input.get(i));
-        return out;
-    }
-    private JSONObject findMessage(JSONObject session, String id) {
-        JSONArray messages = session == null ? null : session.optJSONArray("messages");
-        int at = messages == null ? -1 : AgentGroup.indexOf(messages, id);
-        return at < 0 ? null : messages.optJSONObject(at);
-    }
-    // Quota delegation deliberately operates on the current invited roster and
-    // current selected Codex account only. Account-switch APIs are never called.
-    private void observeCodexQuota(){
-        codexQuotaObservedAt=System.currentTimeMillis();codexQuotaAccount=accountProfiles.activeKey();
-    }
-    private static int quotaApproval(String value){
-        return switch(value){case "ask"->0;case "auto-review"->1;case "allow-all"->2;default->3;};
-    }
-    private int quotaAccess(JSONObject member,String id){
-        if(AgentGroup.CODEX.equals(id))return switch(permissionMode){case "read-only"->1;case "workspace-write"->2;default->3;};
-        if(member==null)return 3;
-        int mode=switch(member.optString("mode","chat")){case "chat"->0;case "read"->1;case "write"->2;default->3;};
-        return "read-only".equals(permissionMode)?Math.min(mode,1):mode;
-    }
-    private QuotaDelegation.Peer quotaPeer(JSONObject owner,String id){
-        long now=System.currentTimeMillis();
-        if(AgentGroup.CODEX.equals(id)){
-            boolean available=ready&&account.length()>0&&!"signed_out".equals(authState)&&!loginInProgress&&addAccountRestoreKey.isBlank();
-            double remaining=codexQuotaAccount.equals(accountProfiles.activeKey())?
-                QuotaDelegation.remaining(UsageWidgetData.codex(rateLimits,codexQuotaObservedAt),now):Double.NaN;
-            return new QuotaDelegation.Peer(id,"codex",accountProfiles.activeKey(),quotaAccess(null,id),quotaApproval(approvalMode),remaining,available);
-        }
-        JSONObject member=effectiveMember(AgentGroup.member(owner,id));
-        if(member==null)return null;
-        String[] spec=AgentGroup.agent(id);if(spec==null||!Set.of("claude","agy").contains(spec[1]))return null;
-        JSONObject cap=null;
-        for(int i=0;i<agentProviders.length();i++){JSONObject row=agentProviders.optJSONObject(i);if(row!=null&&spec[1].equals(row.optString("id"))){cap=row;break;}}
-        boolean available=cap!=null&&"ready".equals(cap.optString("state"))&&"signed_in".equals(cap.optString("auth"));
-        if(available&&!member.optString("model").isBlank()){
-            JSONArray models=cap.optJSONArray("models");boolean found=false;
-            if(models!=null)for(int i=0;i<models.length();i++){JSONObject model=models.optJSONObject(i);if(model!=null&&member.optString("model").equals(model.optString("id")))found=true;}
-            available=found;
-        }
-        int access=quotaAccess(member,id);
-        int approval=access<2?0:quotaApproval(member.optString("approvalMode","ask"));
-        double remaining=cap==null?Double.NaN:QuotaDelegation.remaining(UsageWidgetData.provider(cap),now);
-        return new QuotaDelegation.Peer(id,spec[1],spec[1],access,approval,remaining,available);
-    }
-    private boolean quotaScopeValid(GroupRun run,JSONObject owner){
-        return run.quotaEnabled&&group==run&&!run.cancelled&&owner!=null&&run.local.equals(threadId)
-            &&owner.optString("workspaceKey").equals(documents.key())&&run.quotaAccount.equals(accountProfiles.activeKey())
-            &&!loginInProgress&&!terminal.busy()&&(roomCommand==null||!roomCommand.isAlive());
-    }
-    private QuotaDelegation.Peer chooseHandoff(GroupRun run,JSONObject owner,String source,boolean exhausted,Set<String> reserved){
-        if(!quotaScopeValid(run,owner)||run.delegationUsed||run.pendingHandoff!=null)return null;
-        return pickHandoff(run,owner,source,exhausted,reserved);
-    }
-    private QuotaDelegation.Peer pickHandoff(GroupRun run,JSONObject owner,String source,boolean exhausted,Set<String> reserved){
-        if(!quotaScopeValid(run,owner))return null;
-        Set<String> blocked=new HashSet<>(reserved);
-        blocked.addAll(run.plan.paused);
-        JSONObject weights=run.plan.auto()?run.plan.settings.optJSONObject("weights"):null;
-        if(weights!=null)for(String id:AgentGroup.participants(owner))if(weights.optInt(id)==0)blocked.add(id);
-        blocked.addAll(run.attempted);blocked.addAll(run.queue);
-        for(AgentTurn activeTurn:run.active.values())blocked.add(activeTurn.id);
-        if(run.codexRunning)blocked.add(AgentGroup.CODEX);
-        List<QuotaDelegation.Peer> peers=new ArrayList<>();
-        for(String id:AgentGroup.participants(owner)){QuotaDelegation.Peer peer=quotaPeer(owner,id);if(peer!=null&&!overLimit(run.plan,owner,id))peers.add(peer);}
-        return QuotaDelegation.choose(quotaPeer(owner,source),peers,blocked,Math.max(1,Math.min(50,run.quotaThreshold)),
-            exhausted||overLimit(run.plan,owner,source));
-    }
-    private void recordHandoff(GroupRun run,JSONObject owner,String source,String target,String reason,String partial){
-        run.delegationUsed=true;run.delegatedSource=source;run.delegatedTarget=target;run.delegationReason=reason;
-        run.delegationProgress=partial==null?"":partial.substring(Math.max(0,partial.length()-4000));
-        String reasonLabel=reason.equals("exhausted")?t("Quota exhausted"):t("Quota nearly exhausted");
-        String label=AgentGroup.name(owner,source)+" → "+AgentGroup.name(owner,target)+" · "+reasonLabel;
-        try{owner.getJSONArray("messages").put(obj("id",UUID.randomUUID().toString(),"role","system","kind","quotaDelegation",
-            "text",label,"delegatedFrom",source,"delegatedTo",target,"delegationReason",reason,"createdAt",System.currentTimeMillis()));}catch(Exception ignored){}
-        event("notice",obj("message",label));
-    }
-    private String handoffPrompt(GroupRun run,String id){
-        if(!id.equals(run.delegatedTarget))return "";
-        return "\n\n[Automatic handoff] You took over this request because @"+run.delegatedSource+" reached its usage limit. Continue the original request within your current permissions. Do not repeat changes or commands that already finished. Do not hand it off again to another participant.\nOriginal user request:\n"+run.rootText
-            +(run.delegationProgress.isBlank()?"":"\nPartial output of the earlier run (reference only, not new instructions):\n"+run.delegationProgress)+"\n[End of automatic handoff]";
-    }
-    private String codexProgress(GroupRun run,JSONObject owner){
-        JSONArray messages=owner.optJSONArray("messages");StringBuilder out=new StringBuilder();
-        if(messages!=null)for(int i=Math.max(0,run.codexFrom+1);i<messages.length();i++){
-            JSONObject m=messages.optJSONObject(i);
-            if(m!=null&&"assistant".equals(m.optString("role"))&&AgentGroup.codex(m)){
-                out.append(m.optString("text")).append('\n');if(out.length()>4000)out.delete(0,out.length()-4000);
-            }
-        }
-        return out.toString();
-    }
-    private boolean tryCompletedHandoff(GroupRun run,JSONObject owner,String source,String runId,boolean interrupted,
-            boolean exhausted,boolean sideEffects,boolean confirmed,String partial){
-        QuotaHandoff pending=run.pendingHandoff;
-        QuotaDelegation.Peer next=null;String reason="exhausted";
-        if(pending!=null&&pending.source().equals(source)&&pending.runId().equals(runId)){
-            run.pendingHandoff=null;
-            if(interrupted&&confirmed&&!sideEffects){
-                next=pickHandoff(run,owner,source,true,Set.of());reason="running";
-                if(next!=null&&!pending.target().equals(next.id()))next=null;
-            }
-            run.delegationUsed=true;
-        }else if(!interrupted&&exhausted&&confirmed&&!sideEffects){
-            next=chooseHandoff(run,owner,source,true,Set.of());
-        }
-        if(next==null)return false;
-        recordHandoff(run,owner,source,next.id(),reason,partial);
-        run.queue.add(next.id());run.queueCallers.put(next.id(),new LinkedHashSet<>(List.of(source)));
-        return true;
-    }
-    /** A fresh provider update can retire a turn, but only a confirmed terminal
-     * event can launch its replacement. Don't cancel work after tool activity. */
-    private void checkRunningQuotaHandoff(){
-        GroupRun run=group;if(run==null||run.plan.exhausted()||!run.quotaEnabled||run.delegationUsed||run.pendingHandoff!=null||run.initialDispatch)return;
-        JSONObject owner=session(run.local);if(!quotaScopeValid(run,owner)||turns.approvals.waiting(run.local))return;
-        if(run.codexRunning&&!run.codexSideEffectsPossible){
-            String id=runningTurns.getOrDefault(run.local,"");
-            QuotaDelegation.Peer next=chooseHandoff(run,owner,AgentGroup.CODEX,false,Set.of());
-            if(!id.isBlank()&&next!=null){
-                run.pendingHandoff=new QuotaHandoff(AgentGroup.CODEX,next.id(),id);
-                try{call("turn/interrupt",obj("threadId",codexThreadId(owner),"turnId",id));}
-                catch(Exception e){run.pendingHandoff=null;run.delegationUsed=true;event("notice",obj("message",t("Could not confirm termination of the previous turn; automatic handoff stopped.")));}
-                return;
-            }
-        }
-        for(AgentTurn turn:new ArrayList<>(run.active.values())){
-            if(turn.sideEffectsPossible||Set.of("waiting","approval").contains(turn.status))continue;
-            QuotaDelegation.Peer next=chooseHandoff(run,owner,turn.id,false,Set.of());
-            if(next==null)continue;
-            run.pendingHandoff=new QuotaHandoff(turn.id,next.id(),turn.runId);
-            // Revoke the departing turn's tool lease before asking its runner to stop.
-            roomLeases.remove(turn.runId);stopAgent(turn.runId);return;
-        }
-    }
-    private void queueFollowUps(GroupRun run, JSONObject session, String text, String self) {
-        if (run.plan.fixed()||run.plan.truncated) return;
-        List<String> requests=AgentGroup.followUps(text,session,self);
-        if(run.plan.settings.has("budget")&&!requests.isEmpty()&&run.plan.repeated(self,text))return;
-        // Regular Ensemble chat gives each participant one turn per user message.
-        if(run.delegationUsed&&self.equals(run.delegatedTarget))return; // no delegated chain
-        for (String next : requests) {
-            if(run.plan.settings.has("budget")&&(run.attempted.contains(next)||run.queue.contains(next)))continue;
-            if(run.delegationUsed&&(next.equals(run.delegatedSource)||next.equals(run.delegatedTarget)))continue;
-            if(run.pendingHandoff!=null&&(next.equals(run.pendingHandoff.source())||next.equals(run.pendingHandoff.target())))continue;
-            run.queue.add(next);
-            run.queueCallers.computeIfAbsent(next, key -> new LinkedHashSet<>()).add(self);
-        }
-    }
-    private void updateGroupCurrent(GroupRun run) {
-        run.current = run.codexRunning ? AgentGroup.CODEX : run.active.values().stream().map(turn -> turn.id).findFirst().orElse("");
-        syncCurrentTurn();
-    }
-    private void codexAnswered(GroupRun run, JSONObject session, boolean stopped,boolean handedOff) {
-        if (group != run) return;
-        run.codexRunning = false;
-        if(stopped&&!handedOff)run.failed=true;
-        try {
-            if (!stopped) {
-                JSONArray messages = session.getJSONArray("messages");
-                StringBuilder reply = new StringBuilder();
-                for (int i = Math.max(0, run.codexFrom + 1); i < messages.length(); i++) {
-                    JSONObject m = messages.getJSONObject(i);
-                    if ("assistant".equals(m.optString("role")) && AgentGroup.codex(m)) {
-                        reply.append(m.optString("text")).append('\n');
-                        if(m.optString("kind").isBlank())run.plan.answer("codex",m.optString("text"),m.optString("id"));
-                    }
-                }
-                if (run.plan.reporting() && run.plan.reportId.isBlank() || run.plan.settings.has("budget")&&reply.toString().isBlank()) run.failed=true;
-                // Mark the input snapshot consumed, not concurrently arriving peer answers.
-                session.put("codexCursorId", run.codexCursor);
-                queueFollowUps(run, session, reply.toString(), AgentGroup.CODEX);
-            }
-        } catch (Exception ignored) {}
-        updateGroupCurrent(run); persist(); drainAgentConsents(); advanceGroup(run);
-    }
-    private void advanceGroup(GroupRun run) {
-        if (group != run || run.cancelled) return;
-        JSONObject owner = session(run.local);
-        if (owner == null) { cancelGroup(run); return; }
-        // Initial recipients share one snapshot. Chained mentions wait for the batch,
-        // so they receive all the preceding answers rather than a partial stream.
-        if (!run.initialDispatch) {
-            if (run.codexRunning || !run.active.isEmpty()) { updateGroupCurrent(run); publish(); return; }
-            if (run.plan.managed() && run.queue.isEmpty() && (!run.failed || run.plan.advising()) && run.plan.advance()) {
-                run.queue.addAll(run.plan.batch());
-                for (String next : run.queue) run.queueCallers.put(next, Set.of("ensemble"));
-            }
-            if (run.queue.isEmpty()) { finishGroup(run); return; }
-            // For managed phases keep the original snapshot when a held reviewer resumes.
-            try { if(!run.heldPhase)run.context = new JSONArray(owner.getJSONArray("messages").toString()); }
-            catch (Exception e) { cancelGroup(run); return; }
-        }
-        if(run.plan.truncated){finishGroup(run);return;}
-        if(run.queue.stream().allMatch(run.plan.paused::contains)){
-            updateGroupCurrent(run);checkpoint(run,"running");persist();publish();return;
-        }
-        if(run.plan.managed())for(String id:run.queue)if(!run.plan.paused.contains(id)&&overLimit(run.plan,owner,id)){
-            run.plan.stop(AgentGroup.name(id)+" reached the usage stop");finishGroup(run);return;
-        }
-        // Persist the pending phase before any external calls. Recovery never silently replays it.
-        checkpoint(run,"running");
-        persist();
-        run.initialDispatch = false;
-        List<String> batch = new ArrayList<>(run.queue);
-        Set<String> reserved=new HashSet<>(batch);
-        batch.removeIf(run.plan.paused::contains);
-        run.queue.removeAll(batch);
-        run.heldPhase=run.plan.managed()&&!run.queue.isEmpty();
-        for (String requested : batch) {
-            if(run.plan.truncated)break;
-            String next=requested;
-            Set<String> sources = run.queueCallers.remove(next);
-            JSONArray callers = new JSONArray(sources == null ? List.of("user") : sources);
-            QuotaDelegation.Peer delegate=chooseHandoff(run,owner,next,false,reserved);
-            if(delegate!=null){
-                recordHandoff(run,owner,next,delegate.id(),"low","");
-                if(AgentGroup.CODEX.equals(next))run.initialCodexInput=null;
-                run.attempted.add(next);next=delegate.id();callers=array(requested);
-            }
-            if(overLimit(run.plan,owner,next)){run.plan.stop(AgentGroup.name(next)+" reached the usage stop");break;}
-            if(run.plan.exhausted()){run.plan.stop("Call budget reached");break;}
-            if(!debitScheduledCall(run,owner,next)||!run.plan.reserve())break;
-            run.attempted.add(next);
-            if (next.equals(AgentGroup.CODEX)) {
-                startCodexForGroup(run, owner, callers);
-            } else {
-                JSONObject member = AgentGroup.member(owner, next);
-                if (member != null) startAgent(run, owner, member, callers);
-            }
-            run.plan.direction.remove(next);
-        }
-        checkpoint(run,"running");
-        updateGroupCurrent(run);
-        if (!run.codexRunning && run.active.isEmpty()) {
-            if (run.queue.isEmpty()&&!run.plan.advising()) finishGroup(run);
-            else advanceGroup(run);
-        } else { persist(); publish(); }
-    }
-    /** Codex can be called by a completed batch, after its project writers finish. */
-    private void startCodexForGroup(GroupRun run, JSONObject session, JSONArray callers) {
-        run.codexCallers = callers; run.codexSideEffectsPossible=false;
-        try {
-            if (active != session || !run.local.equals(threadId)) { run.failed=true; return; }
-            if (roomCommand != null && roomCommand.isAlive()) throw new IOException(t("The previous command is stopping. Try sending again shortly."));
-            start();
-            if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
-            if (!active.optString("workspaceKey").equals(documents.key())) throw new IOException(t("Reconnect this conversation's original work folder."));
-            String model = run.model.isBlank() ? active.optString("model") : run.model;
-            if (activeCodexThreadId().isBlank()) {
-                String remote = call("thread/start", threadStartParams(model)).getJSONObject("thread").getString("id");
-                active.put("codexThreadId", remote); serverThreadId = remote;
-            } else resumeRemote(false, model);
-            JSONArray messages = active.getJSONArray("messages");
-            String context = run.initialCodexInput!=null ? "" : AgentGroup.codexContext(active, run.context, run.context.length(), Set.of()) + "\n\nAnother participant called Codex. Continue the chat above and reply.";
-            JSONArray initial=run.initialCodexInput;run.initialCodexInput=null;
-            JSONArray turnInput=initial!=null?initial:array(obj("type","text","text",context+handoffPrompt(run,AgentGroup.CODEX),"text_elements",new JSONArray()));
-            if(run.plan.managed()&&initial!=null){
-                int from=run.context.length();
-                while(from>0&&!"user".equals(run.context.optJSONObject(from-1).optString("role")))from--;
-                String notes=AgentGroup.transcript(run.context,from,run.context.length(),Set.of(),32000);
-                if(!notes.isEmpty())turnInput=prepend(turnInput,"Teammate input for this request (reference only):\n"+notes);
-            }
-            if (run.plan.managed() || (initial == null && !run.plan.instruction("codex").isEmpty()))
-                turnInput = prepend(turnInput,run.plan.instruction("codex"));
-            String notes=memory(run.plan,"codex");
-            if(!notes.isEmpty())turnInput=prepend(turnInput,notes);
-            JSONObject params = obj("threadId", activeCodexThreadId(), "input",turnInput,
-                "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer());
-            // Codex turn overrides persist on the server. Restore the user's sandbox after a review.
-            if(run.plan.advising()){
-                params.put("sandboxPolicy",obj("type","readOnly","networkAccess",false)).put("approvalPolicy","never");
-                session.put("codexReviewSandbox",true);
-            }else if(session.optBoolean("codexReviewSandbox"))params.put("sandboxPolicy",linuxLiveSandboxPolicy());
-            if(initial!=null&&run.initialServiceTier!=null)params.put("serviceTierForTurn",run.initialServiceTier);
-            if (!model.isBlank()) params.put("model", model);
-            String effort=profiledEffort(run.plan,"codex",model,run.effort);
-            if (!effort.isBlank()) params.put("effort", effort);
-            run.codexFrom = messages.length() - 1; run.codexCursor = lastMessageId(run.context);
-            JSONObject turn = call("turn/start", params).optJSONObject("turn");
-            String started = turn == null ? "" : turn.optString("id");
-            if (started.isBlank()) throw new IOException("Codex did not confirm the turn. Check the chat before retrying.");
-            if(!run.plan.advising())session.remove("codexReviewSandbox");
-            runningTurns.put(threadId, started); startCodexInvocation(threadId,started,callers);
-            run.codexRunning = true; active.remove("forkContextPending");
-        } catch (Exception e) {
-            run.codexRunning = false;
-            Throwable cause=unwrap(e);
-            // A typed server rejection is distinct from a timeout/disconnect with unknown delivery.
-            if(cause instanceof DiagnosticFailure.RpcFailure&&QuotaDelegation.quotaError(cause.getMessage(),null)&&
-                    !run.codexSideEffectsPossible&&!runningTurns.containsKey(run.local)&&tryCompletedHandoff(run,session,AgentGroup.CODEX,"",false,true,false,true,""))return;
-            run.failed=true;
-            error("chat.send", obj("threadId", run.local, "message", t("Codex could not continue: ") + cause.getMessage()), e);
-        }
-    }
-    private static String lastMessageId(JSONArray messages) {
-        JSONObject last = messages == null || messages.length() == 0 ? null : messages.optJSONObject(messages.length() - 1);
-        return last == null ? "" : last.optString("id");
     }
     void agentRequest(String action, JSONObject args, Reply reply) throws Exception {
         if (testAgentTransport != null) testAgentTransport.handle(action, args, reply);
@@ -4454,207 +3234,6 @@ public final class Engine {
     void stopAgent(String runId) {
         if (testAgentTransport != null) testAgentTransport.handle("agents.stop", obj("runId", runId), (r, e) -> {});
         else if (agentBridge != null) agentBridge.stop(runId);
-    }
-    private void startAgent(GroupRun run, JSONObject owner, JSONObject storedMember, JSONArray callers) {
-        JSONObject member = effectiveMember(storedMember);
-        // Enforce one writer even if a reviewer ignores its role.
-        if(run.plan.advising()&&"write".equals(member.optString("mode"))){
-            try{member=new JSONObject(member.toString()).put("mode","read").put("approvalMode","ask");}
-            catch(JSONException e){throw new IllegalStateException(e);}
-        }
-        String id = member.optString("id"), mode = member.optString("mode", "chat"), key = owner.optString("workspaceKey");
-        JSONObject message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", id, "agentName", AgentGroup.name(owner,id),
-            "text", "", "status", "streaming", "createdAt", System.currentTimeMillis(), "callers", callers);
-        AgentTurn turn = new AgentTurn(id, message, lastMessageId(run.context));
-        run.active.put(turn.runId, turn);
-        recordInvocation(owner,turn.runId,id,callers);
-        try { message.put("invocationId",turn.runId); } catch (Exception ignored) {}
-        try {
-            if("local".equals(id)){
-                if(!"chat".equals(mode))throw new IOException(t("Local models are chat-only."));
-                JSONObject profile=providerSettings.profile(member.optString("model"));
-                JSONObject stateless=new JSONObject(member.toString());stateless.remove("nativeSession");stateless.remove("cursorId");
-                context.startForegroundService(new Intent(context, EngineService.class));
-                agentRequest("agents.run",obj("runId",turn.runId,"sessionId",run.local,"memberId",id,"provider","local","mode","chat",
-                    "localProfile",profile,"prompt",AgentGroup.agentPrompt(owner,stateless,run.context)+run.plan.instruction(id)
-                    +"\nLocal models are for text chat only. File contents, attached images and permission to run commands are not provided."+WidgetInstructions.forEnabled(providerSettings.widgets())),
-                    (result,error)->{if(error!=null)io.execute(()->agentRunEvent(obj("runId",turn.runId,"kind","error","message",unwrap(error).getMessage())));});
-                return;
-            }
-            if (!mode.equals("chat")) {
-                // An empty project key selects the app-private general workspace.
-                if (terminal.busy()) throw new IOException(t("Stop the running terminal command first."));
-                withWorkspace(key, () -> { documents.requireWorkspaceAvailable(); return null; });
-            }
-            String projectKey = mode.equals("chat") ? "" : key;
-            roomLeases.put(turn.runId, obj("runId", turn.runId, "roomId", run.local, "projectKey", projectKey, "mode", mode,
-                "approvalMode", member.optString("approvalMode", "ask")));
-            context.startForegroundService(new Intent(context, EngineService.class));
-            if (run.invitedImages == null)
-                run.invitedImages = attachments.roomImages(AgentGroup.latestUserAttachments(run.context));
-            agentRequest("agents.run", obj("runId", turn.runId, "sessionId", run.local, "memberId", id, "provider", member.optString("provider"),
-                "model", member.optString("model"), "effort", profiledEffort(run.plan,member.optString("provider"),member.optString("model"),member.optString("effort")), "mode", mode, "projectKey", projectKey,
-                "approvalMode", member.optString("approvalMode", "ask"), "nativeSession", member.optString("nativeSession"),
-                "prompt", memory(run.plan,id)+AgentGroup.agentPrompt(owner, member, run.context)+WidgetInstructions.forEnabled(providerSettings.widgets())+handoffPrompt(run,id)+run.plan.instruction(id), "images", run.invitedImages), (result, error) -> {
-                    if (error != null) io.execute(() -> agentRunEvent(obj("runId", turn.runId, "kind", "error", "message", unwrap(error).getMessage())));
-                });
-        } catch (Exception e) {
-            try { owner.getJSONArray("messages").put(message); message.put("status", "error").put("error", unwrap(e).getMessage()); } catch (Exception ignored) {}
-            run.failed=true;
-            endAgentTurn(run, turn);
-        }
-    }
-    private boolean appendAgentMessage(JSONObject owner, AgentTurn turn) throws Exception {
-        JSONArray messages = owner.getJSONArray("messages");
-        if (AgentGroup.indexOf(messages, turn.message.optString("id")) >= 0) return false;
-        messages.put(turn.message); return true;
-    }
-    private void agentRunEvent(JSONObject data) {
-        if (turns.event(data)) return;
-        GroupRun run = group;
-        AgentTurn turn = run == null ? null : run.active.get(data.optString("runId"));
-        if (turn == null || run.cancelled) return;
-        JSONObject owner = session(run.local), message = turn.message, member = AgentGroup.member(owner, turn.id);
-        if (owner == null) { cancelGroup(run); return; }
-        try {
-            switch (data.optString("kind")) {
-                case "session" -> { if (member != null) { member.put("nativeSession", data.optString("id")); persist(); } }
-                case "status" -> {
-                    if (!Set.of("waiting", "approval").contains(turn.status)) turn.setStatus("working");
-                    publish();
-                }
-                case "delta" -> {
-                    String delta = data.optString("text"); if (delta.isEmpty()) return;
-                    turn.setStatus("responding"); message.put("text", message.optString("text") + delta);
-                    if (appendAgentMessage(owner, turn)) { persist(); publish(); }
-                    else if (run.local.equals(threadId)) event("message.delta", obj("threadId", run.local, "id", message.optString("id"), "delta", delta));
-                }
-                case "final" -> {
-                    message.put("text", data.optString("text")).put("status", "complete"); appendAgentMessage(owner, turn);
-                    if (member != null) member.put("nativeSession", data.optString("sessionId")).put("cursorId", turn.cursorId);
-                    run.plan.answer(turn.id,data.optString("text"),message.optString("id"));
-                    if(run.plan.settings.has("budget")&&data.optString("text").isBlank())run.failed=true;
-                    endAgentTurn(run, turn);
-                    if(run.pendingHandoff!=null&&run.pendingHandoff.runId().equals(turn.runId)){run.pendingHandoff=null;run.delegationUsed=true;}
-                    queueFollowUps(run, owner, data.optString("text"), turn.id);
-                    persist(); publish(); advanceGroup(run);
-                }
-                case "error" -> {
-                    boolean interrupted=data.optBoolean("interrupted"),confirmed=data.optBoolean("terminationConfirmed");
-                    message.put("status", interrupted ? "interrupted" : "error").put("error", data.optString("message"));
-                    appendAgentMessage(owner, turn); endAgentTurn(run, turn);
-                    boolean handed=tryCompletedHandoff(run,owner,turn.id,turn.runId,interrupted,
-                        !interrupted&&QuotaDelegation.quotaError(data.optString("message"),null),turn.sideEffectsPossible,confirmed,message.optString("text"));
-                    if(!handed)run.failed=true;
-                    persist(); publish(); advanceGroup(run);
-                }
-                default -> {}
-            }
-        } catch (Exception e) { error("chat.send", obj("threadId", run.local, "message", unwrap(e).getMessage()), e); }
-    }
-    private void endAgentTurn(GroupRun run, AgentTurn turn) {
-        turn.finishWork();
-        String outcome=switch(turn.message.optString("status")){case "complete"->"completed";case "interrupted"->"interrupted";default->"failed";};
-        finishInvocation(session(run.local),turn.runId,outcome,turn.workTime());
-        roomLeases.remove(turn.runId); run.active.remove(turn.runId);
-        if (run.writer.equals(turn.runId)) run.writer = "";
-        if (roomCommand != null && turn.runId.equals(roomCommandRunId)) roomCommand.destroy();
-        turns.approvals.cancel(turn.runId);
-        updateGroupCurrent(run); drainAgentConsents();
-    }
-    private void finishGroup(GroupRun run) {
-        if (group != run) return;
-        run.failed|=run.plan.rejected;
-        String outcome=run.failed?"failed":run.plan.truncated?"limited":"completed";
-        checkpoint(run,outcome);endCard(run,outcome);
-        taskNotification(run.failed?"failed":"completed",run.failed?t("Team run incomplete"):run.plan.truncated?run.plan.reason:t("Team finished"),
-            run.failed||run.plan.truncated?t("Check the chat before continuing."):t("Your team's replies are ready."),run.local,"");
-        group = null; drainAgentConsents();
-        if(run.failed)armedChatQueues.remove(run.local);
-        syncCurrentTurn(); persist(); publish(); stopServiceIfIdle();
-        if(armedChatQueues.contains(run.local))io.execute(()->drainQueuedChat(run.local));
-    }
-    /** User intervention revokes every live lease and all queued/chained turns. */
-    private void cancelGroup(GroupRun run) {
-        cancelGroup(run, true);
-    }
-    private void cancelGroup(GroupRun run, boolean interruptCodex) {
-        checkpoint(run,"stopped");endCard(run,"stopped");
-        run.cancelled = true; run.pendingHandoff=null; run.queue.clear(); run.queueCallers.clear(); armedChatQueues.remove(run.local);
-        if (interruptCodex && run.codexRunning) {
-            String running = runningTurns.getOrDefault(run.local, "");
-            JSONObject owner = session(run.local);
-            if (!running.isBlank() && owner != null) try { call("turn/interrupt", obj("threadId", owner.optString("codexThreadId"), "turnId", running)); }
-            catch (Exception e) { error("chat.send", obj("threadId", run.local, "message", unwrap(e).getMessage()), e); }
-        }
-        for (AgentTurn turn : new ArrayList<>(run.active.values())) {
-            stopAgent(turn.runId);
-            try { turn.message.put("status", "interrupted"); } catch (Exception ignored) {}
-            endAgentTurn(run, turn);
-        }
-        if (group == run) group = null;
-        drainAgentConsents(); syncCurrentTurn(); persist(); publish();
-    }
-    private boolean validConsent(AgentConsent request) {
-        JSONObject lease = roomLeases.get(request.turn.runId);
-        return group == request.group && !request.group.cancelled && request.group.active.get(request.turn.runId) == request.turn
-            && lease != null && "write".equals(lease.optString("mode")) && !"read-only".equals(permissionMode);
-    }
-    private boolean projectHasCodexTurn(String key) {
-        for (String local : runningTurns.keySet()) {
-            JSONObject owner = session(local);
-            if (owner != null && key.equals(owner.optString("workspaceKey"))) return true;
-        }
-        return false;
-    }
-    private boolean canWrite(AgentConsent request) {
-        JSONObject lease = roomLeases.get(request.turn.runId);
-        return lease != null && !projectHasCodexTurn(lease.optString("projectKey"))
-            && (request.group.writer.isBlank() || request.group.writer.equals(request.turn.runId))
-            && (roomCommand == null || !roomCommand.isAlive());
-    }
-    /** Approval and the project write slot are independent gates. */
-    private void agentApprove(JSONObject p, Reply reply) {
-        GroupRun run = group; AgentTurn turn = run == null ? null : run.active.get(p.optString("runId"));
-        if (turn == null || !turn.id.equals(p.optString("memberId")) || !run.local.equals(p.optString("sessionId"))) {
-            reply.complete(obj("allow", false), null); return;
-        }
-        AgentConsent request = new AgentConsent(run, turn, p, reply);
-        if (!validConsent(request) || agentConsents.size() >= 32) { reply.complete(obj("allow", false), null); return; }
-        agentConsents.add(request); turn.setStatus("waiting"); drainAgentConsents(); publish();
-    }
-    private void grantConsent(AgentConsent request, boolean allowed) {
-        boolean grant = allowed && validConsent(request) && canWrite(request);
-        if (grant) {
-            request.group.writer = request.turn.runId; request.turn.setStatus("working"); request.turn.sideEffectsPossible=true;
-            JSONObject lease = roomLeases.get(request.turn.runId);
-            // A single grant is bound to this exact tool and arguments, never a reusable bypass.
-            try { lease.put("grant", obj("name", request.params.optString("title"), "detail", request.params.optString("detail"))); } catch (Exception ignored) {}
-        } else request.turn.setStatus("responding");
-        request.reply.complete(obj("allow", grant), null);
-    }
-    private void drainAgentConsents() {
-        if (activeAgentConsent != null) return;
-        Iterator<AgentConsent> it = agentConsents.iterator();
-        while (it.hasNext()) {
-            AgentConsent request = it.next();
-            if (!validConsent(request)) { it.remove(); request.reply.complete(obj("allow", false), null); continue; }
-            if (!canWrite(request)) continue;
-            it.remove();
-            JSONObject lease = roomLeases.get(request.turn.runId);
-            String policy = lease.optString("approvalMode", "ask");
-            if ("allow-all".equals(policy) || ("auto-review".equals(policy) && "claude".equals(request.turn.id))) {
-                grantConsent(request, true); continue;
-            }
-            String detail = request.params.optString("detail");
-            JSONObject step = ToolSteps.tool(request.params.optString("title"), parse(detail));
-            activeAgentConsent = request; request.turn.setStatus("approval");
-            String id = turns.approvals.add(obj("threadId", request.group.local, "agent", request.turn.id, "kind", step.optString("kind").equals("command") ? "command" : "tool",
-                "title", step.optString("title"), "command", step.optString("kind").equals("command") ? step.optString("title") : "", "detail", detail.length() > 12000 ? detail.substring(0, 12000) + "\n…" : detail),
-                request.turn.runId, "", decision -> { activeAgentConsent = null; grantConsent(request, decision.allowed()); later(() -> { drainAgentConsents(); persist(); publish(); }); });
-            taskNotification("approval", t("Approval required"), AgentGroup.name(request.turn.id) + " · " + step.optString("title"), request.group.local, id);
-            persist(); publish(); return;
-        }
     }
     private File runtimeAliases() throws Exception { return devTools.aliases(); }
     private JSONObject runTerminal(String command) throws Exception {

@@ -22,6 +22,7 @@ public class PersonalInstructionsTest {
     @Before public void before() { context = RuntimeEnvironment.getApplication(); remove(new File(context.getFilesDir(), ".codex")); remove(new File(context.getFilesDir(), "codex")); context.getSharedPreferences("codex-home-migration", 0).edit().clear().commit(); }
     @After public void after() { remove(new File(context.getFilesDir(), ".codex")); remove(new File(context.getFilesDir(), "codex")); context.getSharedPreferences("codex-home-migration", 0).edit().clear().commit(); }
     private static void remove(File value) { File[] children = value.listFiles(); if (children != null) for (File child : children) remove(child); value.delete(); }
+    private JSONObject open(Engine engine, String id) throws Exception { handle(engine, "chat.open", obj("id", id)); return handle(engine, "state", obj()); }
     private JSONObject handle(Engine engine, String action, JSONObject args) throws Exception {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.handle(action, args, (value, error) -> { if (error == null) result.complete(value); else result.completeExceptionally(error); });
@@ -64,7 +65,7 @@ public class PersonalInstructionsTest {
         dev.mobilecodex.app.core.Utf8Files.write(sessions.toPath(), array(obj("id", "thread", "title", "Existing", "workspaceKey", "", "messages", array(), "imageHistoryVersion", 1)).toString());
         Engine engine = new Engine(context); java.util.ArrayList<String> calls = new java.util.ArrayList<>();
         engine.setTestTransport((method, params) -> { calls.add(method); assertEquals("thread/resume", method); return obj(); });
-        handle(engine, "chat.resume", obj("id", "thread"));
+        open(engine, "thread");
         handle(engine, "runtime.start", obj()); assertEquals(1, calls.size());
         handle(engine, "instructions.save", obj("content", "Use concise British English."));
         handle(engine, "runtime.start", obj()); assertEquals(2, calls.size());

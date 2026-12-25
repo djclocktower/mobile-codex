@@ -63,7 +63,6 @@ public final class Approvals {
         for (Request request : gone) request.answer().accept(Decision.CANCELLED);
         return !gone.isEmpty();
     }
-    public void cancelAll() { for (Request request : remove(r -> true)) request.answer().accept(Decision.CANCELLED); }
     /** Drops a request that was settled elsewhere, without answering it. */
     public boolean resolved(String source) { return !remove(r -> r.source().equals(source)).isEmpty(); }
     public synchronized void forget(String thread) { always.remove(thread); }

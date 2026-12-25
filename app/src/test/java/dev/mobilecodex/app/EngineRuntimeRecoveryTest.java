@@ -108,13 +108,17 @@ public class EngineRuntimeRecoveryTest {
             throw new AssertionError("Unexpected RPC: " + method);
         });
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
-        engine.handle("chat.send", obj("text", "continue", "model", "gpt-6-astra"), (r,e) -> {
+        CompletableFuture<Object> setup = new CompletableFuture<>();
+        engine.handle("chat.setup", obj("members", new JSONArray().put("codex"), "lead", "codex"), (r,e) -> setup.complete(obj()));
+        setup.get(10, TimeUnit.SECONDS);
+        engine.handle("chat.send", obj("text", "continue", "threadId", "local-saved"), (r,e) -> {
             if (e == null) result.complete(r); else result.completeExceptionally(e);
         });
         result.get(10, TimeUnit.SECONDS);
+        for (int i = 0; i < 200 && calls.size() < 2; i++) Thread.sleep(20);
+        engine.io.submit(() -> {}).get(10, TimeUnit.SECONDS);
         assertEquals(List.of("thread/resume", "turn/start"), calls);
-        assertEquals("remote-saved", field("serverThreadId"));
-        assertEquals(2, session.getJSONArray("messages").length());
+        assertEquals(3, session.getJSONArray("messages").length());
         assertEquals("keep history", session.getJSONArray("messages").getJSONObject(0).getString("text"));
         assertEquals(1, ((JSONArray)field("sessions")).length());
     }

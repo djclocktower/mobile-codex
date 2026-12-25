@@ -66,6 +66,11 @@ public final class Activity {
         }
         if (!"running".equals(part.optString("state")) && part.optLong("ms") == 0) put(part, "ms", Math.max(1, now - part.optLong("at")));
     }
+    /** Whether a step is still at work. */
+    public boolean running() {
+        for (int i = 0; i < parts.length(); i++) if (parts.optJSONObject(i).optString("state").equals("running")) return true;
+        return false;
+    }
     public void image(String id, JSONObject fields) {
         JSONObject part = byId.get(id);
         if (part == null) part = add(id, obj("type", "image", "images", new JSONArray(), "state", "generating", "error", ""));

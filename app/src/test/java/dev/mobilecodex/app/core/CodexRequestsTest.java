@@ -14,7 +14,7 @@ public class CodexRequestsTest {
     @Test public void aCommandIsShownAsTyped() throws Exception {
         JSONObject asked = obj("command", "/bin/bash -lc 'npm test'", "cwd", "/work", "reason", JSONObject.NULL), view = CodexRequests.view(COMMAND, asked, List.of());
         assertEquals("npm test", view.getString("command")); assertEquals("", view.getString("reason")); assertEquals("command:npm test", CodexRequests.rule(COMMAND, asked));
-        assertEquals("accept", CodexRequests.answer(COMMAND, asked, yes(false)).getString("decision")); assertEquals("acceptForSession", CodexRequests.answer(COMMAND, asked, yes(true)).getString("decision"));
+        assertEquals("accept", CodexRequests.answer(COMMAND, asked, yes(false)).getString("decision")); assertEquals("the app remembers it itself", "accept", CodexRequests.answer(COMMAND, asked, yes(true)).getString("decision"));
         assertEquals("decline", CodexRequests.answer(COMMAND, asked, NO).getString("decision")); assertEquals("cancel", CodexRequests.answer(COMMAND, asked, Approvals.Decision.CANCELLED).getString("decision"));
         JSONObject network = obj("command", "curl", "networkApprovalContext", obj("host", "example.com", "protocol", "https"));
         assertEquals("Connect to example.com", CodexRequests.view(COMMAND, network, List.of()).getString("title")); assertEquals("network:example.com", CodexRequests.rule(COMMAND, network));

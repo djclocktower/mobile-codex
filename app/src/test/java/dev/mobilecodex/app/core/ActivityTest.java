@@ -115,4 +115,24 @@ public class ActivityTest {
         assertEquals("done", saved.getJSONArray("parts").getJSONObject(1).getString("state")); assertEquals("Two", saved.getJSONArray("parts").getJSONObject(2).getString("text"));
         assertEquals("running", message.getJSONArray("parts").getJSONObject(1).getString("state"));
     }
+    @Test public void aStepIsRunningUntilItsStateSaysOtherwise() {
+        assertFalse(activity.running());
+        activity.step("a", obj("title", "npm test", "state", "running")); activity.stream("text", "", "Meanwhile"); assertTrue(activity.running());
+        activity.step("a", obj("state", "failed")); assertFalse(activity.running());
+    }
+    @Test public void theFilesOfAPatchIncludeTheNewNameOfAMovedOne() throws Exception {
+        JSONObject patch = obj("changes", array(obj("path", "/work/project/a.js", "kind", obj("type", "update", "move_path", "/work/project/lib/b.js")), obj("path", "c.js", "kind", obj("type", "add"))));
+        assertEquals(List.of("a.js", "lib/b.js", "c.js"), CodexItems.paths(patch, "/work/project")); assertEquals(List.of(), CodexItems.paths(obj(), ""));
+    }
+    @Test public void onlyACommandMadeOfReadsIsHarmless() throws Exception {
+        assertTrue(CodexItems.onlyReads(obj("commandActions", array(obj("type", "read"), obj("type", "search")))));
+        assertFalse(CodexItems.onlyReads(obj("commandActions", array(obj("type", "read"), obj("type", "unknown")))));
+        assertFalse(CodexItems.onlyReads(obj("commandActions", array()))); assertFalse(CodexItems.onlyReads(obj()));
+    }
+    @Test public void toolsSayWhichFilesTheyChange() {
+        assertEquals(List.of("src/a.js"), ToolSteps.changes("mobile_edit", obj("path", "src/a.js")));
+        assertEquals(List.of("src/a.js", "src/b.js"), ToolSteps.changes("mobile_rename", obj("path", "src/a.js", "name", "b.js")));
+        assertEquals(List.of("src/a.js", "lib/a.js"), ToolSteps.changes("mobile_move", obj("path", "src/a.js", "destination", "lib")));
+        assertEquals(List.of(), ToolSteps.changes("mobile_read", obj("path", "src/a.js")));
+    }
 }

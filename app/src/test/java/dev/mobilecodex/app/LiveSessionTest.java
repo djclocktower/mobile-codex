@@ -19,7 +19,7 @@ import static org.junit.Assert.*;
 @Config(sdk=29, application=Application.class)
 public class LiveSessionTest {
     Engine engine;
-    List<JSONObject> calls = new ArrayList<>();
+    List<JSONObject> calls = new CopyOnWriteArrayList<>();
     JSONObject voiceCatalog;
     @Before public void setup() throws Exception {
         var context = RuntimeEnvironment.getApplication();
@@ -43,6 +43,15 @@ public class LiveSessionTest {
         Field f=Engine.class.getDeclaredField("timer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
     }
     void field(String name,Object value)throws Exception { Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);f.set(engine,value); }
+    private JSONObject open(String id) throws Exception { call("chat.open", obj("id", id)); return call("state", obj()); }
+    /** Sends a message to Codex alone and returns once Codex was asked. */
+    private void ask(String text) throws Exception {
+        call("chat.setup", obj("members", array("codex"), "lead", "codex")); long before = asked();
+        call("chat.send", obj("text", text, "threadId", call("state", obj()).getString("threadId")));
+        for (int i = 0; i < 200 && asked() == before; i++) { Thread.sleep(20); engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS); }
+        assertEquals(call("state", obj()).toString(), before + 1, asked());
+    }
+    private long asked() { return calls.stream().filter(entry -> entry.optString("method").equals("turn/start")).count(); }
     JSONObject call(String action,JSONObject params)throws Exception {
         CompletableFuture<JSONObject> result=new CompletableFuture<>();
         engine.handle(action,params,(r,e)->{if(e==null)result.complete(r);else result.completeExceptionally(e);});
@@ -75,7 +84,7 @@ public class LiveSessionTest {
         engine = new Engine(RuntimeEnvironment.getApplication());
         field("account", obj("type", "chatgpt"));
         field("processRelease", new File("official-linux"));
-        call("chat.resume", obj("id", local));
+        open(local);
         calls.clear();
         JSONObject settings = obj("model", "selected-model", "approvalPolicy", "on-request",
             "approvalsReviewer", "auto_review", "sandbox", obj("type", "workspaceWrite", "networkAccess", false,
@@ -164,7 +173,7 @@ public class LiveSessionTest {
             };
         });
 
-        call("chat.resume", obj("id", "legacy-remote"));
+        open("legacy-remote");
         assertTrue(calls.isEmpty());
         assertEquals("legacy-remote", call("live.start", args("legacy")).getString("threadId"));
         assertEquals(List.of("thread/realtime/listVoices", "thread/resume", "thread/read", "thread/realtime/start"),
@@ -179,8 +188,8 @@ public class LiveSessionTest {
 
         call("live.stop", obj("key", "legacy"));
         calls.clear();
-        call("chat.send", obj("text", "Continue", "model", "selected-model"));
-        assertEquals(List.of("turn/start"), calls.stream().map(entry -> entry.optString("method")).toList());
+        ask("Continue");
+        assertEquals(List.of("thread/resume", "turn/start"), calls.stream().map(entry -> entry.optString("method")).toList());
     }
 
     @Test public void reconnectDoesNotReplaceTheThreadForAnotherIdOrRpcCode() throws Exception {
@@ -347,7 +356,7 @@ public class LiveSessionTest {
         assertEquals(List.of("124131716 KiB"), spoken);
         assertEquals(1, calls.stream().filter(c -> c.optString("method").equals("turn/start")).count());
         assertFalse(calls.stream().anyMatch(c -> c.optString("method").startsWith("thread/realtime/")));
-        call("chat.send", obj("text", "Now write a longer response.", "model", "selected-model"));
+        ask("Now write a longer response.");
         assertFalse(params("thread/resume").getString("developerInstructions").contains("read aloud as written"));
         JSONArray chatInput = params("turn/start").getJSONArray("input");
         assertEquals("Now write a longer response.", chatInput.getJSONObject(0).getString("text"));
@@ -436,7 +445,7 @@ public class LiveSessionTest {
         notice("item/started", shell("remote-live", "work", "poll", "204", "unifiedExecInteraction"));
         notice("item/started", shell("old-remote", "work", "other-thread", "205", "unifiedExecStartup"));
         notice("item/started", shell("remote-live", "work", "second", "206", "unifiedExecStartup"));
-        call("chat.stop", obj());
+        call("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals("work", params("turn/interrupt").getString("turnId"));
         assertEquals("remote-live", params(STOP_SHELL).getString("threadId"));
         assertEquals(List.of("202", "206"), calls.stream().filter(call -> STOP_SHELL.equals(call.optString("method")))
@@ -454,7 +463,7 @@ public class LiveSessionTest {
             case STOP_SHELL -> obj("terminated", true);
             default -> throw new AssertionError(method);
         });
-        call("chat.stop", obj());
+        call("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals(1, stopRequests());
         assertEquals("202", params(STOP_SHELL).getString("processId"));
     }
@@ -465,7 +474,7 @@ public class LiveSessionTest {
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals(0, stopRequests());
     }
     @Test public void linuxLiveStopDoesNotTerminateAfterANewerTurnStarts() throws Exception {
@@ -478,7 +487,7 @@ public class LiveSessionTest {
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         engine.io.submit(() -> null).get(5, TimeUnit.SECONDS);
         assertEquals(0, stopRequests());
     }
@@ -492,7 +501,7 @@ public class LiveSessionTest {
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals(0, stopRequests());
     }
     private void queueInvalidationDuringFirstTermination(boolean closeLive, boolean hasSecondTerminal) throws Exception {
@@ -516,7 +525,7 @@ public class LiveSessionTest {
         notice("item/started", shell("remote-live", "work", "first", "202", "unifiedExecStartup"));
         if (hasSecondTerminal)
             notice("item/started", shell("remote-live", "work", "second", "203", "unifiedExecStartup"));
-        ExecutionException failure = assertThrows(ExecutionException.class, () -> call("chat.stop", obj()));
+        ExecutionException failure = assertThrows(ExecutionException.class, () -> call("chat.stop", obj("threadId", call("state", obj()).getString("threadId"))));
         assertTrue(failure.getCause() instanceof java.io.IOException);
         JSONObject state = call("state", obj());
         if (closeLive) assertEquals("", state.getJSONObject("live").getString("key"));
@@ -538,7 +547,7 @@ public class LiveSessionTest {
             throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertFalse(calls.stream().anyMatch(call -> LIST_SHELLS.equals(call.optString("method"))));
         assertEquals(0, stopRequests());
     }
@@ -550,7 +559,7 @@ public class LiveSessionTest {
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals(1, stopRequests());
     }
     @Test public void linuxLiveStopDoesNotRetryAnUncertainProcessWhenTheListRepeatsIt() throws Exception {
@@ -561,7 +570,7 @@ public class LiveSessionTest {
             default -> throw new AssertionError(method);
         });
         notice("item/started", shell("remote-live", "work", "current", "202", "unifiedExecStartup"));
-        fails("chat.stop", obj());
+        fails("chat.stop", obj("threadId", call("state", obj()).getString("threadId")));
         assertEquals(1, stopRequests());
     }
     @Test public void unsupportedVoiceIsRejectedBeforeCreatingThread()throws Exception {
@@ -585,7 +594,7 @@ public class LiveSessionTest {
     }
     @Test public void activeVoiceBlocksCompetingSendAndPermissionChanges()throws Exception {
         call("live.start",args("one"));
-        fails("chat.send",obj("text","other"));fails("permissions.set",obj("mode","danger-full-access"));
+        fails("chat.send",obj("text","other","threadId",""));fails("permissions.set",obj("mode","danger-full-access"));
         fails("live.text",obj("key","stale","text","hello"));
         call("live.text",obj("key","one","text","hello"));
         assertEquals("remote-live",params("thread/realtime/appendText").getString("threadId"));
@@ -599,7 +608,7 @@ public class LiveSessionTest {
         assertEquals("remember this",disk.getJSONObject(0).getJSONArray("messages").getJSONObject(0).getString("text"));
     }
     @Test public void switchingChatEndsOnlyVoiceAndLateErrorsDoNotCloseAnotherThread()throws Exception {
-        call("live.start",args("one"));call("chat.new",obj("workspaceKey",""));
+        call("live.start",args("one"));call("chat.new",obj("projectKey",""));
         assertEquals("remote-live",params("thread/realtime/stop").getString("threadId"));
         assertEquals("",call("state",obj()).getJSONObject("live").getString("key"));
     }

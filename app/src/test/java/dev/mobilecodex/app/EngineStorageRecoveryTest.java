@@ -30,7 +30,7 @@ public class EngineStorageRecoveryTest {
             assertTrue(call(engine, "sessions.storage", obj()).getBoolean("recoveryRequired"));
             call(engine, "runtime.stop", obj());
             assertArrayEquals(corrupt, Files.readAllBytes(file.toPath()));
-            assertThrows(ExecutionException.class, () -> call(engine, "chat.send", obj("text", "must not replace")));
+            assertThrows(ExecutionException.class, () -> call(engine, "chat.send", obj("text", "must not replace", "threadId", "")));
             assertArrayEquals(corrupt, Files.readAllBytes(file.toPath()));
             assertTrue(call(engine, "state", obj()).getJSONObject("sessionStorage").getBoolean("recoveryRequired"));
         } finally { engine.io.shutdownNow(); Files.delete(file.toPath()); }

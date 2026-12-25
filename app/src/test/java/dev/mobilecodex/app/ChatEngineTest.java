@@ -91,7 +91,7 @@ public class ChatEngineTest {
     private void launched(int count) throws Exception { until(() -> runs() == count); }
     private int count(String method) { return (int) calls.stream().filter(row -> row.optString("method").equals(method)).count(); }
     private JSONObject last(String method) { return calls.stream().filter(row -> row.optString("method").equals(method)).reduce((a, b) -> b).orElseThrow().optJSONObject("params"); }
-    private void agent(String kind, Object... fields) throws Exception { JSONObject data = obj(fields); put(data, "kind", kind); put(data, "runId", run().getString("runId")); call("agentRunEvent", new Class<?>[]{JSONObject.class}, data); }
+    private void agent(String kind, Object... fields) throws Exception { JSONObject data = obj(fields); put(data, "kind", kind); put(data, "runId", run().getString("runId")); engine.io.submit(() -> engine.turns.event(data)).get(10, TimeUnit.SECONDS); }
     private void notify(String method, Object... fields) throws Exception { call("onNotification", new Class<?>[]{String.class, JSONObject.class}, method, obj(fields)); }
     private void item(String method, JSONObject item) throws Exception { notify(method, "threadId", "remote-1", "turnId", "turn-" + count("turn/start"), "item", item); }
     private CompletableFuture<JSONObject> host(String method, JSONObject args) throws Exception {
@@ -236,7 +236,7 @@ public class ChatEngineTest {
         String input = last("turn/start").getJSONArray("input").getJSONObject(0).getString("text");
         assertTrue(input, input.contains("Named it Bee.") && input.endsWith("What is it called?"));
         item("item/completed", obj("id", "m1", "type", "agentMessage", "text", "Bee")); notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-1", "status", "completed"));
-        send("Both now"); until(() -> count("turn/start") == 2); assertFalse("Codex remembers its own answer", last("turn/start").toString().contains("Named it Bee."));
+        send("Both now", "to", array("codex", "claude")); until(() -> count("turn/start") == 2); assertFalse("Codex remembers its own answer", last("turn/start").toString().contains("Named it Bee."));
         item("item/completed", obj("id", "m2", "type", "agentMessage", "text", "Codex says yes")); notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-2", "status", "completed"));
         launched(2); String prompt = run().getString("prompt");
         assertTrue(prompt, prompt.contains("Bee") && prompt.contains("Both now") && prompt.contains("Codex says yes")); assertEquals("n1", run().getString("nativeSession"));

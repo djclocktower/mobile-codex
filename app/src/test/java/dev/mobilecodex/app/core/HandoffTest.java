@@ -44,6 +44,12 @@ public class HandoffTest {
         assertEquals("", Handoff.replies(messages, 4)); String told = Handoff.replies(messages, 2);
         assertTrue(told, told.contains("Codex: Tested.")); assertFalse(told.contains("Thanks"));
     }
+    @Test public void whatATeamSaidAmongItselfStaysThere() throws Exception {
+        JSONArray team = array(user("u1", "Add a map."), reply("p", "claude", "I split the work.").put("phase", "plan"), reply("t", "gemini", "The map is there.").put("phase", "task"),
+            reply("r", "codex", "Looks right.").put("phase", "review"), reply("e", "claude", "All done.").put("phase", "report"), user("u2", "Thanks."));
+        String told = Handoff.missed(team, "codex", "", false, 5);
+        assertTrue(told, told.contains("Gemini: The map is there.") && told.contains("Claude: All done.")); assertFalse(told, told.contains("split") || told.contains("Looks right"));
+    }
     @Test public void filesAreNamedWithAnAt() {
         assertEquals(java.util.List.of("src/a.js", "my file.md", "b.js"), Handoff.mentions("Compare @src/a.js, @\"my file.md\" and (@b.js) and @src/a.js. Not me@example.com or @ alone."));
     }

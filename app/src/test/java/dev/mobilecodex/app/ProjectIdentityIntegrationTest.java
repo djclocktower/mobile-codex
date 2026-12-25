@@ -34,6 +34,7 @@ public class ProjectIdentityIntegrationTest {
         if (leftovers != null) for (File value : leftovers) delete(value);
     }
     @After public void cleanup() { if (engine != null) engine.io.shutdownNow(); }
+    private JSONObject open(String id) throws Exception { call("chat.open", obj("id", id)); return call("state", obj()); }
     private JSONObject call(String action, JSONObject args) throws Exception {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.handle(action, args, (value, error) -> { if (error == null) result.complete(value); else result.completeExceptionally(error); });
@@ -67,7 +68,7 @@ public class ProjectIdentityIntegrationTest {
         }
         engine.setTestTransport((method, params) -> { throw new AssertionError("Unexpected Codex RPC: " + method); });
         assertEquals(legacy, context.getSharedPreferences("projects", 0).getString("registry-before-identities-v1", ""));
-        call("chat.resume", obj("id", "thread-a"));
+        open("thread-a");
         call("projects.merge", obj("sourceKey", "a", "targetKey", "b"));
         JSONObject snapshot = call("state", obj());
         assertEquals("thread-a", snapshot.getString("threadId"));
@@ -78,7 +79,7 @@ public class ProjectIdentityIntegrationTest {
         assertEquals("unchanged source", Utf8Files.read(source.toPath()));
         String projectId = snapshot.getJSONObject("workspace").getString("projectId");
         engine.io.shutdownNow(); engine = new Engine(context);
-        snapshot = call("chat.resume", obj("id", "thread-b"));
+        snapshot = open("thread-b");
         assertEquals("b", snapshot.getJSONObject("workspace").getString("key"));
         assertEquals(projectId, snapshot.getJSONObject("workspace").getString("projectId"));
         assertEquals(2, snapshot.getJSONArray("threads").length());
@@ -90,8 +91,9 @@ public class ProjectIdentityIntegrationTest {
         engine.setTestTransport((method, params) -> { throw new AssertionError("Unbound project must not call Codex"); });
         JSONObject created = call("projects.create", obj("name", "Only metadata"));
         assertFalse(created.getBoolean("available")); assertFalse(created.getBoolean("hasLocalFolder"));
-        ExecutionException error = assertThrows(ExecutionException.class, () -> call("chat.send", obj("text", "run", "workspaceKey", created.getString("key"))));
-        assertTrue(error.getCause().getMessage().contains("folder"));
+        java.lang.reflect.Field account = Engine.class.getDeclaredField("account"); account.setAccessible(true); account.set(engine, obj("type", "chatgpt"));
+        ExecutionException error = assertThrows(ExecutionException.class, () -> call("chat.send", obj("text", "run", "threadId", "")));
+        assertTrue(error.getCause().toString(), error.getCause().getMessage().contains("folder"));
         engine.io.shutdownNow(); engine = new Engine(context);
         assertEquals(created.getString("projectId"), call("state", obj()).getJSONObject("workspace").getString("projectId"));
     }
@@ -156,7 +158,7 @@ public class ProjectIdentityIntegrationTest {
                 obj("id", "a-chat", "workspaceKey", "a", "messages", array()),
                 obj("id", "b-chat", "workspaceKey", "b", "messages", array())).toString());
             engine = new Engine(context);
-            call("chat.resume", obj("id", "a-chat"));
+            open("a-chat");
             java.lang.reflect.Field sessionField = Engine.class.getDeclaredField("sessions"); sessionField.setAccessible(true);
             JSONArray values = (JSONArray) sessionField.get(engine);
             if (pro) values.getJSONObject(0).put("proOperation", obj("id", "op", "messageId", "pending"));
@@ -164,7 +166,7 @@ public class ProjectIdentityIntegrationTest {
                 java.lang.reflect.Field turnField = Engine.class.getDeclaredField("runningTurns"); turnField.setAccessible(true);
                 @SuppressWarnings("unchecked") java.util.Map<String, String> turns = (java.util.Map<String, String>) turnField.get(engine);
                 turns.put("a-chat", "turn-a");
-                call("chat.resume", obj("id", "a-chat"));
+                open("a-chat");
             }
             java.lang.reflect.Field remote = Engine.class.getDeclaredField("serverThreadId"); remote.setAccessible(true); remote.set(engine, "remote-a");
             assertEquals(1, call("projects.remove", obj("key", "b")).getInt("movedChats"));

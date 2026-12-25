@@ -106,9 +106,10 @@ public class EngineLoginConversationTest {
                 if (name.equals("diagnostics.available")) diagnostics.add(data);
             }
         });
-        if (selected) handle("chat.resume", obj("id", "local-saved"));
+        if (selected) open("local-saved");
         else handle("state", obj());
     }
+    private JSONObject open(String id) throws Exception { handle("chat.open", obj("id", id)); return handle("state", obj()); }
     private JSONObject handle(String action, JSONObject args) throws Exception {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.handle(action, args, (value, error) -> {

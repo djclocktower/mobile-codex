@@ -127,14 +127,6 @@ final class TeamRun {
         }
         return advance(now);
     }
-    /** An agent was signed out or its connection is gone for good. */
-    List<Command> memberLost(String agent, String why, long now) {
-        if (!members.contains(agent) || !ended.isEmpty() || out.containsKey(agent)) return List.of();
-        drop(agent, why);
-        Turn turn = turns.get(agent);
-        if (turn != null) commands.add(new StopTurn(turn.id, agent));
-        return advance(now);
-    }
     /** Runs one team tool. An IllegalArgumentException carries a message the model can act on; nothing has changed then. */
     Reply tool(String turnId, String name, JSONObject args, long now) {
         Turn turn = working(turnId);

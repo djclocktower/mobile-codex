@@ -161,8 +161,8 @@ public class TeamRunTest {
         tool(run, "claude", "team_assign", plan(job("One", "codex"), job("Two", "codex")));
         done(run, "claude", "");
         edits(run, "codex", "a.js");
-        take(run.memberLost("claude", "was signed out", ++now));
         done(run, "codex", "One done.");
+        end(run, "claude", End.LOST, "Sign in again");
         assertEquals("codex", run.lead);
         assertEquals("done", run.task("t1").status);
         assertTrue(run.task("t1").reviewNote.startsWith("Not checked"));
@@ -320,7 +320,9 @@ public class TeamRunTest {
         seen.clear();
         done(run, "gemini", "Metric units. Is that right?");
         assertTrue(seen.contains(new Deliver(turn(run, "codex"), "codex")));
+        assertEquals("looking takes nothing", run.unread(turn(run, "codex")), run.unread(turn(run, "codex")));
         assertTrue(run.takeNotes(turn(run, "codex")).contains("<teammate_message from=\"Gemini\">\nMetric units."));
+        assertEquals("", run.unread(turn(run, "codex")));
         assertEquals("an answer is not a new question", "idle", doing(run, "gemini"));
         assertTrue(refused(run, "codex", "team_note", obj("to", "codex", "text", "x")).contains("That is you"));
         assertTrue(refused(run, "codex", "team_note", obj("to", "all", "text", " ")).contains("must not be empty"));
@@ -451,6 +453,16 @@ public class TeamRunTest {
         assertThrows(IllegalArgumentException.class, () -> run.retryTask("t8", now));
     }
 
+    @Test public void theLeadKnowsWhoItCanAskAndHowMuchTheyHaveLeft() {
+        Map<String, String> facts = Teams.facts(obj(
+            "claude", obj("model", "a", "models", array(obj("id", "a", "label", "Big one"), obj("id", "b", "label", "Small one")), "usage", array(obj("label", "Week", "remaining", 40), obj("label", "Day", "remaining", 7))),
+            "codex", obj("model", "", "models", array(obj("id", "", "label", "Default")), "usage", array())), TEAM);
+        assertEquals(Map.of("claude", "uses Big one, 7% of its usage limit is left"), facts);
+        TeamRun run = new TeamRun("r", "m1", "Add weather alerts", "claude", TEAM, "/work/app", now); run.facts.putAll(facts);
+        take(run.start(now)); String brief = prompt(turn(run, "claude"));
+        assertTrue(brief, brief.contains("uses Big one, 7% of its usage limit is left"));
+    }
+
     @Test public void theJsonHasTheShapeTheScreenReads() {
         TeamRun run = run();
         tool(run, "claude", "team_assign", plan(job("A", "codex")));
@@ -535,7 +547,6 @@ public class TeamRunTest {
         double kind = random.nextDouble();
         try {
             if (kind < 0.02 * trouble) { apply(run.stop(now), running, log, random); return; }
-            if (kind < 0.06 * trouble) { apply(run.memberLost(run.members.get(random.nextInt(run.members.size())), "left", now), running, log, random); return; }
             if (kind < 0.03) { apply(run.userNote(random.nextBoolean() ? "all" : run.members.get(random.nextInt(run.members.size())), "And this?", now), running, log, random); return; }
             if (kind < 0.05 && !run.tasks.isEmpty()) { apply(run.stopTask(run.tasks.get(random.nextInt(run.tasks.size())).id, now), running, log, random); return; }
             if (kind < 0.07 && !run.tasks.isEmpty()) { apply(run.retryTask(run.tasks.get(random.nextInt(run.tasks.size())).id, now), running, log, random); return; }

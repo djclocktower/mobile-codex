@@ -108,7 +108,7 @@ Message = {
   checkpoint: Checkpoint | null,
 }
 Part = {id, type: 'text', text}
-     | {id, type: 'thinking', text}
+     | {id, type: 'thinking', text}                      // Gemini's command line tool does not report any
      | {id, type: 'image', images: [{id, name, mime}], state: 'generating'|'completed'|'failed', error}
      | {id, type: 'step', kind: 'command'|'edit'|'create'|'delete'|'read'|'list'|'search'|'web'|'tool'|'phone',
         title,                      // the command, path or query itself: "npm test", "src/app.js"
@@ -126,11 +126,12 @@ TeamRun = {
   lead, members, startedAt, endedAt, note,
   tasks: [{id: 't1', title, brief, owner, reviewer, after: ['t0'],
            status: 'waiting'|'working'|'review'|'changes'|'done'|'failed'|'skipped',
-           summary, reviewNote, rounds, files: [path], startedAt, endedAt, messageIds: [id]}],
-  notes: [{id, from: agentId|'user', to: agentId|'all', text, taskId, at}],    // what they said to each other
+           summary, reviewNote, verdict: ''|'approved'|'changes', rounds, files: [path], startedAt, endedAt, messageIds: [id]}],
+  notes: [{id, from: agentId|'user', to: agentId|'all', text, taskId,          // what they said to each other
+           verdict: ''|'approved'|'changes', at}],                             // set when the note is the result of a review
   claims: [{path, owner, taskId}],
-  checkpoint: Checkpoint | null,
-}
+  checkpoint: Checkpoint | null,    // everything since the run started; the messages of a run have none of their own
+}                                   // request, turnsUsed, planned, trouble, open and byUser are the engine's own notes
 Approval = {
   id, threadId, agent, taskId,
   kind: 'command'|'edit'|'tool'|'question'|'permission',
@@ -155,12 +156,12 @@ Approval = {
 | `chat.new` | `projectKey` | |
 | `chat.open` | `id` | |
 | `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. |
-| `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. |
-| `chat.stop` | `threadId` | |
+| `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
+| `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
 | `chat.rename`, `chat.delete`, `chat.fork` | `id, title / id / id, messageId` | |
 | `chat.history` | `beforeId` | `{messages, hasMore, beforeId}` |
-| `team.stopTask`, `team.retryTask` | `runId, taskId` | |
+| `team.stopTask`, `team.retryTask` | `runId, taskId` | The rest of the team goes on. Retrying also works after the run has ended or the app was restarted: the run goes on. |
 | `team.note` | `runId, to, text` | The user talks to the team while it works. |
 | `approval.respond` | `id, decision: 'once'|'always'|'deny', answers: {questionId: [value]}, note` | |
 | `checkpoint.diff` | `id, path` | `{diff}` |
@@ -209,18 +210,32 @@ only starts turns and carries messages.
 4. **Report.** The lead gets the board and closes with one answer to the user.
 
 The run is bounded: at most 8 tasks, 2 review rounds per task and 30 agent turns.
-A member that fails or runs out of quota has its unfinished tasks given to
-another connected member.
+A turn may take as long as it needs; only ten minutes without any sign of life end
+it. A command may run for ten minutes and is then stopped, and the agent is told
+so. A member that fails or runs out of quota has its unfinished tasks given to
+another connected member. After a restart the run shows as stopped.
+
+`Teams` connects this to the engine: it starts a run when a message without
+`@name` goes to a chat with two or more members, turns its commands into turns of
+`Turns`, attaches notes to tool results, asks for file claims before an edit, and
+finds out from `Checkpoints` what a command changed. Every member has a session of
+its own per chat, so all of them really work at the same time, and a request for
+approval holds up only the one who asks.
 
 | Tool | Who | |
 | --- | --- | --- |
-| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files}]` |
+| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files}]`. `owner: 'any'`: whoever is free first. |
 | `team_board` | all | The board, notes and claims. |
 | `team_note` | all | `to, text`. A question to a teammate who has no turn left gets one short reply turn. |
 | `team_review` | reviewer | `verdict: 'approve'|'changes', notes` |
 
 Claude and Gemini get these through the MCP server; Codex gets them as dynamic
-tools. Both reach the same `TeamRun`.
+tools, which it only accepts in `thread/start`. A Codex thread from before the
+chat had a team is therefore replaced, and the new one is told the story so far.
+In a team chat Codex asks before every patch and command (`untrusted`), which the
+app answers itself where the access setting allows it: that is how it can refuse a
+file someone else is working on. Codex's own helper agents are switched off there.
+All of them reach the same `TeamRun`.
 
 ## Checkpoints
 

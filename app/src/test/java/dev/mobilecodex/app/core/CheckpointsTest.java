@@ -157,4 +157,16 @@ public class CheckpointsTest {
         System.out.println("Checkpoint of 5000 files: first " + first / 1_000_000 + " ms, before a turn " + next / 1_000_000 + " ms, after " + (System.nanoTime() - start) / 1_000_000 + " ms");
         assertTrue("A turn must not wait noticeably: " + next / 1_000_000 + " ms", next < 2_000_000_000L);
     }
+    @Test public void aLookTellsWhatChangedSinceTheOneBefore() throws Exception {
+        write("a.txt", "a"); write("b.txt", "b");
+        String id = checkpoints.begin("key", root);
+        write("a.txt", "a2"); Checkpoints.Look first = checkpoints.look("key", root, id, ""); assertEquals(Set.of("a.txt"), first.changed());
+        Files.delete(file("b.txt")); write("c d.txt", "c"); Checkpoints.Look second = checkpoints.look("key", root, id, first.tree());
+        assertEquals(Set.of("b.txt", "c d.txt"), second.changed()); assertTrue(second.at() >= first.at());
+        assertEquals(Set.of(), checkpoints.look("key", root, id, second.tree()).changed());
+        JSONObject checkpoint = checkpoints.end("key", root, id, List.of());
+        assertEquals(Set.of("a.txt", "b.txt", "c d.txt"), files(checkpoint).keySet());
+        assertTrue(checkpoints.untouched("key", root, checkpoint)); write("e.txt", "mine"); assertFalse(checkpoints.untouched("key", root, checkpoint));
+        Files.delete(file("e.txt")); checkpoints.restore("key", root, checkpoint); assertTrue(checkpoints.untouched("key", root, undone(checkpoint)));
+    }
 }

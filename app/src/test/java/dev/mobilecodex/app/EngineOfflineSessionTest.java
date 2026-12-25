@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Base64;
 import java.lang.reflect.Method;
+import java.util.*;
 import java.util.concurrent.*;
 import static dev.mobilecodex.app.core.Json.*;
 import static org.junit.Assert.*;
@@ -253,7 +254,7 @@ public class EngineOfflineSessionTest {
         setField(engine, "sessions", array(obj("id", "shared-thread", "title", "Shared", "workspace", "", "workspaceKey", "",
             "accountProfileKey", first, "messages", array(obj("id", "m1", "role", "user", "text", "keep me")),
             "imageHistoryVersion", 1, "phoneToolsVersion", 1)));
-        JSONObject before = handle(engine, "chat.resume", obj("id", "shared-thread"));
+        JSONObject before = open(engine, "shared-thread");
         assertEquals("shared-thread", before.getString("threadId"));
         assertEquals(1, before.getJSONArray("threads").length());
 
@@ -288,7 +289,7 @@ public class EngineOfflineSessionTest {
         Engine engine = new Engine(context);
         JSONObject state = handle(engine, "state", new JSONObject());
         assertEquals(2, state.getJSONArray("threads").length());
-        assertEquals("one", handle(engine, "chat.resume", obj("id", "one")).getString("threadId"));
+        assertEquals("one", open(engine, "one").getString("threadId"));
         handle(engine, "chat.rename", obj("id", "one", "title", "Renamed"));
         JSONObject renamed = handle(engine, "state", new JSONObject());
         assertEquals("Renamed", session(renamed.getJSONArray("threads"), "one").getString("title"));
@@ -310,6 +311,17 @@ public class EngineOfflineSessionTest {
             "access_token", "x." + payload + "." + token, "account_id", "account-" + email));
         Files.write(file.toPath(), auth.toString().getBytes(StandardCharsets.UTF_8));
     }
+    private JSONObject open(Engine engine, String id) throws Exception { handle(engine, "chat.open", obj("id", id)); return handle(engine, "state", obj()); }
+    /** Sends a message to Codex alone and returns what Codex was asked to do. */
+    private JSONObject ask(Engine engine, List<JSONObject> calls, JSONObject message) throws Exception {
+        handle(engine, "chat.setup", obj("members", array("codex"), "lead", "codex"));
+        long before = asked(calls);
+        handle(engine, "chat.send", message.put("threadId", handle(engine, "state", obj()).getString("threadId")));
+        for (int i = 0; i < 200 && asked(calls) == before; i++) { Thread.sleep(20); engine.io.submit(() -> {}).get(5, TimeUnit.SECONDS); }
+        assertEquals(before + 1, asked(calls));
+        return calls.stream().filter(call -> call.optString("method").equals("turn/start")).reduce((a, b) -> b).orElseThrow().getJSONObject("params");
+    }
+    private static long asked(List<JSONObject> calls) { return calls.stream().filter(call -> call.optString("method").equals("turn/start")).count(); }
     private JSONObject handle(Engine engine, String action, JSONObject args) throws Exception {
         CompletableFuture<JSONObject> done = new CompletableFuture<>();
         engine.handle(action, args, (value, error) -> { if (error != null) done.completeExceptionally(error); else done.complete(value); });
@@ -331,11 +343,11 @@ public class EngineOfflineSessionTest {
             obj("id", "general-thread", "title", "General", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "g1", "role", "user", "text", "general draft"))));
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), sessions.toString());
         Engine engine = new Engine(context);
-        JSONObject general = handle(engine, "chat.resume", obj("id", "general-thread"));
+        JSONObject general = open(engine, "general-thread");
         assertFalse(general.getJSONObject("workspace").getBoolean("selected"));
         assertEquals("general draft", general.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         assertFalse(general.getBoolean("ready"));
-        JSONObject project = handle(engine, "chat.resume", obj("id", "project-thread"));
+        JSONObject project = open(engine, "project-thread");
         assertEquals("project-a", project.getJSONObject("workspace").getString("key"));
         assertFalse(project.getJSONObject("workspace").getBoolean("available"));
         assertEquals("project draft", project.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
@@ -350,7 +362,7 @@ public class EngineOfflineSessionTest {
             obj("id", "a-thread", "title", "A", "workspace", "A", "workspaceKey", "project-a",
                 "messages", array(obj("id", "m1", "role", "user", "text", "keep this")))).toString());
         Engine engine = new Engine(context);
-        handle(engine, "chat.resume", obj("id", "a-thread"));
+        open(engine, "a-thread");
         handle(engine, "projects.remove", obj("key", "project-b"));
         JSONObject state = handle(engine, "state", new JSONObject());
         assertEquals("a-thread", state.getString("threadId"));
@@ -368,7 +380,7 @@ public class EngineOfflineSessionTest {
             "messages", array(obj("id", "m1", "role", "assistant", "text", "preserved")))).toString();
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), original);
         Engine engine = new Engine(context);
-        JSONObject resumed = handle(engine, "chat.resume", obj("id", "old-thread"));
+        JSONObject resumed = open(engine, "old-thread");
         JSONObject workspace = resumed.getJSONObject("workspace");
         assertEquals("", workspace.getString("key")); assertEquals("Codex", workspace.getString("name"));
         assertFalse(workspace.getBoolean("selected")); assertTrue(workspace.getBoolean("available"));
@@ -396,43 +408,38 @@ public class EngineOfflineSessionTest {
         assertTrue(input.getJSONObject(3).getString("text").contains("\"path\":"));
         engine.io.shutdownNow();
     }
-    @Test public void attachmentOnlyTurnUsesProtocolInputsAndFailedTurnDoesNotCreateLocalThread() throws Exception {
+    @Test public void attachmentOnlyTurnUsesProtocolInputsAndAFailedTurnSaysWhy() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
         JSONObject image = engine.attachments.store(new java.io.ByteArrayInputStream(png()), "picture.png", "image/png");
         JSONObject text = engine.attachments.store(new java.io.ByteArrayInputStream("notes".getBytes(StandardCharsets.UTF_8)), "notes.txt", "text/plain");
-        java.util.ArrayList<JSONObject> calls = new java.util.ArrayList<>();
+        List<JSONObject> calls = Collections.synchronizedList(new ArrayList<>());
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", new JSONObject(params.toString())));
             if (method.equals("thread/start")) return obj("thread", obj("id", "accepted-thread"));
             if (method.equals("turn/start")) return obj("turn", obj("id", "turn-1"));
             throw new AssertionError(method);
         });
-        handle(engine, "chat.send", obj("text", "", "attachments", array(image.getString("id"), text.getString("id")),
-            "skills", array(obj("name", "review", "path", "/skills/review/SKILL.md")), "mentions", array(obj("name", "Calendar", "path", "app://calendar"))));
-        JSONObject turn = calls.stream().filter(c -> c.optString("method").equals("turn/start")).findFirst().get().getJSONObject("params");
+        JSONObject turn = ask(engine, calls, obj("text", "", "attachments", array(image.getString("id"), text.getString("id"))));
         assertEquals(context.getFilesDir().toPath().resolve("workspace").toString(), turn.getString("cwd"));
         JSONArray input = turn.getJSONArray("input");
-        assertTrue(types(input).contains("localImage")); assertTrue(types(input).contains("skill")); assertTrue(types(input).contains("mention"));
+        assertTrue(types(input).contains("localImage"));
         assertTrue(input.toString().contains(text.getString("filename")));
         JSONObject accepted = handle(engine, "state", new JSONObject());
         String localThread = accepted.getString("threadId");
         assertTrue(localThread.startsWith("local-")); assertNotEquals("accepted-thread", localThread);
         assertEquals(2, accepted.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getJSONArray("attachments").length());
-        JSONObject stored = ((JSONArray) field(engine, "sessions")).getJSONObject(0).getJSONArray("messages").getJSONObject(0);
-        assertEquals("review", stored.getJSONArray("skills").getJSONObject(0).getString("name"));
-        assertEquals("Calendar", stored.getJSONArray("mentions").getJSONObject(0).getString("name"));
         engine.io.shutdownNow();
 
         Engine reopened = new Engine(context); loggedIn(reopened);
-        java.util.ArrayList<JSONObject> resumedCalls = new java.util.ArrayList<>();
+        List<JSONObject> resumedCalls = Collections.synchronizedList(new ArrayList<>());
         reopened.setTestTransport((method, params) -> {
             resumedCalls.add(obj("method", method, "params", new JSONObject(params.toString())));
             if (method.equals("thread/resume")) return new JSONObject();
             if (method.equals("turn/start")) return obj("turn", obj("id", "turn-2"));
             throw new AssertionError(method);
         });
-        handle(reopened, "chat.resume", obj("id", localThread));
-        handle(reopened, "chat.send", obj("text", "continued"));
+        open(reopened, localThread);
+        ask(reopened, resumedCalls, obj("text", "continued"));
         JSONObject resume = resumedCalls.stream().filter(c -> c.optString("method").equals("thread/resume")).findFirst().get().getJSONObject("params");
         assertEquals("accepted-thread", resume.getString("threadId"));
         assertEquals(context.getFilesDir().toPath().resolve("workspace").toString(), resume.getString("cwd"));
@@ -444,11 +451,12 @@ public class EngineOfflineSessionTest {
             if (method.equals("turn/start")) throw new java.io.IOException("network failed");
             throw new AssertionError(method);
         });
-        try { handle(failed, "chat.new", obj("workspaceKey", "")); handle(failed, "chat.send", obj("text", "will fail")); fail("expected failure"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("network failed")); }
-        JSONObject afterFailure = handle(failed, "state", new JSONObject());
-        assertEquals("", afterFailure.getString("threadId"));
-        assertEquals(1, afterFailure.getJSONArray("threads").length());
+        handle(failed, "chat.setup", obj("members", array("codex"), "lead", "codex"));
+        handle(failed, "chat.new", obj("projectKey", "")); handle(failed, "chat.send", obj("text", "will fail", "threadId", ""));
+        JSONObject answer = obj();
+        for (int i = 0; i < 200 && !answer.optString("status").equals("error"); i++) { Thread.sleep(20); answer = handle(failed, "state", obj()).getJSONObject("thread").getJSONArray("messages").getJSONObject(1); }
+        assertTrue(answer.getString("error"), answer.getString("error").contains("Could not reach Codex"));
+        assertEquals(2, handle(failed, "state", obj()).getJSONArray("threads").length());
         failed.io.shutdownNow();
     }
     @Test public void retiredProRequestsCannotCreateSessionsOrReachCodex() throws Exception {
@@ -465,35 +473,25 @@ public class EngineOfflineSessionTest {
         assertFalse(after.getBoolean("proBusy"));
         engine.io.shutdownNow();
     }
-    @Test public void syntheticProModelIsRejectedByOrdinaryCodexSend() throws Exception {
-        Engine engine = new Engine(context); loggedIn(engine);
-        engine.setTestTransport((method, params) -> { throw new AssertionError("synthetic model reached " + method); });
-        try { handle(engine, "chat.send", obj("text", "wrong route", "model", ProContextBuilder.MODEL_ID)); fail("must reject"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("dedicated send flow")); }
-        engine.io.shutdownNow();
-    }
     @Test public void exactRequestedModelIsVisibleInThreadInstructionsAndUpdatesOnChange() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
         java.lang.reflect.Field models = Engine.class.getDeclaredField("models"); models.setAccessible(true);
         models.set(engine, array(obj("model", "gpt-5.6-sol", "isDefault", true), obj("model", "gpt-6-astra")));
-        java.util.ArrayList<JSONObject> calls = new java.util.ArrayList<>();
+        List<JSONObject> calls = Collections.synchronizedList(new ArrayList<>());
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", new JSONObject(params.toString())));
             if (method.equals("thread/start")) return obj("thread", obj("id", "model-thread"));
-            if (method.equals("thread/resume")) return new JSONObject();
+            if (method.equals("turn/interrupt")) return new JSONObject();
             if (method.equals("turn/start")) return obj("turn", obj("id", "turn-" + calls.size()));
             throw new AssertionError(method);
         });
-        handle(engine, "chat.send", obj("text", "which model", "model", "gpt-5.6-sol"));
+        handle(engine, "agent.set", obj("agent", "codex", "model", "gpt-5.6-sol")); ask(engine, calls, obj("text", "which model"));
         JSONObject started = calls.stream().filter(c -> c.optString("method").equals("thread/start")).findFirst().orElseThrow().getJSONObject("params");
         assertEquals("gpt-5.6-sol", started.getString("model"));
         assertTrue(started.getString("developerInstructions").contains("exact model requested for this thread is gpt-5.6-sol"));
-        java.lang.reflect.Field busy = Engine.class.getDeclaredField("busy"); busy.setAccessible(true); busy.setBoolean(engine, false);
-        handle(engine, "chat.send", obj("text", "switch model", "model", "gpt-6-astra"));
-        JSONObject resumed = calls.stream().filter(c -> c.optString("method").equals("thread/resume")).reduce((a,b) -> b).orElseThrow().getJSONObject("params");
-        assertTrue(resumed.getString("developerInstructions").contains("exact model requested for this thread is gpt-6-astra"));
-        JSONObject turn = calls.stream().filter(c -> c.optString("method").equals("turn/start")).reduce((a,b) -> b).orElseThrow().getJSONObject("params");
-        assertEquals("gpt-6-astra", turn.getString("model"));
+        handle(engine, "chat.stop", obj("threadId", handle(engine, "state", obj()).getString("threadId")));
+        handle(engine, "agent.set", obj("agent", "codex", "model", "gpt-6-astra"));
+        assertEquals("gpt-6-astra", ask(engine, calls, obj("text", "switch model")).getString("model"));
         engine.io.shutdownNow();
     }
     private java.util.Set<String> types(JSONArray input) throws Exception {
@@ -511,7 +509,7 @@ public class EngineOfflineSessionTest {
         Engine engine = new Engine(context);
         JSONObject state = handle(engine, "state", new JSONObject());
         assertEquals(0, state.getJSONArray("projects").length());
-        JSONObject resumed = handle(engine, "chat.resume", obj("id", "lost"));
+        JSONObject resumed = open(engine, "lost");
         assertFalse(resumed.getJSONObject("workspace").getBoolean("selected"));
         assertTrue(resumed.getJSONObject("workspace").getBoolean("available"));
         assertEquals("", resumed.getJSONArray("threads").getJSONObject(0).getString("projectKey"));
@@ -521,7 +519,7 @@ public class EngineOfflineSessionTest {
         Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(obj("id", "old-images", "title", "Old", "workspace", "", "workspaceKey", "",
             "imageHistoryVersion", 0, "messages", new JSONArray())).toString().getBytes(StandardCharsets.UTF_8));
         Engine engine = new Engine(context);
-        handle(engine, "chat.resume", obj("id", "old-images"));
+        open(engine, "old-images");
         JSONObject offline = handle(engine, "state", new JSONObject());
         assertEquals(0, offline.getJSONObject("thread").getJSONArray("messages").length());
         java.util.ArrayList<String> calls = new java.util.ArrayList<>();
@@ -551,7 +549,7 @@ public class EngineOfflineSessionTest {
         handle(engine, "chat.rename", obj("id", "s1", "title", "Renamed conversation"));
         JSONObject renamed = handle(engine, "state", new JSONObject());
         assertEquals("Renamed conversation", session(renamed.getJSONArray("threads"), "s1").getString("title"));
-        handle(engine, "chat.resume", obj("id", "s1"));
+        open(engine, "s1");
         assertEquals("s1", handle(engine, "state", new JSONObject()).getString("threadId"));
         JSONObject deleted = handle(engine, "chat.delete", obj("id", "s1"));
         assertTrue(deleted.getBoolean("deletionPending")); deleted = handle(engine, "state", new JSONObject());
@@ -566,7 +564,7 @@ public class EngineOfflineSessionTest {
         File parentFile = new File(context.getFilesDir(), "not-a-directory");
         dev.mobilecodex.app.core.Utf8Files.write(parentFile.toPath(), "blocked");
 
-        Engine renamed = new Engine(context); handle(renamed, "chat.resume", obj("id", "s1")); renamed.setStateFileForTest(new File(parentFile, "sessions.json"));
+        Engine renamed = new Engine(context); open(renamed, "s1"); renamed.setStateFileForTest(new File(parentFile, "sessions.json"));
         try { handle(renamed, "chat.rename", obj("id", "s1", "title", "Changed")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
@@ -577,7 +575,7 @@ public class EngineOfflineSessionTest {
         assertEquals("draft", handle(renamed, "state", new JSONObject()).getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         renamed.io.shutdownNow();
 
-        Engine deleted = new Engine(context); handle(deleted, "chat.resume", obj("id", "s1")); deleted.setStateFileForTest(new File(parentFile, "sessions.json"));
+        Engine deleted = new Engine(context); open(deleted, "s1"); deleted.setStateFileForTest(new File(parentFile, "sessions.json"));
         try { handle(deleted, "chat.delete", obj("id", "s1")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
@@ -601,7 +599,7 @@ public class EngineOfflineSessionTest {
         offline.io.shutdownNow();
 
         Engine failedRetry = new Engine(context);
-        try { handle(failedRetry, "chat.resume", obj("id", "s1")); fail("pending deletion must not be resumable"); }
+        try { open(failedRetry, "s1"); fail("pending deletion must not be resumable"); }
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("Conversation not found")); }
         failedRetry.setTestTransport((method, params) -> { if (method.equals("thread/delete")) throw new java.io.IOException("network failed"); throw new AssertionError(method); });
         JSONObject stillPending = handle(failedRetry, "runtime.start", new JSONObject());
@@ -659,7 +657,7 @@ public class EngineOfflineSessionTest {
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(),
             array(obj("id", "s1", "title", "Long", "workspace", "", "workspaceKey", "", "messages", messages)).toString());
         Engine engine = new Engine(context);
-        JSONObject snapshot = handle(engine, "chat.resume", obj("id", "s1"));
+        JSONObject snapshot = open(engine, "s1");
         JSONArray shown = snapshot.getJSONObject("thread").getJSONArray("messages");
         assertEquals(40, shown.length());
         assertEquals("m45", shown.getJSONObject(0).getString("id"));
@@ -688,12 +686,12 @@ public class EngineOfflineSessionTest {
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
             obj("id", "s1", "title", "One", "workspace", "", "workspaceKey", "", "messages", longMessages),
             obj("id", "s2", "title", "Two", "workspace", "", "workspaceKey", "", "messages", new JSONArray())).toString());
-        Engine engine = new Engine(context); handle(engine, "chat.resume", obj("id", "s1"));
+        Engine engine = new Engine(context); open(engine, "s1");
         assertStaleCursor(engine, "gone");
-        handle(engine, "chat.resume", obj("id", "s2")); assertStaleCursor(engine, "m1");
+        open(engine, "s2"); assertStaleCursor(engine, "m1");
         engine.io.shutdownNow();
 
-        Engine deleted = new Engine(context); handle(deleted, "chat.resume", obj("id", "s1")); handle(deleted, "chat.delete", obj("id", "s1"));
+        Engine deleted = new Engine(context); open(deleted, "s1"); handle(deleted, "chat.delete", obj("id", "s1"));
         assertStaleCursor(deleted, "m1");
         deleted.io.shutdownNow();
     }
@@ -711,65 +709,28 @@ public class EngineOfflineSessionTest {
 
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
             obj("id", "legacy", "title", "Legacy", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "old", "role", "user", "text", "old")))).toString());
-        Engine legacy = new Engine(context); JSONObject state = handle(legacy, "chat.resume", obj("id", "legacy"));
+        Engine legacy = new Engine(context); JSONObject state = open(legacy, "legacy");
         assertFalse(state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).has("createdAt"));
         legacy.io.shutdownNow();
     }
-    @Test public void fastModeUsesCatalogTierAndPersistsOnlyWhenSupplied() throws Exception {
+    @Test public void fastModeUsesTheTierOfTheCatalogAndOnlyWhenChosen() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
-        setField(engine, "models", array(obj("id", "test-model", "model", "test-model", "serviceTiers", array(
-            obj("id", "priority", "name", "Fast", "description", "faster")))));
-        java.util.ArrayList<JSONObject> calls = new java.util.ArrayList<>();
+        setField(engine, "models", array(obj("id", "test-model", "model", "test-model", "serviceTiers", array(obj("id", "priority", "name", "Fast", "description", "faster"))), obj("id", "slow", "model", "slow")));
+        List<JSONObject> calls = Collections.synchronizedList(new ArrayList<>());
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", new JSONObject(params.toString())));
             if (method.equals("thread/start")) return obj("thread", obj("id", "remote-fast"));
-            if (method.equals("turn/start")) return obj("turn", obj("id", "turn-fast"));
+            if (method.equals("turn/start")) return obj("turn", obj("id", "turn-" + calls.size()));
+            if (method.equals("turn/interrupt")) return obj();
             throw new AssertionError(method);
         });
-        handle(engine, "chat.send", obj("text", "fast", "model", "test-model", "fastMode", true));
-        JSONObject turn = calls.stream().filter(value -> value.optString("method").equals("turn/start")).findFirst().orElseThrow().getJSONObject("params");
-        assertEquals("priority", turn.getString("serviceTierForTurn"));
-        JSONObject state = handle(engine, "state", new JSONObject()); assertTrue(state.getBoolean("fastMode"));
-        assertTrue(state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).has("createdAt"));
-        assertTrue(new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()))
-            .getJSONObject(0).getBoolean("fastMode"));
+        String[] models = {"test-model", "test-model", "slow"}, tiers = {"priority", "", ""}; boolean[] fast = {true, false, true};
+        for (int i = 0; i < 3; i++) {
+            handle(engine, "agent.set", obj("agent", "codex", "model", models[i], "fast", fast[i]));
+            assertEquals(tiers[i], ask(engine, calls, obj("text", "Go")).optString("serviceTierForTurn"));
+            handle(engine, "chat.stop", obj("threadId", handle(engine, "state", obj()).getString("threadId")));
+        }
         engine.io.shutdownNow();
-    }
-    @Test public void fastModeOffAndOmittedRespectTurnTierContractAndUnsupportedFailsBeforeRpc() throws Exception {
-        Engine off = new Engine(context); loggedIn(off);
-        setField(off, "models", array(obj("id", "test-model", "model", "test-model", "serviceTiers", array(obj("id", "fast", "name", "Fast", "description", "faster")))));
-        java.util.ArrayList<JSONObject> offCalls = new java.util.ArrayList<>();
-        off.setTestTransport((method, params) -> {
-            offCalls.add(obj("method", method, "params", new JSONObject(params.toString())));
-            if (method.equals("thread/start")) return obj("thread", obj("id", "remote-off"));
-            if (method.equals("turn/start")) return obj("turn", obj("id", "turn-off"));
-            throw new AssertionError(method);
-        });
-        handle(off, "chat.send", obj("text", "standard", "model", "test-model", "fastMode", false));
-        JSONObject offTurn = offCalls.stream().filter(value -> value.optString("method").equals("turn/start")).findFirst().orElseThrow().getJSONObject("params");
-        assertEquals("default", offTurn.getString("serviceTierForTurn")); assertFalse(handle(off, "state", new JSONObject()).getBoolean("fastMode"));
-        off.io.shutdownNow();
-
-        before();
-        Engine legacy = new Engine(context); loggedIn(legacy); setField(legacy, "models", array(obj("id", "test-model", "model", "test-model")));
-        java.util.ArrayList<JSONObject> legacyCalls = new java.util.ArrayList<>();
-        legacy.setTestTransport((method, params) -> {
-            legacyCalls.add(obj("method", method, "params", new JSONObject(params.toString())));
-            if (method.equals("thread/start")) return obj("thread", obj("id", "remote-legacy"));
-            if (method.equals("turn/start")) return obj("turn", obj("id", "turn-legacy"));
-            throw new AssertionError(method);
-        });
-        handle(legacy, "chat.send", obj("text", "legacy", "model", "test-model"));
-        JSONObject legacyTurn = legacyCalls.stream().filter(value -> value.optString("method").equals("turn/start")).findFirst().orElseThrow().getJSONObject("params");
-        assertFalse(legacyTurn.has("serviceTierForTurn")); assertFalse(handle(legacy, "state", new JSONObject()).getBoolean("fastMode"));
-        legacy.io.shutdownNow();
-
-        before();
-        Engine unsupported = new Engine(context); loggedIn(unsupported); setField(unsupported, "models", array(obj("id", "test-model", "model", "test-model")));
-        unsupported.setTestTransport((method, params) -> { throw new AssertionError("Fast rejection must happen before an RPC: " + method); });
-        try { handle(unsupported, "chat.send", obj("text", "no fast", "model", "test-model", "fastMode", true)); fail("unsupported Fast must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("Fast")); }
-        unsupported.io.shutdownNow();
     }
     private JSONObject session(JSONArray sessions, String id) {
         for (int i = 0; i < sessions.length(); i++) {

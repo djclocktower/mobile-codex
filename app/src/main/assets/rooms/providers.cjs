@@ -222,7 +222,7 @@ class CliProvider {
         if(error&&!signal.aborted)this.checkedAt=0;
         if(error){
           // A terminal error is delivered only after this exact CLI process exits.
-          // Failure to confirm termination must never authorize a quota handoff.
+          // Failure to confirm termination must never let another agent take over.
           this.end(s).then(confirmed=>{error.terminationConfirmed=confirmed===true;reject(error);},()=>reject(error));
         }else{s.idleTimer=setTimeout(()=>this.end(s),300000).unref();resolve(value);}};
       const cancel=()=>finish(new Error('The reply was stopped.'));
