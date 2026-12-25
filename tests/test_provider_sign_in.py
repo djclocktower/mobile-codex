@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/src/main/assets/rooms'
-FAKE = ROOT / 'tests/fake-agents/agent.py'
+FAKE = ROOT / 'tests/fixtures/fake-agents/agent.py'
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

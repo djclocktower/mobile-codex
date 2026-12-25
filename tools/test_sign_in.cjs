@@ -1,10 +1,10 @@
 // Connects all three agents in the real PC app, driven over its own HTTP bridge. The agents and the
-// browser are the stand-ins in tests/fake-agents; nothing leaves this computer.
+// browser are the stand-ins in tests/fixtures/fake-agents; nothing leaves this computer.
 // Needs `./gradlew -p desktop fatJar` first.
 const {spawn}=require('node:child_process');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),net=require('node:net'),os=require('node:os'),path=require('node:path');
-const jar=path.join(__dirname,'../desktop/build/libs/ensemble-desktop.jar'),fake=path.join(__dirname,'../tests/fake-agents/agent.py');
+const jar=path.join(__dirname,'../desktop/build/libs/ensemble-desktop.jar'),fake=path.join(__dirname,'../tests/fixtures/fake-agents/agent.py');
 const root=fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),'sign-in-')),tools=path.join(root,'tools'),log=path.join(root,'browser.log');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const running=new Set();

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Stand-ins for `claude`, `agy` and `codex`, and for the user's browser; the file name chooses which.
+To try the app with them: `node tests/fixtures/fake-agents/start.cjs` (see there). turns.py says what they do in a chat.
 
 They copy what the real programs were seen to do (Claude Code 2.1.358, agy 1.6.4, codex 0.177.4): ask the
 system's opener to show a page whose redirect_uri is a local port they listen on, and finish when
@@ -18,6 +19,8 @@ import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+import turns
 
 NAME = Path(sys.argv[0]).name
 ARGS = sys.argv[1:]
@@ -128,6 +131,8 @@ def claude():
         SESSION.unlink(missing_ok=True)
     elif ARGS == ['-p', '/usage']:
         say('Current session: 28% used · resets Dec 31, 7pm (UTC)')
+    elif '--include-partial-messages' in ARGS:
+        turns.claude(ARGS, HOME)
     elif '-p' in ARGS:
         sys.stdin.readline()
         say(json.dumps({'type': 'control_response', 'response': {'response': {'models': [
@@ -150,6 +155,8 @@ def agy():
     elif not signed:
         print('Error: not signed in', file=sys.stderr)
         sys.exit(1)
+    elif '--agent' in ARGS:
+        turns.gemini(ARGS, HOME)
     elif ARGS == ['models']:
         say('gemini-9-pro-high\tGemini 9 Pro (High)')
     elif ARGS[-2:] == ['-p', '/usage']:
@@ -159,17 +166,15 @@ def agy():
 
 
 def codex():
-    lock, waiting = threading.Lock(), {}
-
-    def send(value):
-        with lock:
-            say(json.dumps(value))
+    waiting, chats, send = {}, turns.Codex(HOME), turns.send
 
     def account():
         return {'type': 'chatgpt', 'email': json.loads(SESSION.read_text())['tokens']['account_id'], 'planType': 'pro'} if SESSION.exists() else None
     for line in sys.stdin:
         request = json.loads(line)
         method, params, result = request.get('method'), request.get('params') or {}, {}
+        if not method:
+            chats.answered(request)
         if 'id' not in request or not method:
             continue
         if method == 'account/read':
@@ -204,6 +209,12 @@ def codex():
             else:
                 waiting[login_id] = listen('/auth/callback', state, done, '/success')
                 result = {'type': 'chatgpt', 'loginId': login_id, 'authUrl': page('auth.openai.com/oauth/authorize', f'http://127.0.0.1:{waiting[login_id].server_port}/auth/callback', state)}
+        else:
+            try:
+                result = chats.handle(method, params) or {}
+            except turns.Failure as error:
+                send({'id': request['id'], 'error': {'code': -32600, 'message': str(error)}})
+                continue
         send({'id': request['id'], 'result': result})
 
 
