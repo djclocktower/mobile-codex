@@ -61,6 +61,8 @@ final class Connections {
         boolean stopping, again, waitingForLinux, running, signedIn, needsCode;
         /** A connected agent gets its newest version. Whatever goes wrong, the one it has keeps working. */
         boolean updating;
+        /** Signed out just now; the last check still says otherwise. */
+        boolean signedOut;
         /** Every step has its own number, so a late timer or reply can tell that it is no longer wanted. */
         int phase;
         String step = "", detail = "", error = "", failure = "", loginId = "", secret = "";
@@ -182,7 +184,7 @@ final class Connections {
             if (kind.equals("error")) agent.failure = text;
             if (kind.equals("exit")) {
                 Engine.Reply reply = agent.signOut; agent.signOut = null;
-                if (data.optInt("code", -1) == 0) reply.complete(obj("ok", true), null);
+                if (data.optInt("code", -1) == 0) { agent.signedOut = true; host.changed(); reply.complete(obj("ok", true), null); }
                 else reply.complete(null, new IOException(agent.failure.isEmpty() ? t("Could not sign out. Try again in a moment.") : agent.failure));
             }
             return;
@@ -213,6 +215,7 @@ final class Connections {
     /** A check of Claude or Gemini arrived. It ends a sign-in, and may also explain one that did not work. */
     void providerChecked(String runner) {
         Agent agent = byRunner(runner);
+        if (agent != null) agent.signedOut = false;
         if (agent == null || !agent.connecting || !agent.signedIn) return;
         JSONObject check = host.provider(runner);
         String state = check == null ? "" : check.optString("state");
@@ -532,6 +535,7 @@ final class Connections {
                 default -> overdue ? "disconnected" : "unknown";
             };
         }
+        if (agent.signedOut) return "disconnected";
         JSONObject check = host.provider(agent.runner);
         String state = check == null ? "unchecked" : check.optString("state");
         return switch (state) {

@@ -74,6 +74,7 @@ const ids=['claude','codex','gemini'];
     assert.equal((await app.state('claude','connected')).error,'','the old version still works');fs.rmSync(path.join(root,'offline'));
     await assert.rejects(app.call('connect.start',{agent:'codex',update:true}),/together with the app/);assert.equal(opened().length,3,'an update asks nobody to sign in');
     console.log('ok: a connected agent is updated and stays signed in, also when that fails');
+    await app.call('connect.signOut',{agent:'gemini'});await app.call('connect.start',{agent:'gemini'});await app.state('gemini','connected');assert.equal(opened().length,4,'another Google account is chosen in the browser');
     for(const agent of ids){await app.call('connect.signOut',{agent});await app.state(agent,'disconnected');}
     console.log('ok: accounts survive a restart and can be signed out');
     await app.close();

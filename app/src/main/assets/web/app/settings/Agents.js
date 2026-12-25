@@ -36,11 +36,22 @@ function Accounts({accounts}) {
     <button type="button" class="account" role="radio" aria-checked=${String(!!a.active)} onClick=${() => a.active || act('connect.switch', {agent: 'codex', key: a.key})}><i/><span class="truncate">${a.email}</span><small>${a.plan}</small></button>
     ${!a.active && html`<${IconButton} icon="close" size="sm" label=${'Remove ' + a.email} onClick=${() => remove(a)}/>`}</li>`)}</ul>`;
 }
+/** Google decides per account which models its CLI lists, and the CLI refuses any other. */
+function NoNeon({agent}) {
+  const [busy, setBusy] = useState(false);
+  if (!agent.models?.length || agent.models.some(m => /neon/i.test(m.id))) return null;
+  const change = async () => {
+    if (!await ask({title: 'Use another Google account?', message: 'This account is signed out first. In your browser, choose the one with the paid plan. Your chats stay.', confirm: 'Continue'})) return;
+    setBusy(true); if (await act('connect.signOut', {agent: 'gemini'}) !== undefined) await act('connect.start', {agent: 'gemini'}); setBusy(false);
+  };
+  return html`<${Row} label="Gemini 4 Neon is missing" hint="Needs a paid Google AI Pro or Ultra plan. Have one? Try Update Gemini first."><${Button} size="sm" busy=${busy} onClick=${change}>Use another account<//><//>`;
+}
 function Connected({id}) {
   const agent = useStore(s => s.engine.agents[id]), now = useNow(true, 60e3), model = modelOf(agent), efforts = model?.efforts || [];
   return html`<div class="agent-body set-agent">
     ${id === 'codex' && html`<${Accounts} accounts=${agent.accounts || []}/>`}
     ${agent.models?.length > 0 && html`<${Row} label="Model"><${Select} label=${NAMES[id] + ' model'} value=${model?.id} options=${agent.models.map(m => ({value: m.id, label: m.label}))} onChange=${value => pickModel(agent, value)}/><//>`}
+    ${id === 'gemini' && html`<${NoNeon} agent=${agent}/>`}
     ${efforts.length > 0 && html`<${Row} label="Effort" hint="Higher thinks longer and uses more of your plan."><${Select} label=${NAMES[id] + ' effort'} value=${agent.effort} options=${efforts.map(e => ({value: e, label: effortName(e)}))} onChange=${effort => tune(agent, {effort})}/><//>`}
     ${model?.fast && html`<${Row} label="Fast mode" hint="Quicker answers, uses more of your plan."><${Switch} label=${NAMES[id] + ' fast mode'} checked=${agent.fast} onChange=${fast => tune(agent, {fast})}/><//>`}
     <${Usage} usage=${agent.usage} now=${now}/>${id === 'codex' && html`<${Credits} key=${agent.account}/>`}

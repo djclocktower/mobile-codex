@@ -17,6 +17,13 @@ check('agents: model, effort, accounts and signing out', {}, async ({page, calle
   await button('Gemini account').click(); await page.getByRole('menuitem', {name: 'Sign out'}).click(); await button('Sign out').click(); assert.deepEqual(await called('connect.signOut'), {agent: 'gemini'}); await button('Connect Gemini').waitFor();
   await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({state: 'detached'});
 });
+check('a missing Gemini 4 Neon is explained, and another Google account is one press away', {}, async ({page, called, button}) => {
+  await page.getByRole('button', {name: 'Agents and usage'}).click(); await page.getByText('Gemini 4 Neon is missing').waitFor();
+  await button('Use another account').click(); await button('Continue').click(); assert.deepEqual(await called('connect.signOut'), {agent: 'gemini'}); assert.deepEqual(await called('connect.start'), {agent: 'gemini'});
+});
+check('nothing is said about Neon where Google offers it', {before: () => addEventListener('DOMContentLoaded', () => { window.__mock.state.agents.gemini.models.push({id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', efforts: []}); })}, async ({page, button}) => {
+  await page.getByRole('button', {name: 'Agents and usage'}).click(); await button(/^Gemini model/).click(); await page.getByRole('menuitemradio', {name: 'Gemini 4 Neon (High)'}).waitFor(); assert.equal(await page.getByText('Neon is missing').count(), 0);
+});
 check('general: theme, text size, notifications, instructions for everyone', {}, async ({page, called, button}) => {
   await open(page, 'General'); await page.getByRole('radio', {name: 'Dark'}).click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await button('Text size: Normal').click(); await page.getByRole('menuitemradio', {name: 'Larger'}).click(); assert.deepEqual(await called('ui.textSize', 2), {percent: 130}); await button('Text size: Larger').waitFor();
