@@ -205,7 +205,6 @@ final class DesktopApp implements Engine.Ui {
                     });
                 }
                 default -> {
-                    if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) { respond(page, id, null, new IllegalStateException(t("This feature has been removed."))); return; }
                     if (action.startsWith("desktop.")) { respond(page, id, null, new IllegalArgumentException("Unknown action")); return; }
                     engine.handle(action, args, (value, error) -> respond(page, id, value, error));
                 }

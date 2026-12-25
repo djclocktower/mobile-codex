@@ -73,7 +73,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return true;
     }
     private WebView web;
-    private final ConsultationDispatch proConsultations = new ConsultationDispatch();
     private SafeWebViewLayout root;
     private boolean keyboardVisible;
     private String theme = "system";
@@ -97,21 +96,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private String pendingImageId;
     private String reconnectProjectKey = "", pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
     private final java.util.ArrayDeque<String> pendingUiEvents = new java.util.ArrayDeque<>();
-
-    /** Repeated native snapshots and callbacks refer to one web attempt. */
-    static final class ConsultationDispatch {
-        private final java.util.Set<String> seen = new java.util.HashSet<>();
-        private String active = "";
-        boolean begin(String operationId) {
-            if (operationId == null || operationId.isBlank() || !active.isBlank() || !seen.add(operationId)) return false;
-            active = operationId; return true;
-        }
-        boolean isActive(String operationId) { return !active.isBlank() && active.equals(operationId); }
-        boolean complete(String operationId) {
-            if (!isActive(operationId)) return false;
-            active = ""; return true;
-        }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle savedInstanceState) {
@@ -631,9 +615,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             } else service.connect(parameters, (result, error) -> respond(id, result, error));
                         } catch (Exception error) { respond(id, null, error); }
                     }); return;
-                }
-                if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) {
-                    respond(id, null, new IllegalStateException(t("This feature has been removed."))); return;
                 }
                 if (action.equals("attachments.recover")) {
                     String saved = getSharedPreferences("attachment-result", 0).getString("pending", "");

@@ -153,7 +153,7 @@ final class Chats {
         if (draft.optJSONArray("members").length() == 0) throw new IOException(t("Connect an agent first."));
         return obj("id", "local-" + UUID.randomUUID(), "sessionVersion", 2, "codexThreadId", "", "title", line.length() > 60 ? line.substring(0, 60) + "…" : line,
             "workspaceKey", key, "workspace", key.isEmpty() ? "" : engine.documents.workspace().optString("name"), "members", draft.opt("members"), "lead", draft.opt("lead"), "access", draft.opt("access"),
-            "messages", new JSONArray(), "createdAt", System.currentTimeMillis(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1);
+            "messages", new JSONArray(), "createdAt", System.currentTimeMillis(), "imageHistoryVersion", 1, "phoneToolsVersion", 1);
     }
     private static List<String> strings(JSONArray values) {
         List<String> out = new ArrayList<>();

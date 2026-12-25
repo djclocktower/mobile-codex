@@ -393,21 +393,6 @@ public class EngineOfflineSessionTest {
         assertEquals(original, dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions-before-general-workspace-v1.json").toPath()));
         engine.io.shutdownNow();
     }
-    @Test public void inputUsesVerifiedUserInputShapesForSkillMentionAndAttachment() throws Exception {
-        Engine engine = new Engine(context);
-        JSONObject attachment = engine.attachments.store(new java.io.ByteArrayInputStream("code".getBytes(StandardCharsets.UTF_8)), "note.txt", "text/plain");
-        Method method = Engine.class.getDeclaredMethod("input", String.class, JSONArray.class, JSONArray.class, JSONArray.class);
-        method.setAccessible(true);
-        JSONArray input = (JSONArray) method.invoke(engine, "inspect this", array(attachment.getString("id")),
-            array(obj("name", "review", "path", "/skills/review/SKILL.md")), array(obj("name", "Calendar", "path", "app://calendar")));
-        assertEquals("text", input.getJSONObject(0).getString("type"));
-        assertEquals(0, input.getJSONObject(0).getJSONArray("text_elements").length());
-        assertEquals("skill", input.getJSONObject(1).getString("type"));
-        assertEquals("mention", input.getJSONObject(2).getString("type"));
-        assertEquals("text", input.getJSONObject(3).getString("type"));
-        assertTrue(input.getJSONObject(3).getString("text").contains("\"path\":"));
-        engine.io.shutdownNow();
-    }
     @Test public void attachmentOnlyTurnUsesProtocolInputsAndAFailedTurnSaysWhy() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
         JSONObject image = engine.attachments.store(new java.io.ByteArrayInputStream(png()), "picture.png", "image/png");
@@ -458,20 +443,6 @@ public class EngineOfflineSessionTest {
         assertTrue(answer.getString("error"), answer.getString("error").contains("Could not reach Codex"));
         assertEquals(2, handle(failed, "state", obj()).getJSONArray("threads").length());
         failed.io.shutdownNow();
-    }
-    @Test public void retiredProRequestsCannotCreateSessionsOrReachCodex() throws Exception {
-        Engine engine = new Engine(context);
-        engine.setTestTransport((method, params) -> { throw new AssertionError("Retired Pro reached " + method); });
-        JSONObject before = handle(engine, "state", obj());
-        try {
-            handle(engine, "chat.pro.prepare", obj("text", "review this", "model", ProContextBuilder.MODEL_ID));
-            fail("Removed feature must reject");
-        } catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("This feature has been removed")); }
-        JSONObject after = handle(engine, "state", obj());
-        assertEquals(before.getJSONArray("threads").toString(), after.getJSONArray("threads").toString());
-        assertTrue(before.isNull("thread")); assertTrue(after.isNull("thread"));
-        assertFalse(after.getBoolean("proBusy"));
-        engine.io.shutdownNow();
     }
     @Test public void exactRequestedModelIsVisibleInThreadInstructionsAndUpdatesOnChange() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
@@ -699,14 +670,7 @@ public class EngineOfflineSessionTest {
         try { handle(engine, "chat.history", obj("beforeId", beforeId)); fail("stale cursor must fail"); }
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("no longer valid")); }
     }
-    @Test public void newUserMessagesReceiveTimestampsWithoutChangingLegacyMessages() throws Exception {
-        Engine engine = new Engine(context);
-        Method userMessage = Engine.class.getDeclaredMethod("userMessage", String.class, JSONArray.class, JSONArray.class, JSONArray.class);
-        userMessage.setAccessible(true);
-        JSONObject fresh = (JSONObject) userMessage.invoke(engine, "new", null, null, null);
-        assertTrue(fresh.has("createdAt")); assertTrue(fresh.getLong("createdAt") > 0);
-        engine.io.shutdownNow();
-
+    @Test public void messagesFromBeforeTimestampsStayAsTheyAre() throws Exception {
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
             obj("id", "legacy", "title", "Legacy", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "old", "role", "user", "text", "old")))).toString());
         Engine legacy = new Engine(context); JSONObject state = open(legacy, "legacy");

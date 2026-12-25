@@ -84,7 +84,7 @@ public class DesktopServerTest {
         assertEquals("image/svg+xml", open("GET", "/icon.svg", cookie).getContentType());
         assertEquals("font/woff2", open("GET", "/fonts/jetbrains-mono.woff2", cookie).getContentType());
         assertEquals(200, open("GET", "/desktop/shim.js", cookie).getResponseCode());
-        assertEquals(404, open("GET", "/..%2Fpro-consult-mcp.py", cookie).getResponseCode());
+        assertEquals(404, open("GET", "/..%2Frooms%2Fservice.cjs", cookie).getResponseCode());
         assertEquals(404, open("GET", "/../rooms/service.cjs", cookie).getResponseCode());
         assertEquals(404, open("GET", "/download/not-a-ticket", cookie).getResponseCode());
         assertEquals(404, open("GET", "/images/" + "a".repeat(64), cookie).getResponseCode());

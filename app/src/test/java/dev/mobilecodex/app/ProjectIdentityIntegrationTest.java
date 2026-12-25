@@ -135,57 +135,34 @@ public class ProjectIdentityIntegrationTest {
         assertThrows(ExecutionException.class, () -> call("projects.prefer", obj("key", "b")));
         assertEquals(before, context.getSharedPreferences("projects", 0).getString("registry", ""));
     }
-    @Test public void inactiveProOperationBlocksIdentityMutationsAndDelayedFolderBinding() throws Exception {
-        seed(); engine = new Engine(context);
-        String before = context.getSharedPreferences("projects", 0).getString("registry", "");
-        java.lang.reflect.Field field = Engine.class.getDeclaredField("sessions"); field.setAccessible(true);
-        JSONArray sessions = (JSONArray) field.get(engine);
-        sessions.put(obj("id", "inactive-pro", "workspaceKey", "b", "messages", array(),
-            "proOperation", obj("id", "op", "messageId", "pending")));
-        assertThrows(ExecutionException.class, () -> call("projects.merge", obj("sourceKey", "a", "targetKey", "b")));
-        assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "b")));
-        assertThrows(ExecutionException.class, () -> call("projects.create", obj("name", "Pending")));
-        assertThrows(ExecutionException.class, () -> call("projects.prefer", obj("key", "b")));
-        java.io.IOException picker = assertThrows(java.io.IOException.class,
-            () -> engine.selectProjectFolder(android.net.Uri.parse("content://provider/tree/rebind"), "b"));
-        assertTrue(picker.getMessage().contains("Stop the current task first"));
-        assertEquals(before, context.getSharedPreferences("projects", 0).getString("registry", ""));
-    }
-    @Test public void unrelatedRemovalPreservesActiveCodexAndProWork() throws Exception {
-        for (boolean pro : new boolean[]{false, true}) {
-            seed();
-            Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
-                obj("id", "a-chat", "workspaceKey", "a", "messages", array()),
-                obj("id", "b-chat", "workspaceKey", "b", "messages", array())).toString());
-            engine = new Engine(context);
-            open("a-chat");
-            java.lang.reflect.Field sessionField = Engine.class.getDeclaredField("sessions"); sessionField.setAccessible(true);
-            JSONArray values = (JSONArray) sessionField.get(engine);
-            if (pro) values.getJSONObject(0).put("proOperation", obj("id", "op", "messageId", "pending"));
-            else {
-                java.lang.reflect.Field turnField = Engine.class.getDeclaredField("runningTurns"); turnField.setAccessible(true);
-                @SuppressWarnings("unchecked") java.util.Map<String, String> turns = (java.util.Map<String, String>) turnField.get(engine);
-                turns.put("a-chat", "turn-a");
-                open("a-chat");
-            }
-            java.lang.reflect.Field remote = Engine.class.getDeclaredField("serverThreadId"); remote.setAccessible(true); remote.set(engine, "remote-a");
-            assertEquals(1, call("projects.remove", obj("key", "b")).getInt("movedChats"));
-            JSONObject snapshot = call("state", obj());
-            assertEquals("a-chat", snapshot.getString("threadId"));
-            assertEquals("a", snapshot.getJSONObject("workspace").getString("key"));
-            assertTrue(snapshot.getBoolean(pro ? "proBusy" : "busy"));
-            assertEquals("remote-a", remote.get(engine));
-            call("chat.rename", obj("id", "b-chat", "title", "renamed B"));
-            call("chat.delete", obj("id", "b-chat"));
-            assertEquals(1, call("state", obj()).getJSONArray("threads").length());
-            assertThrows(ExecutionException.class, () -> call("chat.delete", obj("id", "a-chat")));
-            assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
-            // Protection must follow A even after the user switches away from it.
-            call("projects.select", obj("key", ""));
-            assertThrows(ExecutionException.class, () -> call("chat.delete", obj("id", "a-chat")));
-            assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
-            engine.io.shutdownNow();
-        }
+    @Test public void unrelatedRemovalPreservesActiveWork() throws Exception {
+        seed();
+        Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+            obj("id", "a-chat", "workspaceKey", "a", "messages", array()),
+            obj("id", "b-chat", "workspaceKey", "b", "messages", array())).toString());
+        engine = new Engine(context);
+        open("a-chat");
+        java.lang.reflect.Field turnField = Engine.class.getDeclaredField("runningTurns"); turnField.setAccessible(true);
+        @SuppressWarnings("unchecked") java.util.Map<String, String> turns = (java.util.Map<String, String>) turnField.get(engine);
+        turns.put("a-chat", "turn-a");
+        open("a-chat");
+        java.lang.reflect.Field remote = Engine.class.getDeclaredField("serverThreadId"); remote.setAccessible(true); remote.set(engine, "remote-a");
+        assertEquals(1, call("projects.remove", obj("key", "b")).getInt("movedChats"));
+        JSONObject snapshot = call("state", obj());
+        assertEquals("a-chat", snapshot.getString("threadId"));
+        assertEquals("a", snapshot.getJSONObject("workspace").getString("key"));
+        assertTrue(snapshot.getBoolean("busy"));
+        assertEquals("remote-a", remote.get(engine));
+        call("chat.rename", obj("id", "b-chat", "title", "renamed B"));
+        call("chat.delete", obj("id", "b-chat"));
+        assertEquals(1, call("state", obj()).getJSONArray("threads").length());
+        assertThrows(ExecutionException.class, () -> call("chat.delete", obj("id", "a-chat")));
+        assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
+        // Protection must follow A even after the user switches away from it.
+        call("projects.select", obj("key", ""));
+        assertThrows(ExecutionException.class, () -> call("chat.delete", obj("id", "a-chat")));
+        assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
+        engine.io.shutdownNow();
     }
     @Test public void removingOneMergedBindingMovesOnlyItsChatsAndPreservesEveryOtherField() throws Exception {
         seed();

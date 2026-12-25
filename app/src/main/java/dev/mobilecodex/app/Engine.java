@@ -82,37 +82,6 @@ public final class Engine {
     /** Turn ids are scoped to their server thread. The UI may move to another
      * conversation while an earlier thread continues in the same app-server. */
     final Map<String, String> runningTurns = new HashMap<>();
-    private final Map<String, ConsultGrant> consultGrants = new HashMap<>();
-    private volatile PendingConsultation pendingConsultation;
-    private boolean consultMcpReady;
-    private String consultMcpThread = "";
-    private String consultMcpError = "";
-    private final Set<String> consultMcpThreads = new HashSet<>();
-    private ProConsultMcp consultMcp;
-    private static final class ConsultGrant {
-        final String token = UUID.randomUUID().toString();
-        final String workspaceKey;
-        String turnId;
-        boolean consumed;
-        ConsultGrant(String turnId, String workspaceKey) { this.turnId = turnId; this.workspaceKey = workspaceKey; }
-    }
-    private interface ConsultResponder { void respond(JSONObject result) throws IOException; }
-    private static final class PendingConsultation {
-        final RpcClient connection;
-        final Object requestId;
-        final String operationId, localThread, remoteThread, turnId, messageId, grantToken;
-        final JSONObject prepared;
-        final ConsultResponder responder;
-        ScheduledFuture<?> timeout;
-        PendingConsultation(RpcClient connection, Object requestId, String operationId, String localThread,
-                String remoteThread, String turnId, String messageId, String grantToken, JSONObject prepared, ConsultResponder responder) {
-            this.connection = connection; this.requestId = requestId; this.operationId = operationId;
-            this.localThread = localThread; this.remoteThread = remoteThread; this.turnId = turnId;
-            this.messageId = messageId; this.prepared = prepared;
-            this.grantToken = grantToken;
-            this.responder = responder;
-        }
-    }
     private String toolRequestThread = "";
     private String permissionMode, approvalMode;
     private boolean fullTeamAccess;
@@ -245,7 +214,6 @@ public final class Engine {
             if (this.ui == ui) { promoteWidgetRuntime(); linuxCodex.check(); }
             else if (this.ui == null && observers.isEmpty()) releaseWidgetRuntime();
             publish();
-            if (pendingConsultation != null) ui.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared));
         });
     }
     public void detach(Ui ui) { if (this.ui == ui) this.ui = null; }
@@ -292,7 +260,7 @@ public final class Engine {
             publish(); throw error;
         } finally { lastAccountCheckElapsed = SystemClock.elapsedRealtime(); }
     }
-    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); if (pendingConsultation != null) observer.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared)); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
+    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
     public void unobserve(Ui observer) { observers.remove(observer); }
     void setTestTransport(TestTransport value) { testTransport = value; }
     void setTestAgentTransport(TestAgentTransport value) { testAgentTransport = value; }
@@ -315,7 +283,7 @@ public final class Engine {
             "authState", authState, "authError", t(authError),
             "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
             "threadId", threadId, "turnId", turnId, "live", obj("key", liveKey, "threadId", liveLocal,
-                "model", liveConfiguredModel, "reroutedModel", liveReroutedModel), "proBusy", (pendingConsultation != null && pendingConsultation.localThread.equals(threadId)) || (active != null && active.optJSONObject("proOperation") != null),
+                "model", liveConfiguredModel, "reroutedModel", liveReroutedModel),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders), "localModels", providerSettings.localProfiles(),
             "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
@@ -431,11 +399,6 @@ public final class Engine {
     private void restoreSessionProjects() {
         boolean changed = false, generalized = false;
         String original = sessions.toString();
-        JSONObject proJournal = null;
-        try {
-            String saved = context.getSharedPreferences("pro-web-operation", 0).getString("value", "");
-            if (!saved.isBlank()) proJournal = new JSONObject(saved);
-        } catch (Exception ignored) { }
         for (int i = 0; i < sessions.length(); i++) {
             try {
                 JSONObject session = sessions.optJSONObject(i); if (session == null) continue;
@@ -464,31 +427,6 @@ public final class Engine {
                     session.put("workspace", ""); changed = true; generalized = true;
                 }
                 if (!session.has("messages") || session.optJSONArray("messages") == null) { session.put("messages", new JSONArray()); changed = true; }
-                JSONArray restoredMessages = session.getJSONArray("messages");
-                for (int m = 0; m < restoredMessages.length(); m++) {
-                    JSONObject message = restoredMessages.optJSONObject(m);
-                    if (message != null && "proConsultation".equals(message.optString("kind")) && "pending".equals(message.optString("status"))) {
-                        message.put("status", "failed").put("text", t("The app closed before the Pro consultation result could be delivered to the original Codex task. It will not be resent automatically."));
-                        changed = true;
-                    }
-                }
-                JSONObject interruptedPro = session.optJSONObject("proOperation");
-                if (interruptedPro != null) {
-                    if (proJournal != null && session.optString("id").equals(proJournal.optString("threadId"))
-                            && interruptedPro.optString("id").equals(proJournal.optString("operationId"))) {
-                        String recoveredConversation = boundedRemoteId(proJournal.optString("chatConversationId"));
-                        String recoveredProject = boundedProjectPath(proJournal.optString("chatProjectPath"));
-                        if (!recoveredConversation.isBlank()) session.put("chatConversationId", recoveredConversation);
-                        if (!recoveredProject.isBlank()) session.put("chatProjectPath", recoveredProject);
-                        String effectiveProject = recoveredProject.isBlank() ? session.optString("chatProjectPath") : recoveredProject;
-                        String recoveredPath = boundedConversationPath(proJournal.optString("chatConversationPath"), recoveredConversation, effectiveProject);
-                        if (!recoveredPath.isBlank()) session.put("chatConversationPath", recoveredPath);
-                    }
-                    JSONObject message = messageIn(session, interruptedPro.optString("messageId"));
-                    if (message != null && "sending".equals(message.optString("status"))) message.put("status", "uncertain")
-                        .put("error", t("The app closed before it could verify delivery. Check the ChatGPT web conversation before resending."));
-                    session.remove("proOperation"); changed = true;
-                }
             } catch (Exception ignored) { }
         }
         if (changed) {
@@ -535,7 +473,7 @@ public final class Engine {
         return moved;
     }
     public void updatesChanged(JSONObject data) { event("updates.changed", data); }
-    public boolean canInstallUpdate() { return liveRemote.isBlank() && (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !hasProOperations() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
+    public boolean canInstallUpdate() { return liveRemote.isBlank() && (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
     public void voiceInputChanged() { event("voice.changed", obj()); }
     void liveAudioChanged(JSONObject state) { event("live.audio", state); }
     private JSONObject startLive(JSONObject args) throws Exception {
@@ -979,7 +917,7 @@ public final class Engine {
             JSONObject question = obj("role", "user", "text", text, "id", UUID.randomUUID().toString(), "createdAt", System.currentTimeMillis());
             active = obj("id", local, "sessionVersion", 2, "codexThreadId", remote, "title", titleFor(text, null), "workspace", sessionWorkspaceName(),
                 "workspaceKey", documents.key(), "model", actualModel, "effort", effort, "messages", array(question), "signedHostTask", true,
-                "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1);
+                "imageHistoryVersion", 1, "phoneToolsVersion", 1);
             threadId = local; serverThreadId = remote; sessions.put(active);
             if (turn != null && !turn.optString("id").isBlank()) runningTurns.put(local, turn.optString("id"));
             syncCurrentTurn(); persist(); publish();
@@ -1039,9 +977,6 @@ public final class Engine {
             catch(Exception error){reply.complete(null,error);return;}
             bridgeRequest(action, args, reply);
             return;
-        }
-        if (action.startsWith("chat.pro.")) {
-            reply.complete(null, new IOException(t("This feature has been removed."))); return;
         }
         // Never queue consent revocation behind a slow engine/tool operation.
         if (Set.of("phone.stop", "chat.stop", "runtime.stop", "auth.logout").contains(action)) PhoneUseService.stopControl();
@@ -1278,10 +1213,6 @@ public final class Engine {
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
-                    case "chat.pro.prepare" -> reply.complete(preparePro(args), null);
-                    case "chat.pro.complete" -> reply.complete(completePro(args), null);
-                    case "chat.pro.fail" -> reply.complete(failPro(args), null);
-                    case "chat.pro.consult.complete" -> reply.complete(completeConsultation(args), null);
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
                     case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
@@ -1346,23 +1277,10 @@ public final class Engine {
     }
     void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
-    private boolean hasProOperations() {
-        if (pendingConsultation != null) return true;
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.optJSONObject(i);
-            if (session != null && session.optJSONObject("proOperation") != null) return true;
-        }
-        return false;
-    }
     private void ensureSessionIdle(String id) throws IOException {
         if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
-        JSONObject target = session(id);
         if (runningTurns.containsKey(id) || turns.busy(id))
             throw new IOException(t("Stop the current task in this conversation first."));
-        if (target != null && target.optJSONObject("proOperation") != null)
-            throw new IOException(t("Stop the conversation waiting for GPT-6-Pro before continuing."));
-        if (pendingConsultation != null && pendingConsultation.localThread.equals(id))
-            throw new IOException(t("Stop the conversation waiting for a Pro consultation before continuing."));
     }
     private void ensureProjectIdle(String key) throws IOException {
         if(turns.working(key))throw new IOException(t("Stop the agent answering in this project first."));
@@ -1375,7 +1293,7 @@ public final class Engine {
     private void ensureEngineIdle() throws IOException {
         if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("End the voice conversation first."));
         if (!roomLeases.isEmpty()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
-        if (!turns.idle() || hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
+        if (!turns.idle() || hasRunningTurns()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
     }
     private void ensureRuntimeSettingsIdle() throws IOException {
         ensureEngineIdle();
@@ -1399,8 +1317,6 @@ public final class Engine {
     private void clearRunningState() {
         clearLive("runtimeStopped");
         turns.codexGone("");
-        if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex disconnected before the Pro consultation could finish."), null);
-        consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         // The transport is gone before the turn's own completion was observed: keep that ambiguity.
         finishDelegatedTask("uncertain", "runtime_stopped", "", "");
         runningTurns.clear();
@@ -1452,8 +1368,7 @@ public final class Engine {
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
-                    && !loginInProgress && !hasRunningTurns()  && liveRemote.isBlank()
-                    && !hasProOperations()) {
+                    && !loginInProgress && !hasRunningTurns() && liveRemote.isBlank()) {
                 stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
@@ -1598,7 +1513,6 @@ public final class Engine {
         PhoneUseService.stopControl(); disableDelegation();
         widgetProcess = null; process = null; rpc = null;
         ready = false; turns.codexGone("Codex stopped unexpectedly. Try again."); clearRunningState(); serverThreadId = "";
-        if (consultMcp != null) consultMcp.close(); consultMcp = null;
         String detail = error == null ? t("Codex disconnected.") : error.getMessage();
         String diagnosis = stderrTail.diagnosis();
         status = t("The execution engine disconnected") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ". " + detail
@@ -1783,8 +1697,6 @@ public final class Engine {
         }
     }
     String resolvedModel(String requested) {
-        if (ProContextBuilder.MODEL_ID.equals(requested))
-            throw new IllegalArgumentException(t("The GPT-6-Pro web model cannot be used in Codex requests."));
         if (requested != null && !requested.isBlank()) return requested;
         for (int i = 0; i < models.length(); i++) {
             JSONObject model = models.optJSONObject(i);
@@ -1892,68 +1804,6 @@ public final class Engine {
             "sandbox", openLimits().opt("sandbox"), "approvalPolicy", openLimits().opt("approvalPolicy"), "approvalsReviewer", approvalsReviewer(), "developerInstructions", workspaceInstructions(resolvedModel(model))));
         serverThreadId = remoteId;
         restoreImageHistory(active);
-        refreshConsultMcpAvailability(remoteId);
-    }
-    private void refreshConsultMcpAvailability(String remoteId) {
-        if (consultMcp == null || testTransport != null) return;
-        consultMcpThread = remoteId;
-        if (consultMcpThreads.contains(remoteId)) { consultMcpReady = true; consultMcpError = ""; return; }
-        consultMcpReady = false;
-        long deadline = SystemClock.elapsedRealtime() + 20000;
-        // The stdio MCP server starts asynchronously after thread/resume; retry while it comes up.
-        for (int attempt = 0; attempt < 4; attempt++) {
-            if (attempt > 0) {
-                if (deadline - SystemClock.elapsedRealtime() < 1500) break;
-                SystemClock.sleep(1500);
-            }
-            try {
-                String result = findConsultMcpTool(remoteId, deadline);
-                if (result.isEmpty()) { consultMcpThreads.add(remoteId); consultMcpReady = true; consultMcpError = ""; return; }
-                consultMcpError = result;
-            } catch (Exception error) {
-                consultMcpError = t("Could not check the Pro consultation tool: ") + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
-            }
-        }
-    }
-    /** @return an empty string when consult_pro is listed, otherwise the reason it is unavailable. */
-    private String findConsultMcpTool(String remoteId, long deadline) throws Exception {
-        String cursor = "", reason = "The Pro consultation MCP server (mobile_codex_pro) did not start.";
-        for (int page = 0; page < 20; page++) {
-            long remaining = deadline - SystemClock.elapsedRealtime();
-            if (remaining <= 0) break;
-            JSONObject params = obj("detail", "toolsAndAuthOnly", "limit", 100);
-            if (!remoteId.isBlank()) params.put("threadId", remoteId);
-            if (!cursor.isBlank()) params.put("cursor", cursor);
-            JSONObject response = call("mcpServerStatus/list", params, Math.max(1, (int) ((remaining + 999) / 1000)));
-            JSONArray data = response.optJSONArray("data");
-            if (data != null) for (int i = 0; i < data.length(); i++) {
-                JSONObject server = data.optJSONObject(i);
-                if (server == null || !"mobile_codex_pro".equals(server.optString("name"))) continue;
-                if (hasConsultTool(server.opt("tools"))) return "";
-                String toolsError = server.optString("toolsError", server.optString("error"));
-                reason = toolsError.isBlank() ? t("The Pro consultation MCP server has no consult_pro tool.") : t("Pro consultation MCP server error: ") + toolsError;
-            }
-            String next = response.optString("nextCursor");
-            if (next.isBlank() || next.equals(cursor) || "null".equals(next)) break;
-            cursor = next;
-        }
-        return reason;
-    }
-    /** Tool maps may be keyed by plain or server-qualified names; arrays carry a name field. */
-    static boolean hasConsultTool(Object tools) {
-        if (tools instanceof JSONObject map) {
-            for (java.util.Iterator<String> keys = map.keys(); keys.hasNext(); ) if (isConsultToolName(keys.next())) return true;
-        } else if (tools instanceof JSONArray list) {
-            for (int i = 0; i < list.length(); i++) {
-                Object item = list.opt(i);
-                String name = item instanceof JSONObject tool ? tool.optString("name") : String.valueOf(item);
-                if (isConsultToolName(name)) return true;
-            }
-        }
-        return false;
-    }
-    private static boolean isConsultToolName(String name) {
-        return "consult_pro".equals(name) || name.endsWith("__consult_pro") || name.endsWith(".consult_pro") || name.endsWith("/consult_pro");
     }
     /** Old local records predate persisted image IDs; only recover them after a server resume. */
     void restoreImageHistory(JSONObject chat) {
@@ -1976,30 +1826,6 @@ public final class Engine {
             chat.put("imageHistoryVersion", 1); persist(); publish();
         } catch (Exception e) {
             event("notice", obj("message", t("Could not load previous images: ") + unwrap(e).getMessage(), "tone", "error"));
-        }
-    }
-    private JSONArray input(String text, JSONArray attachmentIds, JSONArray skills, JSONArray mentions) throws Exception {
-        JSONArray result = new JSONArray();
-        if (!text.isBlank()) result.put(obj("type", "text", "text", text, "text_elements", new JSONArray()));
-        addSkills(result, skills);
-        addMentions(result, mentions);
-        JSONArray attachmentsInput = attachments.inputs(attachmentIds);
-        for (int i = 0; i < attachmentsInput.length(); i++) {
-            JSONObject value = attachmentsInput.getJSONObject(i);
-            if ("text".equals(value.optString("type")) && !value.has("text_elements")) value.put("text_elements", new JSONArray());
-            result.put(value);
-        }
-        return result;
-    }
-    private void addSkills(JSONArray result, JSONArray skills) throws Exception {
-        if (skills == null) return;
-        if (skills.length() > 32) throw new IOException(t("You can add up to 32 skills per message."));
-        HashSet<String> seen = new HashSet<>();
-        for (int i = 0; i < skills.length(); i++) {
-            JSONObject value = skills.optJSONObject(i); if (value == null) throw new IOException(t("Invalid skill information."));
-            String name = value.optString("name"), path = value.optString("path");
-            if (name.isBlank() || path.isBlank() || !seen.add(path)) throw new IOException(t("Invalid skill information."));
-            result.put(obj("type", "skill", "name", name, "path", path));
         }
     }
     void addMentions(JSONArray result, JSONArray mentions) throws Exception {
@@ -2037,21 +1863,6 @@ public final class Engine {
     }
     private String sessionWorkspaceName() {
         return documents.key().isBlank() ? "" : documents.workspace().optString("name");
-    }
-    private JSONObject userMessage(String text, JSONArray attachmentIds, JSONArray skills, JSONArray mentions) throws Exception {
-        JSONObject message = obj("role", "user", "text", text, "id", UUID.randomUUID().toString(), "createdAt", System.currentTimeMillis());
-        if (skills != null && skills.length() > 0) message.put("skills", new JSONArray(skills.toString()));
-        if (mentions != null && mentions.length() > 0) message.put("mentions", new JSONArray(mentions.toString()));
-        if (attachmentIds != null && attachmentIds.length() > 0) {
-            JSONArray stored = new JSONArray();
-            HashSet<String> seen = new HashSet<>();
-            for (int i = 0; i < attachmentIds.length(); i++) {
-                String id = attachmentIds.getString(i);
-                if (seen.add(id)) stored.put(attachments.get(id));
-            }
-            message.put("attachments", stored);
-        }
-        return message;
     }
     private void requireScope(JSONObject args) throws IOException {
         if (!args.has("workspaceKey") || !args.optString("workspaceKey").equals(documents.key())) throw new IOException(t("The project changed. Open it again."));
@@ -2094,285 +1905,6 @@ public final class Engine {
         // are independent bindings, and removing either from the UI is non-destructive.
         documents.selectProject(destination);clearActive();publish();
         return result.put("workspaceKey",destination);
-    }
-    private String proGitDiff() {
-        try {
-            File directory = documents.directDirectory();
-            if (directory == null || !new File(directory, ".git").exists()) return "";
-            return new String(git(directory, List.of("diff", "--no-ext-diff", "--unified=3", "--", ".")), StandardCharsets.UTF_8);
-        } catch (Exception ignored) { return ""; }
-    }
-    /** Authenticated MCP clients pass an opaque per-request grant; they never choose the target conversation. */
-    void consultPro(String requestToken, String prompt, Reply reply) {
-        io.execute(() -> {
-            try {
-                String local = ""; ConsultGrant grant = null;
-                for (Map.Entry<String, ConsultGrant> entry : consultGrants.entrySet()) {
-                    if (entry.getValue().token.equals(requestToken)) { local = entry.getKey(); grant = entry.getValue(); break; }
-                }
-                if (grant == null) throw new IOException(t("This request is not authorized to start a Pro consultation."));
-                if (!ready || rpc == null || rpc.isClosed()) throw new IOException(t("Codex disconnected."));
-                JSONObject target = session(local);
-                if (target == null) throw new IOException(t("Could not find the task for this conversation."));
-                RpcClient connection = rpc;
-                beginConsultation(connection, requestToken, local, codexThreadId(target), grant.turnId, prompt,
-                    result -> reply.complete(result, null));
-            } catch (Exception error) { reply.complete(ToolCatalog.result(false, unwrap(error).getMessage()), null); }
-        });
-    }
-    void cancelProConsultation(String requestToken) {
-        io.execute(() -> {
-            PendingConsultation pending = pendingConsultation;
-            if (pending != null && pending.grantToken.equals(requestToken))
-                finishConsultation(pending, "cancelled", t("The Pro consultation connection was canceled."), null);
-        });
-    }
-    private void beginConsultation(RpcClient connection, Object requestId, String localThread, String remoteThread,
-            String requestTurn, String prompt, ConsultResponder responder) throws Exception {
-        if (connection == null || connection.isClosed()) throw new IOException(t("Codex disconnected."));
-        if (prompt == null || prompt.isBlank() || prompt.length() > 50000)
-            throw new IOException(t("Enter 1 to 50,000 characters for the Pro consultation."));
-        ConsultGrant grant = consultGrants.get(localThread);
-        String running = runningTurns.get(localThread);
-        if (grant == null || grant.consumed || requestTurn == null || requestTurn.isBlank()
-                || !requestTurn.equals(running) || (!grant.turnId.isBlank() && !grant.turnId.equals(requestTurn)))
-            throw new IOException(t("This request's Pro consultation permission is missing or has already been used."));
-        JSONObject target = session(localThread);
-        if (target == null || target.optBoolean("deletionPending") || !remoteThread.equals(codexThreadId(target))
-                || !grant.workspaceKey.equals(target.optString("workspaceKey")))
-            throw new IOException(t("Could not find the task for this conversation."));
-        grant.turnId = requestTurn; grant.consumed = true;
-        if (hasProOperations()) throw new IOException(t("Another Pro consultation is in progress. This request will not be sent again automatically."));
-        String operationId = UUID.randomUUID().toString(), messageId = UUID.randomUUID().toString();
-        JSONObject prepared = ProContextBuilder.buildConsultation(prompt);
-        String consultProject = target.optString("proConsultProjectPath");
-        if (consultProject.isBlank()) consultProject = target.optString("chatProjectPath");
-        prepared.put("operationId", operationId).put("threadId", localThread).put("turnId", requestTurn)
-            .put("chatConversationId", target.optString("proConsultConversationId"))
-            .put("chatConversationPath", target.optString("proConsultConversationPath"))
-            .put("chatProjectPath", consultProject);
-        JSONArray replacement = new JSONArray(sessions.toString());
-        JSONObject staged = sessionIn(replacement, localThread);
-        staged.getJSONArray("messages").put(obj("id", messageId, "role", "assistant", "kind", "proConsultation",
-            "backend", "chatgpt-web", "source", "ChatGPT Pro", "text", t("Consulting ChatGPT Pro."),
-            "prompt", prompt, "status", "pending", "operationId", operationId, "callId", String.valueOf(requestId), "createdAt", System.currentTimeMillis()));
-        persistSessions(replacement); replaceSessions(replacement);
-        PendingConsultation pending = new PendingConsultation(connection, requestId, operationId, localThread,
-            remoteThread, requestTurn, messageId, grant.token, prepared, responder);
-        pendingConsultation = pending;
-        pending.timeout = timer.schedule(() -> io.execute(() ->
-            finishConsultation(pending, "timeout", t("The Pro consultation timed out. It will not be resent automatically."), null)), 640, TimeUnit.SECONDS);
-        publish(); event("pro.consult", (JSONObject) uiJsonCopy(prepared));
-    }
-    private JSONObject completeConsultation(JSONObject args) throws Exception {
-        PendingConsultation pending = pendingConsultation;
-        if (pending == null || !pending.operationId.equals(args.optString("operationId")) || !pending.localThread.equals(args.optString("threadId")))
-            return obj("ok", true, "stale", true);
-        String status = args.optString("status", "completed");
-        if (!Set.of("completed", "failed", "cancelled", "timeout").contains(status)) {
-            finishConsultation(pending, "failed", t("The Pro consultation returned an invalid response status."), null);
-            return obj("ok", true);
-        }
-        String text = "completed".equals(status) ? args.optString("reply") : args.optString("reason", t("The Pro consultation failed."));
-        if ("completed".equals(status) && (text.isBlank() || text.length() > 200000)) {
-            finishConsultation(pending, "failed", t("The Pro reply length is invalid."), null);
-            return obj("ok", true);
-        }
-        if (!"completed".equals(status)) text = text.isBlank() ? t("Could not complete the Pro consultation.") : text.substring(0, Math.min(1000, text.length()));
-        if (!pending.turnId.equals(runningTurns.get(pending.localThread)) || pending.connection.isClosed()) {
-            finishConsultation(pending, "failed", t("The original Codex task or connection ended before the Pro result could be delivered."), null);
-            return obj("ok", true, "stale", true);
-        }
-        finishConsultation(pending, status, text, args);
-        return obj("ok", true);
-    }
-    /** Clear the live waiter before any callback so cancellation and late web replies cannot answer twice. */
-    private void finishConsultation(PendingConsultation pending, String status, String text, JSONObject args) {
-        if (pending == null || pendingConsultation != pending) return;
-        pendingConsultation = null;
-        if (pending.timeout != null) pending.timeout.cancel(false);
-        JSONObject target = session(pending.localThread), message = target == null ? null : messageIn(target, pending.messageId);
-        if (message == null) { status = "failed"; text = t("Could not find the original Pro consultation conversation."); }
-        else {
-            try {
-                message.put("status", status).put("text", text);
-                if (args != null && "completed".equals(status)) {
-                    String remoteMessage = boundedRemoteId(args.optString("remoteMessageId"));
-                    String conversation = boundedRemoteId(args.optString("chatConversationId"));
-                    String project = boundedProjectPath(args.optString("chatProjectPath"));
-                    if (!remoteMessage.isBlank()) message.put("remoteMessageId", remoteMessage);
-                    if (!conversation.isBlank()) target.put("proConsultConversationId", conversation);
-                    if (!project.isBlank()) target.put("proConsultProjectPath", project);
-                    String effectiveProject = target.optString("proConsultProjectPath");
-                    if (effectiveProject.isBlank()) effectiveProject = target.optString("chatProjectPath");
-                    String path = boundedConversationPath(args.optString("chatConversationPath"), conversation, effectiveProject);
-                    if (!path.isBlank()) target.put("proConsultConversationPath", path);
-                }
-                persistSessions(sessions);
-            } catch (Exception error) {
-                status = "failed"; text = t("Could not save the Pro consultation result. It will not be resent automatically.");
-                try { message.put("status", status).put("text", text); } catch (Exception ignored) {}
-                error("sessions.save", obj("threadId", pending.localThread, "message", text));
-            }
-        }
-        try { pending.responder.respond(ToolCatalog.result("completed".equals(status), text)); }
-        catch (IOException error) {
-            status = "failed";
-            if (message != null) try {
-                message.put("status", "failed").put("deliveryStatus", "failed").put("error", t("Could not deliver the Pro result to the original Codex connection."));
-                persistSessions(sessions);
-            } catch (Exception ignored) {}
-        }
-        publish(); event("pro.consult.resolved", obj("operationId", pending.operationId, "threadId", pending.localThread, "status", status));
-    }
-    private JSONObject preparePro(JSONObject args) throws Exception {
-        requireChatScope(args);
-        if (!ProContextBuilder.MODEL_ID.equals(args.optString("model"))) throw new IOException(t("Invalid GPT-6-Pro model request."));
-        if (busy) throw new IOException(t("Stop the current Codex task first."));
-        if (hasProOperations()) throw new IOException(t("Waiting for a GPT-6-Pro reply."));
-        JSONArray skills = args.optJSONArray("skills");
-        if (skills != null && skills.length() > 0) throw new IOException(t("Skills are unavailable in GPT-6-Pro read-only mode."));
-        documents.requireWorkspaceAvailable();
-        String text = args.optString("text", "");
-        JSONObject contextBundle = new ProContextBuilder(documents, attachments, instructions).build(
-            text, args.optJSONArray("attachments"), args.optJSONArray("mentions"), active, proGitDiff());
-        String operationId = UUID.randomUUID().toString();
-        String localId = active == null ? "local-" + UUID.randomUUID() : threadId;
-        JSONArray replacement = new JSONArray(sessions.toString());
-        JSONObject target = null;
-        for (int i = 0; i < replacement.length(); i++) {
-            JSONObject value = replacement.optJSONObject(i);
-            if (value != null && localId.equals(value.optString("id"))) { target = value; break; }
-        }
-        if (target == null) {
-            target = obj("id", localId, "sessionVersion", 2, "title", titleFor(text, args.optJSONArray("attachments")),
-                "workspace", sessionWorkspaceName(), "workspaceKey", documents.key(),
-                "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "fastMode", false);
-            replacement.put(target);
-        }
-        JSONObject message = userMessage(text, args.optJSONArray("attachments"), null, args.optJSONArray("mentions"));
-        message.put("backend", "chatgpt-web").put("source", "ChatGPT Pro")
-            .put("requestedModel", ProContextBuilder.MODEL_ID).put("displayModel", ProContextBuilder.DISPLAY_MODEL)
-            .put("operationId", operationId).put("contextHash", contextBundle.getString("contextHash")).put("status", "sending");
-        target.getJSONArray("messages").put(message);
-        target.put("lastBackend", "chatgpt-web").put("proOperation", obj("id", operationId,
-            "messageId", message.getString("id"), "contextHash", contextBundle.getString("contextHash"),
-            "startedAt", System.currentTimeMillis()));
-        persistSessions(replacement);
-        replaceSessions(replacement);
-        threadId = localId; active = session(localId); syncCurrentTurn(); status = t("Pro is responding"); publish();
-        JSONObject result = new JSONObject(contextBundle.toString());
-        result.put("operationId", operationId).put("threadId", localId)
-            .put("requestedModel", ProContextBuilder.MODEL_ID).put("displayModel", ProContextBuilder.DISPLAY_MODEL)
-            .put("chatConversationId", active.optString("chatConversationId"))
-            .put("chatConversationPath", active.optString("chatConversationPath"))
-            .put("chatProjectPath", active.optString("chatProjectPath"));
-        return result;
-    }
-    private JSONObject completePro(JSONObject args) throws Exception {
-        String localId = args.getString("threadId"), operationId = args.getString("operationId");
-        String reply = args.optString("reply").trim();
-        if (reply.isEmpty() || reply.length() > 200_000) throw new IOException(t("The ChatGPT Pro reply length is invalid."));
-        JSONArray replacement = new JSONArray(sessions.toString());
-        JSONObject target = sessionIn(replacement, localId);
-        if (target == null) throw new IOException(t("Conversation not found."));
-        if (hasCompletedPro(target, operationId)) return obj("ok", true, "duplicate", true);
-        JSONObject operation = target.optJSONObject("proOperation");
-        if (operation == null || !operationId.equals(operation.optString("id"))) throw new IOException(t("The GPT-6-Pro task has changed."));
-        JSONObject user = messageIn(target, operation.optString("messageId"));
-        if (user == null || !operationId.equals(user.optString("operationId"))) throw new IOException(t("Could not find the user's GPT-6-Pro message."));
-        user.put("status", "completed");
-        JSONObject assistant = obj("id", UUID.randomUUID().toString(), "role", "assistant", "text", reply,
-            "backend", "chatgpt-web", "source", "ChatGPT Pro", "requestedModel", ProContextBuilder.MODEL_ID,
-            "displayModel", ProContextBuilder.DISPLAY_MODEL, "operationId", operationId,
-            "contextHash", user.optString("contextHash"), "status", "completed");
-        String remoteMessageId = boundedRemoteId(args.optString("remoteMessageId"));
-        if (!remoteMessageId.isBlank()) assistant.put("remoteMessageId", remoteMessageId);
-        String conversationId = boundedRemoteId(args.optString("chatConversationId"));
-        if (!conversationId.isBlank()) target.put("chatConversationId", conversationId);
-        String projectPath = boundedProjectPath(args.optString("chatProjectPath"));
-        if (!projectPath.isBlank()) target.put("chatProjectPath", projectPath);
-        String effectiveProject = projectPath.isBlank() ? target.optString("chatProjectPath") : projectPath;
-        String conversationPath = boundedConversationPath(args.optString("chatConversationPath"), conversationId, effectiveProject);
-        if (!conversationPath.isBlank()) target.put("chatConversationPath", conversationPath);
-        target.getJSONArray("messages").put(assistant); target.remove("proOperation");
-        persistSessions(replacement);
-        replaceSessions(replacement);
-        if (localId.equals(threadId)) { active = session(localId); status = ready ? t("Connected") : t("Ready to start"); }
-        publish();
-        taskNotification("completed", t("Reply complete"), t("ChatGPT Pro finished replying."), localId, "");
-        return obj("ok", true, "threadId", localId);
-    }
-    private JSONObject failPro(JSONObject args) throws Exception {
-        String localId = args.getString("threadId"), operationId = args.getString("operationId");
-        String resultStatus = args.optString("status", "failed");
-        if (!Set.of("not_sent", "uncertain", "failed").contains(resultStatus)) throw new IOException(t("Invalid GPT-6-Pro task status."));
-        JSONArray replacement = new JSONArray(sessions.toString());
-        JSONObject target = sessionIn(replacement, localId);
-        if (target == null) throw new IOException(t("Conversation not found."));
-        if (hasCompletedPro(target, operationId)) return obj("ok", true, "completed", true);
-        JSONObject operation = target.optJSONObject("proOperation");
-        if (operation == null || !operationId.equals(operation.optString("id"))) return obj("ok", true, "stale", true);
-        JSONObject user = messageIn(target, operation.optString("messageId"));
-        if (user != null) {
-            user.put("status", resultStatus);
-            String reason = args.optString("reason");
-            if (!reason.isBlank()) user.put("error", reason.substring(0, Math.min(1000, reason.length())));
-        }
-        String conversationId = boundedRemoteId(args.optString("chatConversationId"));
-        if (!conversationId.isBlank()) target.put("chatConversationId", conversationId);
-        String projectPath = boundedProjectPath(args.optString("chatProjectPath"));
-        if (!projectPath.isBlank()) target.put("chatProjectPath", projectPath);
-        String effectiveProject = projectPath.isBlank() ? target.optString("chatProjectPath") : projectPath;
-        String conversationPath = boundedConversationPath(args.optString("chatConversationPath"), conversationId, effectiveProject);
-        if (!conversationPath.isBlank()) target.put("chatConversationPath", conversationPath);
-        target.remove("proOperation");
-        persistSessions(replacement); replaceSessions(replacement);
-        if (localId.equals(threadId)) { active = session(localId); status = resultStatus.equals("uncertain") ? t("Delivery status needs checking") : t("Request failed"); }
-        publish(); return obj("ok", true, "status", resultStatus);
-    }
-    private static JSONObject sessionIn(JSONArray values, String id) {
-        for (int i = 0; i < values.length(); i++) {
-            JSONObject value = values.optJSONObject(i);
-            if (value != null && id.equals(value.optString("id"))) return value;
-        }
-        return null;
-    }
-    private static JSONObject messageIn(JSONObject session, String id) {
-        JSONArray messages = session.optJSONArray("messages"); if (messages == null) return null;
-        for (int i = messages.length() - 1; i >= 0; i--) {
-            JSONObject value = messages.optJSONObject(i);
-            if (value != null && id.equals(value.optString("id"))) return value;
-        }
-        return null;
-    }
-    private static boolean hasCompletedPro(JSONObject session, String operationId) {
-        JSONArray messages = session.optJSONArray("messages"); if (messages == null) return false;
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject value = messages.optJSONObject(i);
-            if (value != null && "assistant".equals(value.optString("role")) && operationId.equals(value.optString("operationId"))
-                    && "completed".equals(value.optString("status"))) return true;
-        }
-        return false;
-    }
-    private static String boundedRemoteId(String value) {
-        if (value == null || value.length() > 200 || !value.matches("[A-Za-z0-9_-]*")) return "";
-        return value;
-    }
-    private static String boundedProjectPath(String value) {
-        if (value == null) return "";
-        String normalized = value.replaceAll("/$", "");
-        return normalized.matches("/g/g-p-[A-Za-z0-9_-]+/project|/projects/[A-Za-z0-9_-]+") ? normalized : "";
-    }
-    private static String boundedConversationPath(String value, String conversationId, String projectPath) {
-        if (value == null || conversationId == null || conversationId.isBlank()) return "";
-        String normalized = value.replaceAll("/$", "");
-        if (normalized.equals("/c/" + conversationId)) return normalized;
-        String scoped = "";
-        if (projectPath != null && projectPath.matches("/g/g-p-[A-Za-z0-9_-]+/project"))
-            scoped = projectPath.substring(0, projectPath.length() - "/project".length()) + "/c/" + conversationId;
-        else if (projectPath != null && projectPath.matches("/projects/[A-Za-z0-9_-]+")) scoped = projectPath + "/c/" + conversationId;
-        return normalized.equals(scoped) ? normalized : "";
     }
     /** Every chat that was not deleted, oldest first. */
     List<JSONObject> chats() {
@@ -2458,7 +1990,7 @@ public final class Engine {
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,
             "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray next=new JSONArray(sessions.toString()).put(fork);
         persistSessions(next);replaceSessions(next);
@@ -2693,8 +2225,6 @@ public final class Engine {
                     runningTurns.put(eventThreadId, started);
                     persist();
                 }
-                ConsultGrant grant = consultGrants.get(eventThreadId);
-                if (grant != null && grant.turnId.isBlank()) grant.turnId = started;
                 syncCurrentTurn(); publish();
             } else if (method.equals("model/rerouted") && !liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId"))
                     && liveRemote.equals(remoteEventThreadId) && !p.optString("toModel").isBlank()) {
@@ -2705,9 +2235,6 @@ public final class Engine {
                 String completedId = completedTurn == null ? "" : completedTurn.optString("id");
                 String runningId = runningTurns.get(eventThreadId);
                 if (!completedId.isBlank() && runningId != null && !completedId.equals(runningId)) return;
-                if (pendingConsultation != null && pendingConsultation.localThread.equals(eventThreadId))
-                    finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because the original Codex task ended."), null);
-                consultGrants.remove(eventThreadId);
                 if (turns.owns(eventThreadId, completedId)) { turns.codexCompleted(eventThreadId, completedTurn); return; }
                 if (!eventThreadId.isBlank()) runningTurns.remove(eventThreadId);
                 if (target != null) { target.put("approvalPending", false); turns.codexCompleted(eventThreadId, completedTurn); }
@@ -2828,13 +2355,6 @@ public final class Engine {
                 try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : ToolCatalog.result(result)); }
                 catch (IOException gone) { /* Codex ended meanwhile. */ }
             })) return;
-            if (tool.equals("mobile_consult_pro")) {
-                if (connection != rpc) throw new IOException(t("The Codex connection has changed."));
-                if (args.length() != 1 || !(args.opt("prompt") instanceof String)) throw new IOException(t("Invalid Pro consultation details."));
-                beginConsultation(connection, id, requestThreadId, p.optString("threadId"), p.optString("turnId"), args.getString("prompt"),
-                    result -> connection.respond(id, result));
-                return;
-            }
             String previousToolThread = toolRequestThread;
             toolRequestThread = requestThreadId;
             try { withWorkspace(requestWorkspaceKey, () -> {
@@ -2992,8 +2512,6 @@ public final class Engine {
     private void stopCodex() {
         if (pendingLogin != null) connections.codexFinished(false, "");
         pendingLogin = null;
-        if (pendingConsultation != null) finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because Codex stopped."), null);
-        consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         loginInProgress = false;
         PhoneUseService.stopControl(); disableDelegation();
         Process old = process; widgetProcess = null; process = null;
@@ -3007,7 +2525,6 @@ public final class Engine {
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         }
         if (rpc != null) rpc.close(); rpc = null;
-        if (consultMcp != null) consultMcp.close(); consultMcp = null;
         clearRunningState();
         ready = false; serverThreadId = ""; status = t("Disconnected");
         persist(); publish();
@@ -3140,7 +2657,6 @@ public final class Engine {
         if(team)for(JSONArray more=ToolCatalog.team();more.length()>0;)all.put(more.remove(0));
         for(int i=0;i<all.length();i++){
             JSONObject tool=all.getJSONObject(i);String name=tool.optString("name");
-            if(name.equals("mobile_consult_pro"))continue;
             if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!ToolCatalog.TEAM.contains(name)&&!Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(name))continue;
             out.put(obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")));
         }

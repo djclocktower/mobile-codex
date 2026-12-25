@@ -71,10 +71,9 @@ public class AgentEngineTest {
         assertFalse(engine.canInstallUpdate());
         leases().remove("one");assertTrue(engine.canInstallUpdate());
     }
-    @Test public void removedRoomGithubAndProActionsAreRejected()throws Exception{
+    @Test public void removedActionsAreRejected()throws Exception{
         for(String action:List.of("rooms.list","rooms.create","rooms.send","sync.status","sync.login.start","sync.apply","chat.pro.prepare","chat.pro.complete"))
             fails(()->call(action,obj()));
-        assertFalse(dev.mobilecodex.app.core.ToolCatalog.all().toString().contains("mobile_consult_pro"));
     }
     @Test public void readOnlyCatalogExcludesMutationsAndCommand()throws Exception{
         Method m=Engine.class.getDeclaredMethod("roomTools",String.class,boolean.class);m.setAccessible(true);

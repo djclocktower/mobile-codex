@@ -45,7 +45,6 @@ final class ProviderSettings {
         if(!effort.isBlank()&&!Set.of("none","minimal","low","medium","high","xhigh","max","ultra").contains(effort))
             throw new IOException(t("Invalid reasoning effort."));
         if(provider.equals("local")){if(!model.isBlank())profile(model);effort="";}
-        if(model.equals("chatgpt-web:gpt-6-pro"))throw new IOException(t("This model is not supported."));
         JSONObject all=defaults();
         for(String other:PROVIDERS){JSONObject row=all.optJSONObject(other);
             if(!other.equals(provider)&&!alias.isBlank()&&row!=null&&alias.equalsIgnoreCase(row.optString("alias")))
