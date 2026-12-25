@@ -206,13 +206,13 @@ class CliProvider {
           else if(n.kind==='error')turn.reject(Object.assign(new Error(n.message),{resetsAt:turn.resetsAt}));else turn.event(n);
         }
       },error=>{s.turn?.reject(error);terminate(s.child);});
-      // Credentials and raw diagnostics never enter history. The start of them is kept in the
-      // turn's private work folder, so a CLI that exits or stalls without a word can be diagnosed.
+      // The start of the diagnostics is kept in the turn's private work folder. Only one line of them,
+      // without anything that looks like a credential, is shown: why a CLI stopped by itself.
       {const file=path.join(this.root,'work',this.id,key,'cli-stderr.txt');let kept=0;try{fs.writeFileSync(file,'',{mode:0o600});}catch{}
-        s.child.stderr.on('data',chunk=>{if(kept>=65536)return;const part=chunk.subarray(0,65536-kept);kept+=part.length;fs.appendFile(file,part,()=>{});});}
+        s.child.stderr.on('data',chunk=>{s.said=(s.said||'').slice(-8192)+chunk;if(kept>=65536)return;const part=chunk.subarray(0,65536-kept);kept+=part.length;fs.appendFile(file,part,()=>{});});}
       s.child.stdin.on('error',e=>s.turn?.reject(e));
       s.child.once('error',e=>s.turn?.reject(new Error('Could not run the CLI: '+e.message)));
-      s.child.once('close',code=>{s.turn?.reject(new Error('The CLI exited ('+code+'). Check its status.'));s.server.close();if(this.sessions.get(key)===s)this.sessions.delete(key);});
+      s.child.once('close',code=>{s.turn?.reject(new Error(exitReason(this.id,code,s.said)));s.server.close();if(this.sessions.get(key)===s)this.sessions.delete(key);});
     }
     if(signal.aborted){await this.end(s);throw new Error('The reply was stopped.');}
     return new Promise((resolve,reject)=>{
@@ -292,4 +292,13 @@ class CliProvider {
   async dispose(){this.disposed=true;await Promise.all([this.close(),this.setupStop(),terminate(this.probeChild)]);}
 }
 
-module.exports={CliProvider,choice,normalize,terminate,settleOnExit,lines,turnImages,providerInput};
+/** Why a CLI ended in the middle of a turn, in its own words when it said any. */
+function exitReason(id,code,said='') {
+  const rows=said.replace(/\x1b\[[0-9;?]*[A-Za-z]/g,'').split(/\r?\n/).map(row=>row.trim()).filter(row=>/[A-Za-z]{3}/.test(row)&&!/^at .+[:(]/.test(row));
+  const row=(rows.findLast(row=>/error|fail|requires|not found|denied|invalid|unable|cannot|could not/i.test(row))||rows.at(-1)||'').replace(/^(fatal )?error:\s*/i,'')
+    .replace(/(Bearer\s+|(?:token|key|secret|password|code)["']?\s*[=:]\s*["']?)[^\s"',]{8,}/gi,'$1…').replace(/\b(sk-|ya29\.|eyJ|gh[a-z]_|1\/\/)[\w.\-/]+/g,'…').replace(/\?[^\s"']{16,}/g,'?…').slice(0,300);
+  const name={claude:'Claude',agy:'Gemini'}[id]||'The agent';
+  return row?name+' stopped: '+row:name+' stopped without saying why (exit code '+code+'). Try again, or sign in again in Settings.';
+}
+
+module.exports={CliProvider,exitReason,choice,normalize,terminate,settleOnExit,lines,turnImages,providerInput};

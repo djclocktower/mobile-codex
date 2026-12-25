@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {spawn,spawnSync}=require('node:child_process');
-const {CliProvider}=require('../app/src/main/assets/rooms/providers.cjs');
+const {CliProvider,exitReason}=require('../app/src/main/assets/rooms/providers.cjs');
 
 test('quota observation time survives failed checks and is cleared on sign-out',()=>{
  const provider=new CliProvider('claude',{root:'.',host:async()=>({}),emit:()=>{}});
@@ -86,8 +86,14 @@ test('a failed turn makes the next check real',{timeout:10000},async t=>{
  const provider=new CliProvider('agy',{root,host:async()=>({}),emit:()=>{}});provider.checkedAt=Date.now();
  provider.launch=async()=>spawn(process.execPath,['-e','console.error("invalid_grant");setTimeout(()=>process.exit(1),100)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  t.after(()=>provider.close());
- await assert.rejects(provider.run({room:{id:'r',runId:'a',mode:'chat'},member:{id:'g',model:'',session:{id:''}},prompt:'p',signal:new AbortController().signal,event:()=>{}}),/The CLI exited/);
+ await assert.rejects(provider.run({room:{id:'r',runId:'a',mode:'chat'},member:{id:'g',model:'',session:{id:''}},prompt:'p',signal:new AbortController().signal,event:()=>{}}),/^Error: Gemini stopped: invalid_grant$/);
  assert.equal(provider.checkedAt,0);
+});
+test('a program that stops says why, without its secrets',()=>{
+ assert.equal(exitReason('claude',1,'Starting\nError: Claude Code on Windows requires git-bash\n    at main (cli.js:1:2)\n'),'Claude stopped: Claude Code on Windows requires git-bash');
+ assert.match(exitReason('agy',7,''),/^Gemini stopped without saying why \(exit code 7\)/);
+ const said=exitReason('claude',1,'request failed: Authorization: Bearer abcdefghijkl123 token=supersecretvalue sk-ant-aaaa-bbbb https://example.test/cb?code=abcdefghijklmnopqrstuvw\n');
+ assert.match(said,/request failed/);assert.doesNotMatch(said,/abcdefgh|supersecret|aaaa/);
 });
 const shell=process.platform==='win32'
  ? [path.join(process.env.ProgramFiles||'C:/Program Files','Git/bin/sh.exe'),path.join(process.env.LOCALAPPDATA||'','Programs/Git/bin/sh.exe')].find(p=>fs.existsSync(p))
