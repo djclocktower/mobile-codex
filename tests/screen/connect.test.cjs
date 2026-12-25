@@ -21,7 +21,7 @@ check('the pasted code, an error and cancelling', {scene: 'fresh'}, async ({page
   await button('Cancel Claude').click(); assert.deepEqual(await called('connect.cancel'), {agent: 'claude'}); await button('Connect Claude').waitFor();
   await button('Try again: Gemini').click(); assert.deepEqual(await called('connect.start'), {agent: 'gemini'});
 });
-check('a browser that does not come back: the address or a code can be pasted', {scene: 'fresh', speed: 20}, async ({page, called, button}) => {
+check('a browser that does not come back: the address or a code can be pasted', {scene: 'fresh'}, async ({page, called, button}) => {
   await button('Connect Codex').click(); await button('Browser did not come back?').click(); assert.deepEqual(await called('connect.open'), {agent: 'codex', manual: true});
   await page.getByLabel(/^Paste the code/).fill('http://localhost:1455/auth/callback?code=x'); await button('Continue').click();
   assert.deepEqual(await called('connect.code'), {agent: 'codex', code: 'http://localhost:1455/auth/callback?code=x'}); await page.getByText('sam@example.com · Pro').waitFor();

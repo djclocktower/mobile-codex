@@ -64,7 +64,7 @@ screen('who works on it is chosen in one place', {scene: 'home', device: 'androi
   await picker.getByRole('combobox').selectOption('sonnet');
   assert.deepEqual(await called('agent.set', 2), {agent: 'claude', model: 'sonnet', effort: 'medium', fast: false});
 });
-screen('an agent is connected without leaving the chat', {scene: 'home', speed: 6}, async ({page, engine, called}) => {
+screen('an agent is connected without leaving the chat', {scene: 'home', speed: 2}, async ({page, engine, called}) => {
   await engine(`Object.assign(state.agents.gemini, {state: 'disconnected'}); state.draft.members = ['claude']; state.draft.lead = 'claude';`);
   await page.getByRole('button', {name: /^Claude\. Change who/}).click();
   const picker = page.getByRole('dialog', {name: 'Who works on this'});
@@ -92,7 +92,7 @@ screen('while they work a message is queued, edited, sent now or removed, and St
   await engine(`state.thread.working = true; state.thread.queued = [{id: 'qa', text: 'one', to: ['gemini']}, {id: 'qb', text: 'two', to: []}];`);
   await queue.getByRole('button', {name: 'Send now'}).first().click();
   assert.deepEqual(await called('chat.send', 3), {text: 'one', attachments: [], to: ['gemini'], threadId: 'th1', now: true});
-  await queue.getByRole('button', {name: 'Remove from the queue'}).click(); await queue.waitFor({state: 'detached'});
+  await queue.getByText('one').waitFor({state: 'detached'}); await queue.getByRole('button', {name: 'Remove from the queue'}).click(); await queue.waitFor({state: 'detached'});
   assert.deepEqual((await calls('chat.unqueue')).slice(1), [{id: 'qa'}, {id: 'qb'}]);
   await engine('state.thread.working = true;');
   await page.getByRole('button', {name: 'Stop', exact: true}).click();
