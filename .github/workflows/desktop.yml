@@ -29,6 +29,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle # Maven Central refuses runners that download everything each time
+          cache-dependency-path: |
+            desktop/*.gradle
+            gradle/wrapper/gradle-wrapper.properties
       - name: Find the Windows installer toolset
         if: runner.os == 'Windows'
         shell: bash

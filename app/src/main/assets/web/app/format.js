@@ -37,3 +37,5 @@ export const dirname = path => { const at = Math.max(String(path || '').lastInde
 /** "Claude", "Claude and Codex", "Claude, Codex and Gemini" */
 export const list = words => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
 export const cls = (...parts) => parts.filter(Boolean).join(' ');
+/** Markdown as one line of plain words, for previews. */
+export const plain = text => String(text || '').replace(/```[^\n]*/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:#{1,6}|[-*+>]|\d+\.)\s+/gm, '').replace(/(\*\*|__|`)(?=\S)([^\n]*?\S)\1/g, '$2').replace(/\s+/g, ' ').trim();

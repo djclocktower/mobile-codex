@@ -12,7 +12,7 @@ import {FileLink, Markdown, openFile} from './Markdown.js';
 const KINDS = { // icon, while it runs, when it is done
   command: ['terminal', 'Running', 'Ran'], edit: ['edit', 'Editing', 'Edited'], create: ['file', 'Creating', 'Created'], delete: ['trash', 'Deleting', 'Deleted'],
   read: ['eye', 'Reading', 'Read'], list: ['folder', 'Looking in', 'Looked in'], search: ['search', 'Searching for', 'Searched for'], web: ['globe', 'Searching the web for', 'Searched the web for'],
-  tool: ['tool', 'Using', 'Used'], phone: ['phone', 'On the phone:', 'On the phone:'],
+  tool: ['tool', 'Using', 'Used'], phone: ['phone', 'On the phone:', 'On the phone:'], team: ['team', '', ''],
 };
 const kindOf = step => KINDS[step.kind] || KINDS.tool;
 const FILES = ['read', 'list', 'edit', 'create', 'delete'];
@@ -39,6 +39,7 @@ function summarize(steps) {
       case 'search': return n === 1 ? 'searched the project' : 'searched the project ' + n + ' times';
       case 'web': return n === 1 ? 'searched the web' : 'searched the web ' + n + ' times';
       case 'phone': return 'did ' + plural(n, 'thing') + ' on the phone';
+      case 'team': return 'talked to the team';
       default: return 'used ' + plural(n, 'tool');
     }
   }).join(', ');
@@ -56,7 +57,7 @@ function Target({step}) {
 }
 function Line({step}) {
   const [icon, running, done] = kindOf(step), live = step.state === 'running';
-  return html`<${Icon} name=${icon} size="sm"/><span class="step-text"><span class=${cls('step-verb', live && 'shimmer')}>${live ? running : done}</span> <${Target} step=${step}/></span>
+  return html`<${Icon} name=${icon} size="sm"/><span class="step-text">${(live ? running : done) && html`<span class=${cls('step-verb', live && 'shimmer')}>${live ? running : done}</span>`} <${Target} step=${step}/></span>
     <span class="step-meta">${live ? step.at > 0 && html`<${Elapsed} since=${step.at}/>` : html`${failed(step) && html`<${Failed} step=${step}/>`}${(step.additions > 0 || step.deletions > 0) && html`<${DiffStat} ...${step}/>`}${step.ms >= 2000 && html`<span class="tnum">${duration(step.ms)}</span>`}`}</span>`;
 }
 

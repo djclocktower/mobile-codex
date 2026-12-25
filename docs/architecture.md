@@ -111,7 +111,7 @@ Message = {
 Part = {id, type: 'text', text}
      | {id, type: 'thinking', text}                      // Gemini's command line tool does not report any
      | {id, type: 'image', images: [{id, name, mime}], state: 'generating'|'completed'|'failed', error}
-     | {id, type: 'step', kind: 'command'|'edit'|'create'|'delete'|'read'|'list'|'search'|'web'|'tool'|'phone',
+     | {id, type: 'step', kind: 'command'|'edit'|'create'|'delete'|'read'|'list'|'search'|'web'|'tool'|'team'|'phone',
         title,                      // the command, path or query itself: "npm test", "src/app.js"
         state: 'running'|'done'|'failed'|'denied', at, ms,
         output, exitCode,           // output is capped at 16 KB, tail kept
