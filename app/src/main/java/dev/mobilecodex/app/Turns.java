@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 final class Turns {
     static final List<String> AGENTS = List.of("claude", "codex", "gemini");
     private static final Set<String> LOOKING = Set.of("mobile_phone_status", "mobile_phone_apps", "mobile_phone_screen");
+    private static final Approvals.Decision READ_ONLY = new Approvals.Decision(false, false, obj(), "This chat is read-only.", false);
     private static final int INLINE_FILE = 60_000, QUEUE = 20;
     /** A turn may take as long as it needs, but not without any sign of life. The same holds in providers.cjs. */
     private static final long SILENCE = 600_000;
@@ -361,10 +362,11 @@ final class Turns {
         for (Turn turn : found) stop(turn);
         return team || !found.isEmpty();
     }
-    void stop(Turn turn) {
+    void stop(Turn turn) { stop(turn, ""); }
+    private void stop(Turn turn, String why) {
         if (turn.ended) return;
         String remote = turn.codexTurn;
-        finish(turn, "interrupted", "");
+        finish(turn, "interrupted", why);
         if (!turn.agent.equals("codex")) engine.stopAgent(turn.id);
         else if (!remote.isEmpty()) interrupt(turn.local, remote);
     }
@@ -599,13 +601,18 @@ final class Turns {
         JSONObject chat = engine.session(turn.local); String now = turn.foreign || chat == null ? turn.access : engine.access(chat);
         return List.of("read", "ask", "full").indexOf(now) < List.of("read", "ask", "full").indexOf(turn.access) ? now : turn.access;
     }
+    /** Codex on its own with full access asks nobody about its commands, and its limits only change with a new turn. Everything else asks here first. */
+    void accessChanged(String local) {
+        for (Turn turn : new ArrayList<>(turns.values()))
+            if (turn.local.equals(local) && turn.agent.equals("codex") && turn.member == null && turn.access.equals("full") && !access(turn).equals("full")) stop(turn, "Stopped, because this chat now gives less access.");
+    }
     private static boolean harmless(String tool) { return ToolCatalog.READ.contains(tool) || LOOKING.contains(tool) || ToolCatalog.TEAM.contains(tool); }
 
     /** Whether a tool call may go ahead: at once, after the user agreed, or not at all. */
     void permit(Turn turn, String tool, JSONObject args, String call, Consumer<Approvals.Decision> then) {
         String access = access(turn);
         if (harmless(tool) || access.equals("full")) { then.accept(Approvals.Decision.ALLOWED); return; }
-        if (access.equals("read")) { then.accept(new Approvals.Decision(false, false, obj(), "This chat is read-only.", false)); return; }
+        if (access.equals("read")) { then.accept(READ_ONLY); return; }
         JSONObject view = ToolSteps.tool(tool, args); String kind = view.optString("kind"), rule = tool.equals("mobile_exec") ? "command:" + root(turn) + "\n" + args.optString("command") : ToolCatalog.WRITE.contains(tool) ? "edit" : kind.equals("phone") ? "phone" : "tool:" + tool;
         Object grant = "";
         if (kind.equals("command")) view = obj("kind", "command", "title", "Run a command", "command", args.optString("command"));
@@ -716,6 +723,8 @@ final class Turns {
         if (turn.activity != null) for (int i = 0; where(turn, item).has(i == 0 ? item : item + "#" + i); i++) steps.add(where(turn, item).part(i == 0 ? item : item + "#" + i));
         JSONObject view = CodexRequests.view(method, p, steps);
         if (view == null) return false;
+        boolean question = method.equals("item/tool/requestUserInput");
+        if (!question && access(turn).equals("read")) { answer.accept(CodexRequests.answer(method, p, READ_ONLY)); tell(turn, READ_ONLY.note()); return true; }
         if (turn.member != null && Set.of("item/fileChange/requestApproval", "item/commandExecution/requestApproval").contains(method)) {
             List<String> paths = turn.patches.getOrDefault(item, List.of());
             try { teams.claim(turn.member, paths); }
@@ -731,7 +740,8 @@ final class Turns {
         // The folder only matters where it is not the project itself.
         if (view.optString("detail").equals(root(turn))) put(view, "detail", "");
         boolean ordinary = method.equals("item/fileChange/requestApproval") && ordinary(turn, item, view);
-        request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p, ordinary), decision -> {
+        request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p, ordinary), given -> {
+            Approvals.Decision decision = given.allowed() && !question && access(turn).equals("read") ? READ_ONLY : given;
             respond.accept(CodexRequests.answer(method, p, decision));
             // Codex only learns that it was declined. What the user wants instead reaches it as an addition to the turn.
             if (!decision.allowed() && !decision.note().isEmpty()) tell(turn, decision.refusal());

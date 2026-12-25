@@ -282,6 +282,20 @@ public class ChatEngineTest {
         assertEquals("never", last("turn/start").getString("approvalPolicy")); assertEquals("dangerFullAccess", last("turn/start").getJSONObject("sandboxPolicy").getString("type")); assertEquals("the conversation stays open", 1, count("thread/start"));
         notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-1", "status", "interrupted")); assertTrue("the end of a stopped turn does not end the next one", thread().getBoolean("working"));
     }
+    @Test public void lessAccessCountsAtOnceForCodex() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"), "access", "full")); String local = send("a", "threadId", ""); until(() -> count("turn/start") == 1);
+        act("chat.setup", obj("access", "ask")); assertEquals("turn-1", last("turn/interrupt").getString("turnId"));
+        assertFalse(thread().getBoolean("working")); assertEquals("interrupted", message(0).getString("status")); assertEquals("Stopped, because this chat now gives less access.", message(0).getString("error"));
+        send("b"); until(() -> count("turn/start") == 2); assertEquals("untrusted", last("turn/start").getString("approvalPolicy"));
+        // A turn that asks before everything goes on; the answer is no from now on, also to what is still open.
+        List<JSONObject> answers = new CopyOnWriteArrayList<>(); String method = "item/commandExecution/requestApproval";
+        engine.io.submit(() -> engine.turns.codexAsks(local, 1, method, obj("turnId", "turn-2", "itemId", "c1", "command", "make"), answers::add)).get(5, TimeUnit.SECONDS); String open = approval().getString("id");
+        act("chat.setup", obj("access", "read")); assertTrue(thread().getBoolean("working")); assertEquals(1, count("turn/interrupt"));
+        act("approval.respond", obj("id", open, "decision", "always")); assertEquals("decline", answers.get(0).getString("decision"));
+        engine.io.submit(() -> engine.turns.codexAsks(local, 2, method, obj("turnId", "turn-2", "itemId", "c2", "command", "make"), answers::add)).get(5, TimeUnit.SECONDS);
+        assertEquals("decline", answers.get(1).getString("decision")); assertEquals(0, state().getJSONArray("approvals").length()); assertTrue(last("turn/steer").toString().contains("read-only"));
+        act("chat.setup", obj("access", "full")); assertTrue("more access waits for the next message", thread().getBoolean("working"));
+    }
     @Test public void anEditIsShownAllowedOnceAndThenForTheChat() throws Exception {
         act("chat.setup", obj("members", array("claude"))); write("a.txt", "one\n"); send("Edit", "threadId", ""); launched(1);
         String sha = tool("mobile_read", obj("path", "a.txt"), "r").get(5, TimeUnit.SECONDS).getString("sha256");

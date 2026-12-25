@@ -145,7 +145,7 @@ final class Chats {
         if (!ACCESS.contains(access)) throw new IOException(t("Invalid permission."));
         JSONObject target = chat == null ? obj() : chat;
         put(target, "members", new JSONArray(members)); put(target, "lead", lead); put(target, "access", access);
-        if (chat == null) engine.context.getSharedPreferences("chat", 0).edit().putString("draft", target.toString()).apply(); else engine.persist();
+        if (chat == null) engine.context.getSharedPreferences("chat", 0).edit().putString("draft", target.toString()).apply(); else { engine.persist(); engine.turns.accessChanged(chat.optString("id")); }
     }
     /** Starts a chat in the open project with the draft's setup. */
     JSONObject create(String title) throws IOException {

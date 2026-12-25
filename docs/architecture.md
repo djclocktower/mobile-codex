@@ -156,7 +156,7 @@ Approval = {
 | `agent.set` | `agent, model, effort, fast` | |
 | `chat.new` | `projectKey` | |
 | `chat.open` | `id` | |
-| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. |
+| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. Less access counts at once: what an agent asks for from then on is refused, and Codex, which cannot be held back in the middle of a turn with full access, is stopped. More access counts from the next message. |
 | `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
 | `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
