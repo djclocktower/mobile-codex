@@ -69,7 +69,7 @@ for the floating chat and tests.
   draft: {members: [agentId], lead: agentId, access: 'read'|'ask'|'full'},   // used for a new chat
   approvals: [Approval],            // every thread, oldest first
   permissions: {allFilesAccess: bool}, phone: {connected, enabled, …},
-  recovery: {copy, chats},          // only when the list of chats is damaged, see session-recovery.md
+  recovery: {reason: 'chats'|'list'|'space', copy, chats, damaged: [title]},   // only when chats cannot be read, see session-recovery.md
 }
 ```
 
@@ -152,7 +152,7 @@ Approval = {
 | Action | Args | Effect |
 | --- | --- | --- |
 | `state` | | Returns the snapshot. |
-| `sessions.recover` | `copy` | Brings back the last good copy of the chats that `recovery` offered. |
+| `sessions.recover` | `copy` | Brings back the good copies that `recovery` offered, or tries again for `space`. |
 | `connect.start` | `agent, add` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. |
 | `connect.open` | `agent, manual` | Opens the sign-in page again. `manual: true` = "the browser did not come back": sets `needsCode`. |
 | `connect.code` | `agent, code` | Only when `needsCode`. Accepts a code or a whole callback URL. |

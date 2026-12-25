@@ -94,8 +94,10 @@ final class Rewind {
     /** What the turn did, and what others in the same project did while it worked. */
     private Footprint footprint(String key, String id, String run) {
         Footprint out = new Footprint(); long began = Checkpoints.began(id);
-        for (JSONObject chat : engine.chats()) {
-            JSONArray messages = chat.optString("workspaceKey").equals(key) ? chat.optJSONArray("messages") : null;
+        for (JSONObject row : engine.rows()) {
+            // What a chat did since then was saved since then, unless it is still in memory.
+            JSONObject chat = !row.optString("workspaceKey").equals(key) || engine.store.loaded(row.optString("id")) == null && engine.store.time(row.optString("id")) < began ? null : engine.session(row.optString("id"));
+            JSONArray messages = chat == null ? null : chat.optJSONArray("messages");
             for (int i = 0; messages != null && i < messages.length(); i++) {
                 JSONObject message = messages.optJSONObject(i); boolean mine = id.equals(message.optString("snapshot")) || !run.isEmpty() && run.equals(message.optString("runId"));
                 if (mine || message.optString("role").equals("assistant") && (message.optLong("endedAt") == 0 ? message.optString("status").equals("streaming") : message.optLong("endedAt") >= began)) out.add(message, mine);
@@ -103,17 +105,20 @@ final class Rewind {
         }
         return out;
     }
-    /** Finishes the checkpoints of turns that were cut off when the app ended, and forgets those nobody can reach any more. */
-    void recover() {
-        Map<String, Set<String>> used = new HashMap<>();
-        JSONArray projects = engine.documents.projects();
-        for (int i = 0; i < projects.length(); i++) used.put(projects.optJSONObject(i).optString("key"), new HashSet<>());
-        for (JSONObject chat : engine.chats()) {
+    /** Finishes the checkpoints of turns in these chats that were cut off when the app ended. */
+    void recover(Collection<JSONObject> rows) {
+        for (JSONObject row : rows) {
+            JSONObject chat = row.optBoolean("unfinished") && !row.optBoolean("deletionPending") ? engine.session(row.optString("id")) : null; if (chat == null) continue;
             JSONArray messages = chat.optJSONArray("messages"); Map<String, JSONObject> open = new LinkedHashMap<>();
             for (int i = 0; messages != null && i < messages.length(); i++) if (!messages.optJSONObject(i).optString("snapshot").isEmpty()) open.put(messages.optJSONObject(i).optString("snapshot"), messages.optJSONObject(i));
-            used.computeIfAbsent(chat.optString("workspaceKey"), key -> new HashSet<>()).addAll(ids(chat));
             open.forEach((id, last) -> settle(chat.optString("id"), id, last.optString("runId"), last.optString("id"), List.of()));
         }
+    }
+    /** Forgets the checkpoints that no chat has any more. Only at the start, when no turn is about to add one. */
+    void tidy() {
+        Map<String, Set<String>> used = new HashMap<>(); JSONArray projects = engine.documents.projects();
+        for (int i = 0; i < projects.length(); i++) used.put(projects.optJSONObject(i).optString("key"), new HashSet<>());
+        for (JSONObject row : engine.fullRows()) used.computeIfAbsent(row.optString("workspaceKey"), key -> new HashSet<>()).addAll(Chats.strings(row.optJSONArray("checkpoints")));
         worker.execute(() -> { try { checkpoints.keep(used); } catch (Exception later) { /* Tried again at the next start. */ } });
     }
     /** Follows a project while several agents change it. Only the worker touches {@code last}. */
@@ -199,14 +204,15 @@ final class Rewind {
     void forget(String key) { worker.execute(() -> { try { checkpoints.forget(key); } catch (IOException left) { /* Removed with the app's data. */ } }); }
 
     /** Also those of turns that are not finished. */
-    private static Set<String> ids(JSONObject session) {
+    static Set<String> ids(JSONObject session) {
         Set<String> ids = new LinkedHashSet<>(); JSONArray messages = session.optJSONArray("messages");
         for (JSONObject checkpoint : all(session)) ids.add(checkpoint.optString("id"));
-        for (int i = 0; messages != null && i < messages.length(); i++) if (!messages.optJSONObject(i).optString("snapshot").isEmpty()) ids.add(messages.optJSONObject(i).optString("snapshot"));
+        for (int i = 0; messages != null && i < messages.length(); i++) if (messages.optJSONObject(i) != null && !messages.optJSONObject(i).optString("snapshot").isEmpty()) ids.add(messages.optJSONObject(i).optString("snapshot"));
         return ids;
     }
     private JSONObject owner(String id) throws IOException {
-        for (JSONObject session : engine.chats()) if (find(session, id) != null) return session;
+        JSONObject chat = engine.owner("checkpoints", id);
+        if (chat != null && find(chat, id) != null) return chat;
         throw new IOException(t("These changes are no longer available."));
     }
     private JSONObject find(String local, String id) { JSONObject session = engine.session(local); return session == null ? null : find(session, id); }

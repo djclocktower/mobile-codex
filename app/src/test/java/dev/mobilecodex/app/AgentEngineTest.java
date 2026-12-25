@@ -22,7 +22,7 @@ public class AgentEngineTest {
     Engine engine;
     @Before public void setup(){
         context=RuntimeEnvironment.getApplication();
-        new File(context.getFilesDir(),"sessions.json").delete();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
         context.getSharedPreferences("settings",0).edit().clear().commit();
@@ -31,7 +31,7 @@ public class AgentEngineTest {
     }
     @After public void teardown() throws Exception {
         engine.io.shutdownNow();Field f=Engine.class.getDeclaredField("timer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
-        new File(context.getFilesDir(),"sessions.json").delete();
+        SavedChats.clear(context);
     }
     JSONObject host(String method,JSONObject args)throws Exception{
         CompletableFuture<JSONObject> f=new CompletableFuture<>();Method m=Engine.class.getDeclaredMethod("roomHost",String.class,JSONObject.class,Engine.Reply.class);m.setAccessible(true);

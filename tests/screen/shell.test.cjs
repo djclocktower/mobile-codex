@@ -88,6 +88,13 @@ for (const phone of [false, true]) check(`damaged chats are said once, across th
   await button('Restore my chats').click(); assert.deepEqual(await called('sessions.recover'), {copy: 'c0py'});
   await notice.waitFor({state: 'detached'}); await page.getByText('Your chats are back.').waitFor(); await page.getByText('Forecast timeout').first().waitFor({state: 'attached'});
   // Also with nothing connected and nothing else here, and without a copy.
-  await engine(`Object.assign(state, {threads: [], projects: [], project: null, recovery: {copy: '', chats: 0}}); for (const a of Object.values(state.agents)) a.state = 'disconnected';`);
+  await engine(`Object.assign(state, {threads: [], projects: [], project: null, recovery: {reason: 'list', copy: '', chats: 0}}); for (const a of Object.values(state.agents)) a.state = 'disconnected';`);
   await button('Start with an empty list').click(); await notice.waitFor({state: 'detached'}); assert.deepEqual(await calls('sessions.recover'), [{copy: 'c0py'}, {copy: ''}]);
+});
+check('a damaged chat is named and the others stay usable', {scene: 'damaged-chat'}, async ({page, called, engine, button}) => {
+  const notice = page.getByRole('alert'); assert.match(await notice.innerText(), /1 chat could not be read[^]*good copy of “[^”]+”/); await page.locator('.chat-row').nth(1).click(); await called('chat.open');
+  await button('Restore this chat').click(); assert.deepEqual(await called('sessions.recover'), {copy: 'c0py'}); await page.getByText('Your chat is back.').waitFor();
+  await engine(`state.recovery = {reason: 'chats', copy: 'x', chats: 1, damaged: ['One', 'Two']};`); assert.match(await notice.innerText(), /2 chats could not be read[^]*good copy of 1 of them/);
+  await engine(`state.recovery = {reason: 'chats', copy: 'x', chats: 0, damaged: ['One', '']};`); assert.match(await notice.innerText(), /no good copy of “One” and “Untitled”\. They go from the list/); await button('Go on without').waitFor();
+  await engine(`state.recovery = {reason: 'space', copy: '', chats: 0};`); assert.match(await notice.innerText(), /need more free space/); await button('Try again').waitFor();
 });

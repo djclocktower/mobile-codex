@@ -26,7 +26,7 @@ public class ChatEngineTest {
     private Engine engine;
 
     @Before public void setUp() throws Exception {
-        new File(context.getFilesDir(), "sessions.json").delete();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit(); context.getSharedPreferences("chat", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit(); context.getSharedPreferences("commitScripts", 0).edit().clear().commit();
         project = new File(context.getFilesDir(), "workspace");
@@ -45,7 +45,7 @@ public class ChatEngineTest {
         idle();
     }
     /** Once more, now that there is a Git to do it with. */
-    private void recover() throws Exception { engine.io.submit(engine.rewind::recover).get(10, TimeUnit.SECONDS); }
+    private void recover() throws Exception { engine.io.submit(() -> { engine.rewind.recover(new java.util.ArrayList<>(engine.store.rows())); engine.rewind.tidy(); }).get(10, TimeUnit.SECONDS); }
     private void stop() { engine.io.shutdownNow(); engine.timer.shutdownNow(); }
     private void codex() throws Exception {
         set("account", obj("type", "chatgpt"));
@@ -108,7 +108,7 @@ public class ChatEngineTest {
     private JSONObject approval() throws Exception { until(() -> state().getJSONArray("approvals").length() > 0); return state().getJSONArray("approvals").getJSONObject(0); }
     private void write(String path, String text) throws Exception { File file = new File(project, path); file.getParentFile().mkdirs(); Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8)); }
     private String read(String path) throws Exception { return new String(Files.readAllBytes(new File(project, path).toPath()), StandardCharsets.UTF_8); }
-    private String saved() throws Exception { return new String(Files.readAllBytes(new File(context.getFilesDir(), "sessions.json").toPath()), StandardCharsets.UTF_8); }
+    private String saved() throws Exception { return SavedChats.read(context).toString(); }
 
     // ---- One agent, no Codex
 
@@ -496,11 +496,11 @@ public class ChatEngineTest {
     }
     @Test public void oldChatsWithoutPartsStillOpen() throws Exception {
         stop();
-        Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "", "codexThreadId", "remote-old", "sessionVersion", 2, "imageHistoryVersion", 1,
+        SavedChats.old(context, array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "", "codexThreadId", "remote-old", "sessionVersion", 2, "imageHistoryVersion", 1,
             "agents", array(obj("id", "claude", "provider", "claude", "enabled", true, "nativeSession", "c-old", "cursorId", "m2")), "messages", array(
                 obj("id", "m1", "role", "user", "text", "Hello", "attachments", array(obj("id", "a", "name", "p.png", "mime", "image/png", "size", 5, "path", "/secret/p.png", "image", obj("id", "i")))),
                 obj("id", "m2", "role", "assistant", "text", "Hi", "invocationId", "x"), obj("id", "m3", "role", "assistant", "agent", "claude", "status", "complete", "text", "Hey"),
-                obj("id", "m4", "role", "assistant", "text", "", "kind", "image", "imageStatus", "completed", "images", array(obj("id", "i", "name", "pic.png", "mime", "image/png")))))).toString().getBytes(StandardCharsets.UTF_8));
+                obj("id", "m4", "role", "assistant", "text", "", "kind", "image", "imageStatus", "completed", "images", array(obj("id", "i", "name", "pic.png", "mime", "image/png")))))).toString());
         start(); act("chat.open", obj("id", "old")); JSONArray messages = thread().getJSONArray("messages");
         assertEquals("[\"codex\",\"claude\"]", thread().getJSONArray("members").toString()); assertEquals("ask", thread().getString("access"));
         JSONObject file = messages.getJSONObject(0).getJSONArray("attachments").getJSONObject(0); assertEquals(5, file.length()); assertEquals("image/png", file.getString("mime")); assertTrue(file.getBoolean("image"));

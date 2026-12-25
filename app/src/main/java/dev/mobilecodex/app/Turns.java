@@ -102,13 +102,9 @@ final class Turns {
         return local;
     }
     boolean unqueue(String id) {
-        for (JSONObject chat : engine.chats()) {
-            JSONArray queued = chat.optJSONArray("queued");
-            for (int i = 0; queued != null && i < queued.length(); i++) if (id.equals(queued.optJSONObject(i).optString("id"))) {
-                queued.remove(i); engine.persist(); engine.publish(); return true;
-            }
-        }
-        return false;
+        JSONObject chat = engine.owner("queued", id); int at = chat == null ? -1 : Handoff.indexOf(chat.optJSONArray("queued"), id);
+        if (at < 0) return false;
+        chat.optJSONArray("queued").remove(at); engine.persist(); engine.publish(); return true;
     }
     /** Writes the message into the chat and gives it to whoever should answer. */
     private void ask(JSONObject chat, JSONObject row) {
@@ -567,15 +563,6 @@ final class Turns {
         for (Turn turn : turns.values()) if (turn.activity != null) turn.activity.flush();
     }
     void published() { for (Turn turn : turns.values()) turn.unseen = false; }
-    /** The saved chats were replaced by a copy: go on writing into that one. */
-    void rebind() {
-        for (Turn turn : turns.values()) {
-            JSONObject chat = turn.message == null ? null : engine.session(turn.local);
-            int at = chat == null ? -1 : Handoff.indexOf(list(chat, "messages"), turn.message.optString("id"));
-            if (at >= 0) turn.activity.rebind(turn.message = list(chat, "messages").optJSONObject(at));
-        }
-    }
-
     // ---- What an agent may do -------------------------------------------------------------------
 
     Turn turn(String id) { return turns.get(id); }

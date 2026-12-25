@@ -28,8 +28,8 @@ public class ProjectsTest {
         context = RuntimeEnvironment.getApplication();
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
-        Files.deleteIfExists(new File(context.getFilesDir(), "sessions.json").toPath());
-        File[] leftovers = context.getFilesDir().listFiles((directory, name) -> name.startsWith("sessions-before-") || name.equals("blocked-sessions-target"));
+        SavedChats.clear(context);
+        File[] leftovers = context.getFilesDir().listFiles((directory, name) -> name.equals("blocked-chats"));
         if (leftovers != null) for (File value : leftovers) delete(value);
     }
     @After public void cleanup() { if (engine != null) engine.io.shutdownNow(); }
@@ -49,7 +49,7 @@ public class ProjectsTest {
     @Test public void aListWithJoinedProjectsShowsEachWithItsOwnChatsAndIsKeptAside() throws Exception {
         SharedPreferences projects = context.getSharedPreferences("projects", 0); String old = stored(); projects.edit().putString("registry", old).commit();
         String sessions = array(obj("id", "thread-a", "title", "A chat", "workspaceKey", "a", "messages", array()), obj("id", "thread-b", "title", "B chat", "workspaceKey", "b", "messages", array())).toString();
-        Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), sessions);
+        SavedChats.old(context, sessions);
         engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new AssertionError("Unexpected Codex RPC: " + method); });
         for (int start = 0; start < 2; start++) {
@@ -100,7 +100,7 @@ public class ProjectsTest {
     }
     @Test public void unrelatedRemovalPreservesActiveWork() throws Exception {
         seed();
-        Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "a-chat", "workspaceKey", "a", "messages", array()),
             obj("id", "b-chat", "workspaceKey", "b", "messages", array())).toString());
         engine = new Engine(context);
@@ -134,11 +134,11 @@ public class ProjectsTest {
                 "createdAt", 7, "chatConversationId", "remote-a", "messages", array(obj("id", "ma", "text", "keep-a"))),
             obj("id", "b-chat", "title", "B", "workspace", "B", "workspaceKey", "b", "fastMode", true,
                 "chatProjectPath", "/g/g-p-project", "messages", array(obj("id", "mb", "text", "keep-b")))).toString();
-        Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), raw);
+        SavedChats.old(context, raw);
         engine = new Engine(context);
         JSONObject removed = call("project.remove", obj("key", "a"));
         assertEquals(1, removed.getInt("movedChats"));
-        JSONArray stored = new JSONArray(Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
+        JSONArray stored = SavedChats.read(context);
         JSONObject a = stored.getJSONObject(0), b = stored.getJSONObject(1);
         assertEquals("", a.getString("workspaceKey")); assertEquals("", a.getString("workspace"));
         assertEquals("gpt-6-astra", a.getString("model")); assertEquals(7, a.getInt("createdAt"));
@@ -150,24 +150,21 @@ public class ProjectsTest {
     }
     @Test public void removalWriteFailureUsesTombstoneAsRecoveryJournalAndRestartFinishesMigration() throws Exception {
         seed();
-        Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "a-chat", "title", "A", "workspace", "A", "workspaceKey", "a", "model", "gpt-6-astra",
                 "createdAt", 9, "chatConversationId", "remote-a", "messages", array(obj("id", "m", "text", "preserved"))),
             obj("id", "b-chat", "title", "B", "workspace", "B", "workspaceKey", "b", "messages", array())).toString());
         engine = new Engine(context);
-        String durableBefore = Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath());
-        File blocked = new File(context.getFilesDir(), "blocked-sessions-target"); assertTrue(blocked.mkdir());
-        Files.write(new File(blocked, "keep").toPath(), new byte[]{1});
-        engine.setStateFileForTest(blocked);
+        call("state", obj()); String durableBefore = SavedChats.read(context).toString();
+        File blocked = new File(context.getFilesDir(), "blocked-chats"); Files.write(blocked.toPath(), new byte[]{1});
+        engine.io.submit(() -> { engine.session("a-chat"); engine.store.setFolderForTest(blocked); }).get(10, TimeUnit.SECONDS);
         ExecutionException failure = assertThrows(ExecutionException.class, () -> call("project.remove", obj("key", "a")));
         assertTrue(failure.getCause().getMessage().contains("The project link was removed, but conversation history could not finish saving"));
-        assertEquals(durableBefore, Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
+        assertEquals(durableBefore, SavedChats.read(context).toString());
         assertEquals("", call("state", obj()).getJSONArray("threads").getJSONObject(1).getString("projectKey"));
-        File[] backups = context.getFilesDir().listFiles((directory, name) -> name.startsWith("sessions-before-project-remove-") && name.endsWith(".json"));
-        assertNotNull(backups); assertEquals(1, backups.length); assertEquals(durableBefore, Utf8Files.read(backups[0].toPath()));
 
         engine.io.shutdownNow(); engine = new Engine(context);
-        JSONArray recovered = new JSONArray(Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
+        JSONArray recovered = SavedChats.read(context);
         JSONObject moved = recovered.getJSONObject(0), untouched = recovered.getJSONObject(1);
         assertEquals("", moved.getString("workspaceKey")); assertEquals("", moved.getString("workspace"));
         assertEquals("gpt-6-astra", moved.getString("model")); assertEquals("remote-a", moved.getString("chatConversationId"));

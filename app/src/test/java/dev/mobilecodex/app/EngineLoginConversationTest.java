@@ -28,7 +28,7 @@ import static org.junit.Assert.*;
 public class EngineLoginConversationTest {
     private Context context;
     private Engine engine;
-    private File home, sessionsFile;
+    private File home;
     private AccountProfiles profiles;
     private byte[] originalAuth;
     private String originalKey;
@@ -42,9 +42,8 @@ public class EngineLoginConversationTest {
     @Before public void before() throws Exception {
         context = RuntimeEnvironment.getApplication();
         home = new File(context.getFilesDir(), ".codex");
-        sessionsFile = new File(context.getFilesDir(), "sessions.json");
         remove(home); remove(new File(context.getFilesDir(), "account-profiles"));
-        Files.deleteIfExists(sessionsFile.toPath());
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         home.mkdirs();
@@ -55,7 +54,7 @@ public class EngineLoginConversationTest {
     }
     @After public void after() {
         if (engine != null) engine.io.shutdownNow();
-        remove(home); remove(new File(context.getFilesDir(), "account-profiles")); remove(sessionsFile);
+        remove(home); remove(new File(context.getFilesDir(), "account-profiles")); SavedChats.clear(context);
     }
     private static void remove(File file) {
         File[] children = file.listFiles();
@@ -63,7 +62,7 @@ public class EngineLoginConversationTest {
         file.delete();
     }
     private void create(boolean selected) throws Exception {
-        if (selected) dev.mobilecodex.app.core.Utf8Files.write(sessionsFile.toPath(), array(
+        if (selected) SavedChats.old(context, array(
             obj("id", "local-saved", "sessionVersion", 2, "codexThreadId", "remote-saved", "title", "Saved",
                 "workspace", "", "workspaceKey", "", "imageHistoryVersion", 1, "phoneToolsVersion", 1,
                 "messages", array(obj("id", "message-saved", "role", "user", "text", "Keep this conversation"))),
@@ -160,7 +159,7 @@ public class EngineLoginConversationTest {
         JSONObject state = handle("state", obj());
         assertEquals("local-saved", state.getString("threadId"));
         assertEquals("Keep this conversation", state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
-        JSONObject stored = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(sessionsFile.toPath())).getJSONObject(0);
+        JSONObject stored = SavedChats.read(context).getJSONObject(0);
         assertEquals("remote-saved", stored.getString("codexThreadId"));
     }
     private void assertOriginalAccount() throws Exception {

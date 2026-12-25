@@ -20,6 +20,12 @@ final class Leftovers {
         else if (value instanceof JSONArray list) for (int i = 0; i < list.length(); i++) collect(list.opt(i), out);
         else if (value instanceof String text) for (Matcher id = ID.matcher(text); id.find();) out.add(id.group());
     }
+    /** Those of them that are kept here. */
+    Set<String> known(JSONObject chat) {
+        Set<String> out = new TreeSet<>(), ids = ids(chat);
+        for (File folder : List.of(pictures, files)) for (String name : folder.list() == null ? new String[0] : folder.list()) if (ids.contains(name)) out.add(name);
+        return out;
+    }
     void remove(Set<String> unused) { for (String id : unused) { delete(new File(files, id)); delete(new File(pictures, id)); } }
     /** Also what a cut off import left behind. */
     void tidy(Set<String> used, long now) {

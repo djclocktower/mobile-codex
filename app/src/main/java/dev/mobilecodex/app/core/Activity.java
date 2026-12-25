@@ -11,18 +11,16 @@ import java.util.*;
 public final class Activity {
     public static final int OUTPUT_LIMIT = 16 * 1024, DIFF_LIMIT = 64 * 1024, TITLE_LIMIT = 4000;
     private static final int THINKING_LIMIT = 64 * 1024, MESSAGE_LIMIT = 256 * 1024, OLD_MESSAGE_LIMIT = 32 * 1024, RECENT = 20;
-    private JSONObject message;
-    private JSONArray parts;
+    private final JSONObject message;
+    private final JSONArray parts;
     private final Map<String, JSONObject> byId = new HashMap<>();
     private final Map<String, StringBuilder> streams = new LinkedHashMap<>();
 
-    public Activity(JSONObject message) { rebind(message); }
-    /** Goes on with a copy of the message, after the saved chats were replaced as a whole. */
-    public void rebind(JSONObject message) {
+    /** Goes on with whatever the message already holds. */
+    public Activity(JSONObject message) {
         this.message = message;
         JSONArray existing = message.optJSONArray("parts");
         parts = existing == null ? new JSONArray() : existing;
-        byId.clear();
         for (int i = 0; i < parts.length(); i++) byId.put(parts.optJSONObject(i).optString("id"), parts.optJSONObject(i));
         put(message, "parts", parts);
     }
@@ -85,7 +83,8 @@ public final class Activity {
             if ("generating".equals(part.optString("state"))) { put(part, "state", "failed"); put(part, "error", imageError); }
         }
         put(message, "text", answer());
-        trim(message, MESSAGE_LIMIT);
+        // Otherwise the next flush brings back what is cut here.
+        streams.clear(); trim(message, MESSAGE_LIMIT);
     }
     /** Moves streamed text into the message, before it is shown or saved as a whole. */
     public void flush() {
@@ -112,12 +111,17 @@ public final class Activity {
             if (message != null) trim(message, OLD_MESSAGE_LIMIT);
         }
     }
+    /** For chats of versions that kept everything. */
+    public static void trimAll(JSONArray messages) {
+        for (int i = 0; i < messages.length(); i++) if (messages.optJSONObject(i) != null) trim(messages.optJSONObject(i), i < messages.length() - RECENT ? OLD_MESSAGE_LIMIT : MESSAGE_LIMIT);
+    }
     private static void trim(JSONObject message, int limit) {
         JSONArray parts = message.optJSONArray("parts");
         int total = 0;
         for (int i = parts == null ? -1 : parts.length() - 1; i >= 0; i--) {
             JSONObject part = parts.optJSONObject(i);
-            for (String name : List.of("output", "diff")) {
+            // What it thought counts too; what it said is never cut.
+            for (String name : "thinking".equals(part.optString("type")) ? List.of("text") : List.of("output", "diff")) {
                 String value = part.optString(name);
                 if ((total += value.length()) > limit && value.length() > 1000) put(part, name, name.equals("diff") ? head(value, 1000) : tail(value, 1000));
             }

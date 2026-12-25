@@ -44,12 +44,11 @@ public class EngineRuntimeRecoveryTest {
         app.getApplicationInfo().nativeLibraryDir = new File(app.getCacheDir(), "missing-runtime-test").getAbsolutePath();
         app.getSharedPreferences("projects", 0).edit().clear().commit();
         app.getSharedPreferences("workspace", 0).edit().clear().commit();
-        engine = new Engine(app);
         session = obj("id", "local-saved", "sessionVersion", 2, "codexThreadId", "remote-saved",
             "title", "Keep this chat", "workspace", "", "workspaceKey", "", "model", "gpt-6-astra",
             "imageHistoryVersion", 1, "phoneToolsVersion", 1,
             "messages", array(obj("id", "old-message", "role", "user", "text", "keep history")));
-        field("sessions", array(session)); field("active", session); field("threadId", "local-saved");
+        SavedChats.clear(app); engine = new Engine(app); SavedChats.add(engine, session); field("active", session); field("threadId", "local-saved");
         field("serverThreadId", "remote-saved"); field("ready", true);
         field("account", obj("type", "chatgpt", "email", "test@example.test"));
     }
@@ -120,7 +119,7 @@ public class EngineRuntimeRecoveryTest {
         assertEquals(List.of("thread/resume", "turn/start"), calls);
         assertEquals(3, session.getJSONArray("messages").length());
         assertEquals("keep history", session.getJSONArray("messages").getJSONObject(0).getString("text"));
-        assertEquals(1, ((JSONArray)field("sessions")).length());
+        assertEquals(1, engine.store.rows().size());
     }
     @Test public void healthyTransportDoesNotDiscardLoadedThreadOrRunningTurn() throws Exception {
         Child child = new Child(true); RpcClient rpc = connection();

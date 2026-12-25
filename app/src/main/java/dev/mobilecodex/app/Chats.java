@@ -51,15 +51,38 @@ final class Chats {
     }
     private JSONArray threads() {
         List<JSONObject> rows = new ArrayList<>();
-        for (JSONObject chat : engine.chats()) {
-            String id = chat.optString("id"), title = chat.optString("title");
-            String status = engine.turns.approvals.waiting(id) ? "approval" : engine.working(id) ? "working" : chat.optString("news", "idle");
-            rows.add(0, obj("id", id, "title", title.equals("Voice conversation") ? t(title) : title, "projectKey", chat.optString("workspaceKey"), "updatedAt", updated(chat),
-                "members", new JSONArray(members(chat)), "status", status));
+        for (JSONObject row : engine.rows()) {
+            String id = row.optString("id"), status = engine.turns.approvals.waiting(id) ? "approval" : engine.working(id) ? "working" : row.optString("news", "idle");
+            rows.add(0, obj("id", id, "title", row.optString("title"), "projectKey", row.optString("workspaceKey"), "updatedAt", row.optLong("updatedAt"), "members", copy(row.optJSONArray("members")), "status", status));
         }
         rows.sort(Comparator.comparingLong((JSONObject row) -> row.optLong("updatedAt")).reversed());
         return new JSONArray(rows);
     }
+    /** What the list of chats shows of a chat, and what is needed to find it. */
+    JSONObject head(JSONObject chat) {
+        JSONObject row = obj("id", chat.optString("id"), "title", chat.optString("title"), "workspaceKey", chat.optString("workspaceKey"), "workspace", chat.optString("workspace"), "codexThreadId", Engine.codexThreadId(chat),
+            "updatedAt", updated(chat), "members", new JSONArray(members(chat)));
+        for (String name : List.of("news", "deletionPending")) if (chat.has(name)) put(row, name, chat.opt(name));
+        return row;
+    }
+    /** The chat's row in the index: also what others look for in it, so that they need not read it. */
+    JSONObject row(JSONObject chat) {
+        JSONObject row = head(chat); boolean unfinished = false; JSONArray messages = chat.optJSONArray("messages"), runs = chat.optJSONArray("runs"), queued = chat.optJSONArray("queued");
+        for (int i = 0; messages != null && i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            unfinished |= message != null && (message.optString("status").equals("streaming") || message.optString("imageStatus").equals("generating") || !message.optString("snapshot").isEmpty());
+        }
+        for (int i = 0; runs != null && i < runs.length(); i++) unfinished |= runs.optJSONObject(i) != null && runs.optJSONObject(i).optLong("endedAt") == 0;
+        if (unfinished) put(row, "unfinished", true);
+        put(row, "checkpoints", new JSONArray(Rewind.ids(chat))); put(row, "runs", ids(runs)); put(row, "queued", ids(queued)); put(row, "files", new JSONArray(engine.leftovers().known(chat)));
+        return row;
+    }
+    private static JSONArray ids(JSONArray rows) {
+        JSONArray out = new JSONArray();
+        for (int i = 0; rows != null && i < rows.length(); i++) if (rows.optJSONObject(i) != null) out.put(rows.optJSONObject(i).optString("id"));
+        return out;
+    }
+    static boolean has(JSONObject row, String list, String id) { return strings(row.optJSONArray(list)).contains(id); }
     private static long updated(JSONObject chat) {
         JSONArray messages = chat.optJSONArray("messages");
         JSONObject last = messages == null || messages.length() == 0 ? null : messages.optJSONObject(messages.length() - 1);
@@ -163,7 +186,7 @@ final class Chats {
             "workspaceKey", key, "workspace", key.isEmpty() ? "" : engine.documents.workspace().optString("name"), "members", draft.opt("members"), "lead", draft.opt("lead"), "access", draft.opt("access"),
             "messages", new JSONArray(), "createdAt", System.currentTimeMillis(), "imageHistoryVersion", 1);
     }
-    private static List<String> strings(JSONArray values) {
+    static List<String> strings(JSONArray values) {
         List<String> out = new ArrayList<>();
         for (int i = 0; values != null && i < values.length(); i++) if (!out.contains(values.optString(i))) out.add(values.optString(i));
         return out;
@@ -176,7 +199,7 @@ final class Chats {
         JSONObject result = obj("ok", true);
         switch (action) {
             case "chat.new" -> open(args.optString("projectKey"));
-            case "chat.open" -> open(engine.session(args.getString("id")));
+            case "chat.open" -> show(args.getString("id"));
             case "chat.setup" -> { setup(args); engine.publish(); }
             case "chat.send" -> put(result, "threadId", engine.turns.send(args));
             case "chat.stop" -> { engine.turns.stop(args.getString("threadId")); engine.publish(); }
@@ -203,9 +226,10 @@ final class Chats {
     private void open(String key) throws Exception {
         engine.documents.selectProject(key); engine.clearActive(); engine.publish(); engine.rewind.prepare(engine.documents.key());
     }
-    private void open(JSONObject chat) throws Exception {
+    private void show(String id) throws Exception {
+        JSONObject chat = engine.session(id);
         if (chat != null) chat.remove("news");
-        engine.resume(chat == null ? "" : chat.optString("id"));
+        engine.resume(id);
         engine.rewind.prepare(chat.optString("workspaceKey")); engine.rewind.refresh(chat); engine.persistSoon();
     }
     JSONObject opened() { JSONObject project = project(engine.documents.key()); return project == null ? obj("key", "") : project; }

@@ -74,10 +74,8 @@ public final class Engine {
     private boolean stagedSwitchValidation;
     private String stagedSwitchKey = "";
     private JSONArray models = new JSONArray();
-    private JSONArray sessions = new JSONArray();
     private JSONObject active;
-    private File stateFile;
-    private SessionStore sessionStore;
+    final ChatStore store;
     private final File workDir;
     private final CodexHome codexHome;
     /** CODEX_HOME used by the currently running app-server. Add-login uses an
@@ -123,18 +121,39 @@ public final class Engine {
         rewind = new Rewind(this, new Checkpoints(new File(context.getFilesDir(), "checkpoints"), this::gitCommand));
         chats = new Chats(this, new ProjectGit(this::gitCommand));
         workDir = new File(context.getFilesDir(), "workspace"); workDir.mkdirs();
-        stateFile = new File(context.getFilesDir(), "sessions.json");
-        sessionStore = new SessionStore(stateFile);
-        long saved = stateFile.lastModified();
-        try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
-        if (!sessionStore.recoveryRequired()) openSessions(saved);
+        store = new ChatStore(new File(context.getFilesDir(), "chats"), new File(context.getFilesDir(), "sessions.json"), Engine::upgrade, chats::row);
+        // Taking over a long history must not hold up the start of the app; everything else waits for it on this thread.
+        if (store.prepared()) openChats(); else io.execute(this::openChats);
     }
-    /** @param saved when the chats were written last */
-    private void openSessions(long saved) {
-        restoreSessionProjects();
-        for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i), saved);
-        rewind.recover();
-        if (sessions.length() > 0) later(() -> leftovers().tidy(Leftovers.ids(sessions), System.currentTimeMillis()));
+    private void openChats() {
+        try { store.open(); } catch (IOException error) { throw new IllegalStateException(t("Could not open the saved chats."), error); }
+        if (!store.blocked()) finishChats(new ArrayList<>(store.rows()), true);
+    }
+    /** Brings what was cut off in these chats when the app ended to an end. Only those this is about are read. */
+    private void finishChats(List<JSONObject> rows, boolean starting) {
+        for (JSONObject row : rows) {
+            String id = row.optString("id"), key = row.optString("workspaceKey"); if (row.optBoolean("deletionPending")) continue;
+            String now = key.isBlank() ? "" : documents.restoreProjectKey(id, key, row.optString("workspace")); JSONObject chat = !now.equals(key) || row.optBoolean("unfinished") ? session(id) : null;
+            if (chat == null) continue;
+            if (!now.equals(key)) { put(chat, "workspaceKey", now); if (now.isBlank()) put(chat, "workspace", ""); }
+            Turns.recover(chat, store.time(id));
+        }
+        persist(); rewind.recover(rows);
+        // What a damaged chat still needs is not known.
+        if (!starting || store.anyDamaged()) return;
+        rewind.tidy();
+        if (!store.rows().isEmpty()) later(() -> leftovers().tidy(files(null), System.currentTimeMillis()));
+    }
+    /** Gives a chat from the one file that earlier versions had the shape it has now. */
+    private static JSONObject upgrade(JSONObject chat) {
+        // Chats belong to this app, not to the account that is used at the moment.
+        chat.remove("accountProfileKey");
+        // The oldest ones used Codex's id of the conversation as their own.
+        if (!chat.has("sessionVersion") && !chat.optString("id").isBlank()) { put(chat, "codexThreadId", chat.optString("id")); put(chat, "sessionVersion", 2); }
+        if (chat.optJSONArray("messages") == null && !chat.optBoolean("deletionPending")) put(chat, "messages", new JSONArray());
+        if (chat.optString("workspaceKey").isBlank() && chat.has("workspaceKey")) put(chat, "workspace", "");
+        if (chat.optJSONArray("messages") != null) Activity.trimAll(chat.optJSONArray("messages"));
+        return chat;
     }
     public void attach(Ui ui) {
         this.ui = ui;
@@ -211,7 +230,7 @@ public final class Engine {
             "workspace", documents.workspace(), "threadId", threadId, "agents", connections.snapshot(), "phone", PhoneUseService.status(context),
             "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)));
         chats.addTo(view);
-        JSONObject recovery = sessionStore.recovery();
+        JSONObject recovery = store.recovery();
         try { if (recovery != null) view.put("recovery", recovery); } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
         return view;
     }
@@ -305,94 +324,13 @@ public final class Engine {
     }
     void persist() {
         persisting = false; turns.flush();
-        try { persistSessions(sessions); }
+        try { store.saveAll(); }
         catch (IOException e) { event("error", obj("message", t("Could not save conversation history."))); }
+        later(() -> store.release(chat -> chat == active || working(chat.optString("id"))));
     }
-    /** Writes an already-staged session state. Mutating RPCs use this directly so they cannot report a durable success on I/O failure. */
-    private void persistSessions(JSONArray value) throws IOException {
-        try { sessionStore.save(value); }
-        catch (IOException e) { throw new IOException(t(sessionStore.recoveryRequired()
-            ? "Your chats could not be read, so nothing can be saved. Restore them first."
-            : "Could not save conversation history."), e); }
-    }
-    /** Test-only state-store seam for durable-write failure coverage. */
-    void setStateFileForTest(File file) { stateFile = file; sessionStore = new SessionStore(file); }
-    /** Reconcile durable sessions with current bindings without changing chat identity or contents. */
-    private void restoreSessionProjects() {
-        boolean changed = false, generalized = false;
-        String original = sessions.toString();
-        for (int i = 0; i < sessions.length(); i++) {
-            try {
-                JSONObject session = sessions.optJSONObject(i); if (session == null) continue;
-                // Conversations belong to this app installation, not to the
-                // credential currently used for the next Codex request.
-                if (session.has("accountProfileKey")) { session.remove("accountProfileKey"); changed = true; }
-                // Legacy records used the Codex server thread as the local UI id.
-                // Preserve that local id for drafts while recording the remote id explicitly.
-                if (!session.has("sessionVersion") && !session.optString("id").isBlank()) {
-                    session.put("codexThreadId", session.optString("id")); session.put("sessionVersion", 2); changed = true;
-                }
-                if (session.optBoolean("deletionPending")) continue;
-                if (!session.has("workspaceKey")) {
-                    String key = documents.restoreProjectKey(session.optString("id"), "", session.optString("workspace"));
-                    session.put("workspaceKey", key);
-                    if (key.isBlank() && !session.optString("workspace").isBlank()) { session.put("workspace", ""); generalized = true; }
-                    changed = true;
-                } else if (!session.optString("workspaceKey").isBlank()) {
-                    String key = documents.restoreProjectKey(session.optString("id"), session.optString("workspaceKey"), session.optString("workspace"));
-                    if (!key.equals(session.optString("workspaceKey"))) {
-                        session.put("workspaceKey", key);
-                        if (key.isBlank()) session.put("workspace", "");
-                        changed = true; generalized |= key.isBlank();
-                    }
-                } else if (!session.optString("workspace").isBlank()) {
-                    session.put("workspace", ""); changed = true; generalized = true;
-                }
-                if (!session.has("messages") || session.optJSONArray("messages") == null) { session.put("messages", new JSONArray()); changed = true; }
-            } catch (Exception ignored) { }
-        }
-        if (changed) {
-            try {
-                if (generalized) backupSessionsBeforeGeneralMigration(original);
-                persistSessions(sessions);
-            } catch (IOException error) {
-                try { sessions = new JSONArray(original); } catch (Exception ignored) { }
-                throw new IllegalStateException(t("Could not save the conversation's workspace move."), error);
-            }
-        }
-    }
-    private void backupSessionsBeforeGeneralMigration(String original) throws IOException {
-        File backup = new File(stateFile.getParentFile(), "sessions-before-general-workspace-v1.json");
-        if (backup.exists()) return;
-        File pending = new File(stateFile.getParentFile(), "sessions-before-general-workspace-v1.json.tmp");
-        try {
-            dev.mobilecodex.app.core.Utf8Files.write(pending.toPath(), original);
-            try { Files.move(pending.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
-            catch (java.nio.file.AtomicMoveNotSupportedException ignored) { Files.move(pending.toPath(), backup.toPath()); }
-        } catch (Exception error) {
-            pending.delete(); throw new IOException(t("Could not save a backup of the conversation before moving it."), error);
-        }
-    }
-    private void backupSessionsForProjectRemoval(String original) throws IOException {
-        File backup = new File(stateFile.getParentFile(), "sessions-before-project-remove-" + UUID.randomUUID() + ".json");
-        File pending = new File(backup.getPath() + ".tmp");
-        try {
-            dev.mobilecodex.app.core.Utf8Files.write(pending.toPath(), original);
-            try { Files.move(pending.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
-            catch (java.nio.file.AtomicMoveNotSupportedException ignored) { Files.move(pending.toPath(), backup.toPath()); }
-        } catch (Exception error) {
-            pending.delete(); throw new IOException(t("Could not back up the conversation before unlinking the project."), error);
-        }
-    }
-    private int moveSessionsToGeneral(JSONArray values, String workspaceKey) throws Exception {
-        if (workspaceKey == null || workspaceKey.isBlank()) return 0;
-        int moved = 0;
-        for (int i = 0; i < values.length(); i++) {
-            JSONObject session = values.optJSONObject(i);
-            if (session == null || !workspaceKey.equals(session.optString("workspaceKey"))) continue;
-            session.put("workspaceKey", "").put("workspace", ""); moved++;
-        }
-        return moved;
+    /** Actions that report success use this directly, so that they cannot do so when the chat was not saved. */
+    private void save(JSONObject chat) throws IOException {
+        try { store.save(chat); } catch (IOException e) { throw new IOException(t("Could not save conversation history."), e); }
     }
     public void updatesChanged(JSONObject data) { event("updates.changed", data); }
     public boolean canInstallUpdate() { return (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
@@ -440,13 +378,12 @@ public final class Engine {
         if (action.equals("linux.cancel")) { linux.cancel(); reply.complete(linux.status(), null); return; }
         io.execute(() -> {
             try {
-                if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
+                if (store.blocked() && action.startsWith("chat.") && !action.equals("chat.stop"))
                     throw new IOException(t("Your chats could not be read, so nothing can be saved. Restore them first."));
                 if (chats.handle(action, args, reply)) return;
                 switch (action) {
                     case "sessions.recover" -> {
-                        ensureEngineIdle(); sessions = sessionStore.recover(args.getString("copy"));
-                        clearActive(); openSessions(System.currentTimeMillis()); publish(); reply.complete(obj("ok", true), null);
+                        boolean starting = store.blocked(); finishChats(store.recover(args.getString("copy")), starting); publish(); reply.complete(obj("ok", true), null);
                     }
                     case "state" -> reply.complete(snapshot(), null);
                     case "phone.stop" -> { publish(); reply.complete(snapshot(), null); }
@@ -549,20 +486,18 @@ public final class Engine {
     /** Forgets the project. Its folder stays, and its chats move to those without a project. */
     JSONObject removeProject(String key) throws Exception {
         ensureProjectIdle(key);
-        boolean activeProjectRemoved = active != null && key.equals(active.optString("workspaceKey"));
-        JSONArray replacement = new JSONArray(sessions.toString()); int moved = moveSessionsToGeneral(replacement, key);
-        if (moved > 0) backupSessionsForProjectRemoval(sessions.toString());
+        boolean activeProjectRemoved = active != null && key.equals(active.optString("workspaceKey")); int moved = 0; IOException failure = null;
         JSONObject removed = documents.removeProject(key);
-        if (moved > 0) {
-            try { persistSessions(replacement); }
-            catch (IOException error) {
-                // The durable project tombstone is itself the recovery journal:
-                // startup will idempotently generalize the still-intact sessions file.
-                replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn(); publish();
-                throw new IOException(t("The project link was removed, but conversation history could not finish saving. Conversations are preserved and migration to General chat will retry when the app restarts."), error);
-            }
-            replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn();
+        for (JSONObject row : rows()) if (key.equals(row.optString("workspaceKey"))) {
+            JSONObject chat = session(row.optString("id")); if (chat == null) continue;
+            put(chat, "workspaceKey", ""); put(chat, "workspace", ""); moved++;
+            try { save(chat); } catch (IOException error) { failure = error; }
         }
+        if (activeProjectRemoved) serverThreadId = "";
+        syncCurrentTurn();
+        // The project is gone for good, so the next start moves whatever was not saved here.
+        if (failure != null) { publish(); throw new IOException(t("The project link was removed, but conversation history could not finish saving. Conversations are preserved and migration to General chat will retry when the app restarts."), failure); }
+        store.release(chat -> chat == active || working(chat.optString("id")));
         publish();
         removed.put("movedChats", moved).put("workspace", documents.workspace());
         return removed;
@@ -589,10 +524,7 @@ public final class Engine {
     private void ensureProjectIdle(String key) throws IOException {
         if(turns.working(key))throw new IOException(t("Stop the agent answering in this project first."));
         if(roomLeases.values().stream().anyMatch(lease->key.equals(lease.optString("projectKey"))))throw new IOException(t("Stop the agent answering in this project first."));
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject target = sessions.optJSONObject(i);
-            if (target != null && key.equals(target.optString("workspaceKey"))) ensureSessionIdle(target.optString("id"));
-        }
+        for (JSONObject row : store.rows()) if (key.equals(row.optString("workspaceKey"))) ensureSessionIdle(row.optString("id"));
     }
     private void ensureEngineIdle() throws IOException {
         if (!roomLeases.isEmpty()) throw new IOException(t("Stop the current task first."));
@@ -620,10 +552,7 @@ public final class Engine {
     private void clearRunningState() {
         turns.codexGone("");
         runningTurns.clear();
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject value = sessions.optJSONObject(i);
-            if (value != null) try { value.put("approvalPending", false); } catch (Exception ignored) {}
-        }
+        for (JSONObject chat : store.loaded()) put(chat, "approvalPending", false);
         busy = false; turnId = "";
     }
 
@@ -976,17 +905,15 @@ public final class Engine {
         if (!model.isEmpty()) params.put("model", model);
         return params;
     }
-    String codexThreadId(JSONObject session) {
+    static String codexThreadId(JSONObject session) {
         if (session == null) return "";
         if (session.has("codexThreadId")) return session.optString("codexThreadId");
         return session.has("sessionVersion") ? "" : session.optString("id");
     }
     private JSONObject sessionByCodexThreadId(String remoteId) {
         if (remoteId == null || remoteId.isBlank()) return null;
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject value = sessions.optJSONObject(i);
-            if (value != null && remoteId.equals(codexThreadId(value))) return value;
-        }
+        for (JSONObject chat : store.loaded()) if (remoteId.equals(codexThreadId(chat))) return chat;
+        for (JSONObject row : store.rows()) if (remoteId.equals(row.optString("codexThreadId"))) return session(row.optString("id"));
         return null;
     }
     private String localIdForCodexThread(String remoteId) {
@@ -1074,15 +1001,39 @@ public final class Engine {
         devTools.configure(builder, codexHome.root(), runtimeAliases()); builder.environment().put("GIT_OPTIONAL_LOCKS", "0"); builder.environment().put("GIT_TERMINAL_PROMPT", "0");
         return builder;
     }
-    /** Every chat that was not deleted, oldest first. */
-    List<JSONObject> chats() {
+    /** What the list needs to know of every chat that was not deleted, oldest first. */
+    List<JSONObject> rows() {
         List<JSONObject> out = new ArrayList<>();
-        for (int i = 0; i < sessions.length(); i++) if (sessions.optJSONObject(i) != null && !sessions.optJSONObject(i).optBoolean("deletionPending")) out.add(sessions.optJSONObject(i));
+        for (JSONObject row : store.rows()) {
+            JSONObject chat = store.loaded(row.optString("id"));
+            if (!(chat == null ? row : chat).optBoolean("deletionPending")) out.add(chat == null ? row : chats.head(chat));
+        }
+        return out;
+    }
+    /** The chat that has this one among its checkpoints, runs or queued messages, or null. */
+    JSONObject owner(String list, String id) {
+        for (JSONObject chat : store.loaded()) if (!chat.optBoolean("deletionPending") && Chats.has(chats.row(chat), list, id)) return chat;
+        for (JSONObject row : new ArrayList<>(store.rows())) if (store.loaded(row.optString("id")) == null && !row.optBoolean("deletionPending") && Chats.has(row, list, id)) return session(row.optString("id"));
+        return null;
+    }
+    /** Like {@link #rows}, with everything the index has about a chat: which checkpoints and files are its own. */
+    List<JSONObject> fullRows() {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject row : store.rows()) {
+            JSONObject chat = store.loaded(row.optString("id"));
+            if (!(chat == null ? row : chat).optBoolean("deletionPending")) out.add(chat == null ? row : chats.row(chat));
+        }
+        return out;
+    }
+    /** The pictures and files that chats have, except this one. */
+    private Set<String> files(String except) {
+        Set<String> out = new HashSet<>();
+        for (JSONObject row : fullRows()) if (!row.optString("id").equals(except)) out.addAll(Chats.strings(row.optJSONArray("files")));
         return out;
     }
     JSONObject newChat(String title) throws IOException {
         JSONObject chat = chats.create(title);
-        sessions.put(chat); active = chat; threadId = chat.optString("id"); serverThreadId = "";
+        store.add(chat); active = chat; threadId = chat.optString("id"); serverThreadId = "";
         return chat;
     }
     List<String> members(JSONObject chat) { return chats.members(chat); }
@@ -1113,17 +1064,13 @@ public final class Engine {
         return Chats.attachments(files);
     }
     void resume(String id) throws Exception {
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.getJSONObject(i);
-            if (!session.optBoolean("deletionPending") && session.optString("id").equals(id)) {
-                String key = session.optString("workspaceKey");
-                try { documents.selectProject(key); }
-                catch (Exception ignored) { documents.selectProject(""); }
-                threadId = id; serverThreadId = ""; active = session; syncCurrentTurn();
-                publish(); return;
-            }
-        }
-        throw new IOException(t("Conversation not found."));
+        JSONObject chat = session(id);
+        if (chat == null && store.damaged(id)) { publish(); throw new IOException(t("This chat could not be read. Restore it first.")); }
+        if (chat == null || chat.optBoolean("deletionPending")) throw new IOException(t("Conversation not found."));
+        try { documents.selectProject(chat.optString("workspaceKey")); }
+        catch (Exception ignored) { documents.selectProject(""); }
+        threadId = id; serverThreadId = ""; active = chat; syncCurrentTurn();
+        publish();
     }
     /** Like CodePet: fork display history, never reuse another CLI's native session. */
     private void forkChat(String sourceId,String until)throws Exception{
@@ -1156,27 +1103,17 @@ public final class Engine {
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
             "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,
             "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
-        JSONArray next=new JSONArray(sessions.toString()).put(fork);
-        persistSessions(next);replaceSessions(next);
+        save(fork);store.add(fork);
         resume(id);
     }
     private void renameSession(String id, String title) throws Exception {
         // Titles are Mobile Codex local aliases: they remain available without starting or signing in to Codex.
         String trimmed = title.trim();
         if (trimmed.isEmpty()) throw new IOException(t("Enter a conversation title."));
-        JSONArray replacement = new JSONArray(sessions.toString());
-        boolean found = false;
-        for (int i = 0; i < replacement.length(); i++) {
-            JSONObject session = replacement.getJSONObject(i);
-            if (!session.optBoolean("deletionPending") && session.optString("id").equals(id)) {
-                session.put("title", trimmed);
-                found = true;
-                break;
-            }
-        }
-        if (!found) throw new IOException(t("Conversation not found."));
-        persistSessions(replacement);
-        replaceSessions(replacement);
+        JSONObject chat = session(id);
+        if (chat == null || chat.optBoolean("deletionPending")) throw new IOException(t("Conversation not found."));
+        String before = chat.optString("title"); put(chat, "title", trimmed);
+        try { save(chat); } catch (IOException error) { put(chat, "title", before); throw error; }
     }
     /**
      * First persist a hidden tombstone. This makes an offline request durable before any
@@ -1185,71 +1122,34 @@ public final class Engine {
      */
     private boolean deleteSession(String id, JSONArray unsent) throws Exception {
         turns.stop(id); ensureSessionIdle(id);
-        boolean found = false;
-        JSONArray marked = new JSONArray(sessions.toString());
-        for (int i = 0; i < marked.length(); i++) {
-            JSONObject session = marked.getJSONObject(i);
-            if (!session.optBoolean("deletionPending") && session.optString("id").equals(id)) {
-                session.put("deletionPending", true);
-                found = true;
-                break;
-            }
-        }
-        if (!found) throw new IOException(t("Conversation not found."));
-        // Do not clear the visible/active conversation until its pending-deletion record is durable.
-        persistSessions(marked);
-        replaceSessions(marked);
+        JSONObject chat = session(id);
+        if (chat == null || chat.optBoolean("deletionPending")) throw new IOException(t("Conversation not found."));
+        put(chat, "deletionPending", true);
+        // The chat stays on the screen until this is saved.
+        try { save(chat); } catch (IOException error) { chat.remove("deletionPending"); throw error; }
         if (id.equals(threadId)) clearActive();
-        turns.approvals.forget(id); rewind.drop(session(id)); discardFiles(session(id), unsent);
-        JSONObject markedSession = session(id);
-        String remoteId = codexThreadId(markedSession);
+        turns.approvals.forget(id); rewind.drop(chat); discardFiles(chat, unsent);
+        String remoteId = codexThreadId(chat);
         if (!remoteId.isBlank() && (!ready || !deleteRemote(remoteId, false))) return true;
-
-        JSONArray remaining = withoutPendingSession(id);
-        try {
-            persistSessions(remaining);
-            replaceSessions(remaining);
-            return false;
-        } catch (IOException e) {
-            // The already durable tombstone remains in sessions and will be reconciled later.
+        try { store.remove(id); return false; }
+        catch (IOException e) {
+            // It stays marked and is removed later.
             event("notice", obj("message", t("The Codex conversation was deleted, but list cleanup will be retried later.")));
             return true;
         }
     }
-    private Leftovers leftovers() { return new Leftovers(context.getFilesDir()); }
+    Leftovers leftovers() { return new Leftovers(context.getFilesDir()); }
     /** @param unsent attachments that messages on the screen have, which are not sent yet */
     private void discardFiles(JSONObject deleted, JSONArray unsent) {
-        Set<String> unused = Leftovers.ids(deleted), used = Leftovers.ids(new JSONArray(chats()));
+        // What a damaged chat has is not known; the next start tidies up.
+        if (store.anyDamaged()) return;
+        Set<String> unused = Leftovers.ids(deleted), used = files(deleted.optString("id"));
         for (int i = 0; unsent != null && i < unsent.length(); i++) try { used.addAll(Leftovers.ids(attachments.get(unsent.optString(i)))); } catch (Exception gone) { /* Then there is nothing to keep. */ }
         unused.removeAll(used);
         leftovers().remove(unused);
     }
-    JSONObject session(String id) {
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.optJSONObject(i);
-            if (session != null && session.optString("id").equals(id)) return session;
-        }
-        return null;
-    }
-    /** A staged JSON copy invalidates JSONObject references, including an unrelated active conversation. */
-    private void replaceSessions(JSONArray replacement) {
-        sessions = replacement;
-        if (active != null) {
-            JSONObject restored = session(threadId);
-            if (restored == null) clearActive();
-            else active = restored;
-        }
-        turns.rebind();
-    }
-    private JSONArray withoutPendingSession(String id) {
-        JSONArray remaining = new JSONArray();
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.optJSONObject(i);
-            if (session != null && session.optBoolean("deletionPending") && session.optString("id").equals(id)) continue;
-            remaining.put(sessions.opt(i));
-        }
-        return remaining;
-    }
+    /** The chat itself, read from its file when it is not in memory. Keep it only during one piece of work on this thread. */
+    JSONObject session(String id) { return store.get(id); }
     private boolean deleteRemote(String id, boolean retry) {
         try {
             call("thread/delete", obj("threadId", id));
@@ -1266,23 +1166,10 @@ public final class Engine {
     }
     private void retryPendingDeletions() {
         if (!ready) return;
-        ArrayList<String> completed = new ArrayList<>();
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.optJSONObject(i);
-            if (session != null && session.optBoolean("deletionPending")) {
-                String remoteId = codexThreadId(session);
-                if (remoteId.isBlank() || deleteRemote(remoteId, true)) completed.add(session.optString("id"));
-            }
-        }
-        for (String id : completed) {
-            JSONArray remaining = withoutPendingSession(id);
-            try {
-                persistSessions(remaining);
-                replaceSessions(remaining);
-            } catch (IOException e) {
-                event("error", obj("message", t("Could not save conversation history.")));
-                return;
-            }
+        for (JSONObject row : new ArrayList<>(store.rows())) if (row.optBoolean("deletionPending")) {
+            String remoteId = row.optString("codexThreadId");
+            if (remoteId.isBlank() || deleteRemote(remoteId, true)) try { store.remove(row.optString("id")); }
+            catch (IOException e) { event("error", obj("message", t("Could not save conversation history."))); return; }
         }
     }
     private void onNotification(String method, JSONObject p) {

@@ -35,7 +35,7 @@ public class EngineAccountRestoreTest {
         context = RuntimeEnvironment.getApplication();
         delete(new File(context.getFilesDir(), "account-profiles"));
         delete(new File(context.getFilesDir(), ".codex"));
-        Files.deleteIfExists(new File(context.getFilesDir(), "sessions.json").toPath());
+        SavedChats.clear(context);
     }
     @After public void after() {
         if (engine != null) engine.io.shutdownNow();

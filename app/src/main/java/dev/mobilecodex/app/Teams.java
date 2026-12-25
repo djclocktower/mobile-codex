@@ -115,9 +115,8 @@ final class Teams {
     void retryTask(String runId, String taskId) throws Exception {
         Live live = live(runId); long now = System.currentTimeMillis();
         if (live != null) { act(live, live.run.retryTask(taskId, now)); return; }
-        for (JSONObject chat : engine.chats()) {
-            JSONObject saved = saved(chat, runId);
-            if (saved == null) continue;
+        JSONObject chat = engine.owner("runs", runId), saved = saved(chat, runId);
+        if (saved != null) {
             if (engine.working(chat.optString("id"))) throw new IOException(t("Wait until the agents are done, or stop them first."));
             engine.requireFolder(chat);
             File root = engine.documents.directory(chat.optString("workspaceKey"));

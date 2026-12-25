@@ -44,10 +44,10 @@ public class EngineTurnCompletionTest {
         // Robolectric starts with none; provide one so Engine can publish state.
         ShadowEnvironment.addExternalDir("engine-turn-completion");
         application.getSharedPreferences("notifications", 0).edit().putBoolean("enabled", false).commit();
-        engine = new Engine(application);
+        SavedChats.clear(application); engine = new Engine(application);
         session = obj("id", "local-thread", "sessionVersion", 2, "codexThreadId", "remote-thread",
             "workspaceKey", "", "messages", array(), "approvalPending", true);
-        set("sessions", array(session));
+        SavedChats.add(engine, session);
         set("active", session);
         set("threadId", "local-thread");
         set("turnId", "turn-one");
@@ -88,7 +88,7 @@ public class EngineTurnCompletionTest {
         assertEquals("Task stopped", state.getString("status"));
         assertFalse(session.getBoolean("approvalPending"));
         assertTrue(errors.isEmpty());
-        JSONArray saved = new JSONArray(Utf8Files.read(new File(application.getFilesDir(), "sessions.json").toPath()));
+        JSONArray saved = SavedChats.read(application);
         JSONObject answer = saved.getJSONObject(0).getJSONArray("messages").getJSONObject(0), image = answer.getJSONArray("parts").getJSONObject(0);
         assertEquals("interrupted", answer.getString("status")); assertEquals("failed", image.getString("state"));
         assertEquals("Image generation did not finish because the task was stopped.", image.getString("error"));
@@ -127,7 +127,7 @@ public class EngineTurnCompletionTest {
     @Test public void interruptedBackgroundTurnLeavesVisibleTaskRunning() throws Exception {
         JSONObject background = obj("id", "background-local", "sessionVersion", 2,
             "codexThreadId", "background-remote", "messages", array(), "approvalPending", true);
-        set("sessions", array(session, background));
+        SavedChats.add(engine, background);
         runningTurns().put("background-local", "background-turn");
 
         notifyCompletion("background-remote", obj("id", "background-turn", "status", "interrupted"));

@@ -55,6 +55,16 @@ public class ActivityTest {
         Activity.trimOlder(messages);
         assertTrue(messages.getJSONObject(0).toString().length() < 50_000); assertTrue(messages.getJSONObject(24).toString().length() > 150_000);
     }
+    @Test public void aLongTurnIsCutToWhatFitsButNeverItsAnswer() throws Exception {
+        String answer = "What it said. ".repeat(60_000);
+        for (int n = 0; n < 100; n++) { activity.stream("thinking", "t" + n, "It thinks. ".repeat(2000)); activity.step("s" + n, obj("title", "cmd", "output", "x".repeat(15000), "state", "done")); }
+        activity.stream("text", "a", answer); activity.close(true, "");
+        assertEquals(answer, message.getString("text")); assertEquals(answer, part(200).getString("text")); int rest = message.toString().length() - 2 * answer.length(); assertTrue(rest + " characters", rest < 1_000_000);
+        // Chats of versions that kept everything are cut the same way when they are taken over.
+        JSONArray old = new JSONArray(); for (int i = 0; i < 25; i++) old.put(obj("id", "m" + i, "text", answer, "parts", array(obj("type", "thinking", "text", "y".repeat(3_000_000)), obj("type", "text", "text", answer))));
+        Activity.trimAll(old);
+        for (int i : new int[]{0, 24}) { JSONObject row = old.getJSONObject(i); assertEquals(answer, row.getString("text")); assertEquals(answer, row.getJSONArray("parts").getJSONObject(1).getString("text")); assertTrue(row.getJSONArray("parts").getJSONObject(0).getString("text").length() < 2000); }
+    }
     @Test public void codexCommandsShowWhatWasTyped() throws Exception {
         item(false, "type", "commandExecution", "id", "c1", "command", "/bin/bash -lc 'npm test -- --grep '\\''a b'\\'''", "status", "inProgress", "aggregatedOutput", null, "exitCode", null,
             "commandActions", array(obj("type", "unknown", "command", "npm test")));
@@ -110,7 +120,7 @@ public class ActivityTest {
     }
     @Test public void aCopyOfTheMessageIsContinued() throws Exception {
         activity.stream("text", "t", "One"); activity.step("s", obj("kind", "command", "title", "ls", "state", "running")); activity.flush();
-        JSONObject saved = new JSONObject(message.toString()); activity.rebind(saved);
+        JSONObject saved = new JSONObject(message.toString()); Activity activity = new Activity(saved);
         activity.step("s", obj("state", "done")); activity.stream("text", "u", "Two"); activity.flush();
         assertEquals("done", saved.getJSONArray("parts").getJSONObject(1).getString("state")); assertEquals("Two", saved.getJSONArray("parts").getJSONObject(2).getString("text"));
         assertEquals("running", message.getJSONArray("parts").getJSONObject(1).getString("state"));
