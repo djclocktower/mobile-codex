@@ -20,7 +20,6 @@ import org.json.JSONObject;
 import org.json.JSONArray;
 import java.io.File;
 import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import static dev.mobilecodex.app.core.Json.*;
 
@@ -43,14 +42,12 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : path.endsWith(".woff2") ? "font/woff2"
             : path.endsWith(".svg") ? "image/svg+xml" : "image/png";
     }
-    static boolean isBrowserUri(Uri uri, boolean allowHttp) {
-        return ("https".equals(uri.getScheme()) || (allowHttp && "http".equals(uri.getScheme())))
+    static boolean isBrowserUri(Uri uri) {
+        return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
             && uri.getHost() != null && !uri.getHost().isEmpty() && uri.getUserInfo() == null;
     }
     static final String HOST = "appassets.androidplatform.net";
-    private static final int PICK_FOLDER = 31, EXPORT_RECOVERY = 32, IMPORT_SKILL = 33, EXPORT_IMAGE = 34, PICK_ATTACHMENTS = 35, EXPORT_ATTACHMENT = 36, INSTALL_UPDATE = 37;
-    private File exportZip;
-    private String zipRequest;
+    private static final int PICK_FOLDER = 31, IMPORT_SKILL = 33, EXPORT_IMAGE = 34, PICK_ATTACHMENTS = 35, EXPORT_ATTACHMENT = 36, INSTALL_UPDATE = 37;
     private boolean onFileDrop(android.view.View view,android.view.DragEvent drag){
         if(drag.getAction()==android.view.DragEvent.ACTION_DRAG_STARTED)return drag.getClipDescription()!=null&&drag.getLocalState()==null;
         if(drag.getAction()!=android.view.DragEvent.ACTION_DROP)return true;
@@ -80,7 +77,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private static final int MICROPHONE_PERMISSION = 82;
     private boolean loaded, foreground;
     private AppUpdates updates;
-    private String exportId = "";
     private String pendingPickerId, pendingSkillId;
     private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40;
     private String pendingProjectRequest, pendingProjectExport;
@@ -97,7 +93,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         getWindow().setNavigationBarContrastEnforced(false);
         engine = ((MobileCodexApp) getApplication()).engine();
         updates = ((MobileCodexApp) getApplication()).updates();
-        if (savedInstanceState != null) { exportId = savedInstanceState.getString("exportId", ""); pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
+        if (savedInstanceState != null) { pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
         // Request IDs belong to the old WebView. A recreated page must start a new import preview.
         if (savedInstanceState != null) { pendingProjectExport = savedInstanceState.getString("projectExport"); }
         if (savedInstanceState != null) pendingImageId = savedInstanceState.getString("imageId");
@@ -208,7 +204,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         out.putString("exportAttachmentId", exportAttachmentId);
         out.putString("imageId", pendingImageId);
         out.putString("projectExport", pendingProjectExport);
-        out.putString("skillId", pendingSkillId); out.putString("exportId", exportId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
+        out.putString("skillId", pendingSkillId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
         if (dictation != null) dictation.cancel();
@@ -301,20 +297,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     @SuppressLint("WrongConstant") // URI grant flags are explicitly masked to the two accepted constants.
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if(request==41){
-            File file=exportZip;String id=zipRequest;exportZip=null;zipRequest=null;
-            if(file==null)return;
-            Uri target=result==RESULT_OK&&data!=null?data.getData():null;
-            engine.io.execute(()->{
-                try{
-                    if(target!=null)try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
-                        java.nio.file.Files.copy(file.toPath(),out);
-                    }
-                    respond(id,obj("saved",target!=null),null);
-                }catch(Exception e){respond(id,null,e);}finally{file.delete();}
-            });
-            return;
-        }
         if (request == IMPORT_PROJECTS || request == EXPORT_PROJECTS) {
             String id = pendingProjectRequest, cacheName = pendingProjectExport;
             pendingProjectRequest = null; pendingProjectExport = null;
@@ -415,12 +397,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     catch (Exception e) { respond(id, null, e); }
                 });
             } catch (Exception e) { respond(id, null, e); }
-        } else if (request == EXPORT_RECOVERY && result == RESULT_OK && data != null && data.getData() != null) {
-            String id = exportId; exportId = ""; Uri destination = data.getData();
-            engine.io.execute(() -> {
-                try { engine.documents.exportRecovery(id, destination); event("notice", obj("message", t("Recovery copy saved."))); }
-                catch (Exception e) { event("error", obj("message", e.getMessage())); }
-            });
         }
     }
     private void installUpdate(String requestId, String sha256) {
@@ -531,7 +507,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("updates.check")) { updates.check(); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.download")) { updates.download(args.optString("sha256")); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.cancel")) { updates.cancel(); respond(id, updates.snapshot(), null); return; }
-                if (action.equals("updates.clear")) { updates.clear(); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.install")) { runOnUiThread(() -> installUpdate(id, parameters.optString("sha256"))); return; }
                 if (action.equals("updates.permission")) {
                     runOnUiThread(() -> { try { PhoneUseService.stopControl(); PhoneUseService.closeFloatingForUpdate(); startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); respond(id, obj("ok", true), null); } catch (Exception e) { respond(id, null, e); } }); return;
@@ -589,11 +564,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), IMPORT_SKILL);
                     }); return;
                 }
-                if (action.equals("ui.externalBrowser") || action.equals("ui.openLink")) {
+                if (action.equals("ui.openLink")) {
                     Uri uri = Uri.parse(args.getString("url"));
-                    boolean messageLink = action.equals("ui.openLink");
-                    if (!isBrowserUri(uri, messageLink))
-                        throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS URLs can be opened.") : t("Only HTTPS URLs can be opened."));
+                    if (!isBrowserUri(uri)) throw new IllegalArgumentException(t("Only valid HTTP or HTTPS URLs can be opened."));
                     runOnUiThread(() -> {
                         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); respond(id, obj("ok", true), null); }
                         catch (Exception e) { respond(id, null, e); }
@@ -613,41 +586,10 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id, null)); return; }
                 if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
                 if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
-                if(action.equals("ensemble.zip")){
-                    engine.io.execute(()->{
-                        try{
-                            if(!engine.documents.key().equals(parameters.getString("workspaceKey")))throw new java.io.IOException("Project changed.");
-                            File file=new Artifacts(MainActivity.this,engine.documents).zip();
-                            runOnUiThread(()->{
-                                try{
-                                    if(exportZip!=null)throw new java.io.IOException("Export already open.");
-                                    exportZip=file;zipRequest=id;
-                                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
-                                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Ensemble-project.zip"),41);
-                                }catch(Exception e){if(exportZip==file)exportZip=null;file.delete();respond(id,null,e);}
-                            });
-                        }catch(Exception e){respond(id,null,e);}
-                    });return;
-                }
                 if (action.equals("ui.projects.exportFile")) {
                     String content = args.getString("content");
                     dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
                     runOnUiThread(() -> chooseProjectFile(id, content)); return;
-                }
-                if (action.equals("ui.copyCode")) {
-                    String code = args.getString("code");
-                    runOnUiThread(() -> {
-                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                        clipboard.setPrimaryClip(ClipData.newPlainText(t("Sign-in code"), code)); respond(id, obj("ok", true), null);
-                    }); return;
-                }
-                if (action.equals("recovery.export")) {
-                    exportId = args.getString("id"); String name = args.getString("name");
-                    runOnUiThread(() -> {
-                        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
-                            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, name), EXPORT_RECOVERY);
-                        respond(id, obj("ok", true), null);
-                    }); return;
                 }
                 if (action.equals("runtime.start") || action.equals("connect.start")) {
                     runOnUiThread(() -> {

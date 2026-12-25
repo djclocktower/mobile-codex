@@ -159,10 +159,6 @@ final class AppUpdates {
         }catch(Exception error){failed(error);}finally{partial.delete();HttpURLConnection c=connection;if(c!=null)c.disconnect();connection=null;}});
     }
     synchronized void cancel(){if(busy && !status.equals("installing")){prefs.edit().putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();cancelled.set(true);HttpURLConnection c=connection;if(c!=null)c.disconnect();message=t("Cancelling…");changed();}}
-    synchronized void clear()throws Exception{
-        idle();File[] files=directory.listFiles();if(files!=null)for(File file:files)if(file.getName().matches("[a-f0-9-]+\\.(apk|part)")&&!file.delete())throw new IOException(t("Could not delete the downloaded file."));
-        prefs.edit().remove("downloaded").putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();ready=false;status=candidate==null?"idle":"available";message=t("Downloaded update deleted.");changed();
-    }
     synchronized void prepareInstall(String sha256,InstallResult result)throws Exception{
         idle();requireCandidate(sha256);if(!ready||candidate==null)throw new IOException(t("Download the APK first."));
         final JSONObject selected=parse(candidate.toString());final File file=apk();begin("verifying",t("Verifying the APK again before installation…"));

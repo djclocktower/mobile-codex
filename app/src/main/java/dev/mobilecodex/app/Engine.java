@@ -11,7 +11,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
@@ -40,7 +39,6 @@ public final class Engine {
     final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private volatile Ui ui;
     private final Set<Ui> observers = new CopyOnWriteArraySet<>();
-    private final ChangeReview changes;
     private Process process;
     // Only this exact process may be released by a widget-only refresh.
     private Process widgetProcess;
@@ -132,7 +130,6 @@ public final class Engine {
         linux = new LinuxRuntime(context, devTools, this::linuxChanged);
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
             () -> linux.status().optBoolean("enabled"));
-        changes = new ChangeReview(new File(context.getFilesDir(), "change-backups"), this::git);
         rewind = new Rewind(this, new Checkpoints(new File(context.getFilesDir(), "checkpoints"), this::gitCommand));
         chats = new Chats(this, new ProjectGit(this::gitCommand));
         workDir = new File(context.getFilesDir(), "workspace"); workDir.mkdirs();
@@ -465,15 +462,8 @@ public final class Engine {
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
                     throw new IOException(t("Chat history cannot be saved until recovery. The original is preserved."));
-                if (Set.of("changes.restore", "recovery.restore").contains(action) && !roomLeases.isEmpty())
-                    throw new IOException(t("Stop the agents' work before you change files."));
                 if (chats.handle(action, args, reply)) return;
                 switch (action) {
-                    case "ensemble.files","ensemble.preview" -> {
-                        requireScope(args);requireChatScope(args);
-                        Artifacts browser=new Artifacts(context,documents);
-                        reply.complete(action.equals("ensemble.files")?browser.browse(args.optString("query")):browser.preview(args),null);
-                    }
                     case "sessions.storage" -> reply.complete(sessionStore.status(), null);
                     case "sessions.recover" -> {
                         ensureRuntimeSettingsIdle();
@@ -615,10 +605,6 @@ public final class Engine {
                     case "files.list" -> { requireFileScope(args); reply.complete(documents.list(args.optString("path", "")), null); }
                     case "files.search" -> { requireFileScope(args); reply.complete(documents.search(args.getString("query")), null); }
                     case "files.read" -> { requireFileScope(args); reply.complete(documents.read(args.getString("path")), null); }
-                    case "files.resolveLink" -> {
-                        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("The conversation changed. Send again in the current conversation."));
-                        requireChatScope(args); reply.complete(documents.localLink(args.getString("path")),null);
-                    }
                     case "files.mention" -> { requireFileScope(args); reply.complete(documents.mention(args.getString("path"), attachments), null); }
                     case "outputs.prepare" -> {
                         requireScope(args);
@@ -627,27 +613,6 @@ public final class Engine {
                         reply.complete(new GeneratedFiles(context,documents).prepare(GeneratedFiles.path(args.getString("path")),attachments),null);
                     }
                     case "images.read" -> { requireChatScope(args); reply.complete(readImage(args.getString("path")), null); }
-                    case "recovery.list" -> reply.complete(obj("entries", documents.recoveryList()), null);
-                    case "recovery.preview" -> { requireScope(args); reply.complete(documents.previewRecovery(args.getString("id")), null); }
-                    case "recovery.restore" -> { ensureEngineIdle(); requireScope(args); JSONObject restore = documents.recoveryMutation(args.getString("id")); reply.complete(mutate(restore.getString("operation"), restore.getJSONObject("arguments")), null); }
-                    case "changes.list" -> { requireScope(args); reply.complete(changes.list(reviewDirectory()), null); }
-                    case "changes.history" -> { requireScope(args); reply.complete(obj("entries", changes.history(reviewDirectory())), null); }
-                    case "changes.preview" -> { requireScope(args); reply.complete(changes.preview(reviewDirectory(), args.getString("path")), null); }
-                    case "changes.backupPreview" -> { requireScope(args); reply.complete(changes.previewBackup(reviewDirectory(), args.getString("id")), null); }
-                    case "changes.hunks" -> { requireScope(args); reply.complete(changes.hunks(reviewDirectory(),args.getString("path"),args.optString("kind","unstaged")),null); }
-                    case "changes.hunk.apply" -> {
-                        ensureEngineIdle(); requireScope(args);
-                        if(permissionMode.equals("read-only"))throw new IOException(t("Git mutations are disabled in read-only mode."));
-                        if(terminal.busy())throw new IOException(t("Stop the running terminal command first."));
-                        JSONObject result=changes.applyHunk(reviewDirectory(),args.getString("token"),args.getString("action"));
-                        event("files.changed",result); reply.complete(result,null);
-                    }
-                    case "changes.restore" -> {
-                        ensureEngineIdle(); requireScope(args);
-                        if (permissionMode.equals("read-only")) throw new IOException(t("Cannot restore in read-only mode."));
-                        if (terminal.busy()) throw new IOException(t("Stop the running terminal command first."));
-                        JSONObject result = changes.restore(reviewDirectory(), args.getString("token")); event("files.changed", result); reply.complete(result, null);
-                    }
                     case "projects.select" -> { documents.selectProject(args.optString("key", "")); clearActive(); publish(); reply.complete(snapshot(), null); }
                     case "projects.remove" -> reply.complete(removeProject(args.getString("key")), null);
                     case "projects.rename" -> { JSONObject renamed = documents.renameProject(args.getString("key"), args.getString("name")); publish(); reply.complete(renamed, null); }
@@ -655,7 +620,6 @@ public final class Engine {
                     case "projects.import.preview" -> reply.complete(documents.previewProjects(args.getString("content")), null);
                     case "projects.import.apply" -> { ensureEngineIdle(); JSONObject imported = documents.importProjects(args.getString("content"), args.getString("token")); publish(); reply.complete(imported, null); }
                     case "projects.create" -> { ensureEngineIdle(); JSONObject created = documents.createProject(args.getString("name")); clearActive(); publish(); reply.complete(created, null); }
-                    case "projects.worktree.create" -> reply.complete(createProjectWorktree(args),null);
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
@@ -1215,36 +1179,12 @@ public final class Engine {
         if (args.has("expectedThreadId") && !args.optString("expectedThreadId").equals(threadId)) throw new IOException(t("The conversation changed. Send again in the current conversation."));
         if (args.has("workspaceKey")) requireScope(args);
     }
-    private File reviewDirectory() throws IOException {
-        documents.requireWorkspaceAvailable();
-        if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null) throw new IOException(t("This folder only supports document-provider access. Check file changes in recovery copies."));
-        return projectDirectory();
-    }
-    private byte[] git(File directory, List<String> arguments) throws Exception { return ProcessOutput.run(gitCommand(directory, arguments), 16 * 1024 * 1024, 15); }
     /** Git with the user's own settings, which never waits for a password. */
     private ProcessBuilder gitCommand(File directory, List<String> arguments) throws Exception {
         List<String> argv = new ArrayList<>(); argv.add(devTools.git().getAbsolutePath()); argv.add("--no-pager"); argv.add("--literal-pathspecs"); argv.addAll(arguments);
         ProcessBuilder builder = new ProcessBuilder(argv).directory(directory);
         devTools.configure(builder, codexHome.root(), runtimeAliases()); builder.environment().put("GIT_OPTIONAL_LOCKS", "0"); builder.environment().put("GIT_TERMINAL_PROMPT", "0");
         return builder;
-    }
-    /** Worktree checkout into a separate, explicitly granted empty project. */
-    private JSONObject createProjectWorktree(JSONObject args) throws Exception {
-        ensureEngineIdle();
-        if(terminal.busy())throw new IOException(t("Stop the running terminal command first."));
-        if("read-only".equals(permissionMode))throw new IOException(t("Git mutations are disabled in read-only mode."));
-        if(!args.has("workspaceKey")||!args.has("expectedThreadId"))throw new IOException(t("The project changed. Open it again."));
-        requireChatScope(args);
-        String source=args.getString("sourceKey"),destination=args.getString("destinationKey");
-        if(source.isBlank()||destination.isBlank()||source.equals(destination))throw new IOException(t("Choose different projects."));
-        File root=withWorkspace(source,()->{if(!source.equals(documents.key()))throw new IOException(t("The project changed. Open it again."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
-        File target=withWorkspace(destination,()->{if(!destination.equals(documents.key()))throw new IOException(t("The project changed. Open it again."));documents.requireWorkspaceAvailable();return documents.directDirectory();});
-        if(root==null||target==null)throw new IOException(t("Worktrees require directly accessible local folders."));
-        JSONObject result=ProjectWorktrees.create(root,target,this::git);
-        // Never delete a worktree or its branch automatically; the two projects
-        // are independent bindings, and removing either from the UI is non-destructive.
-        documents.selectProject(destination);clearActive();publish();
-        return result.put("workspaceKey",destination);
     }
     /** Every chat that was not deleted, oldest first. */
     List<JSONObject> chats() {

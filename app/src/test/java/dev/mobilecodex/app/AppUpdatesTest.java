@@ -68,7 +68,7 @@ public class AppUpdatesTest {
         assertThrows(ExecutionException.class,this::prepare);assertFalse(updates.snapshot().getBoolean("ready"));
     }
     @Test public void rechecksApkAndLocksChangesUntilInstallerReturns()throws Exception{
-        assertEquals(apk,prepare());assertEquals("installing",updates.snapshot().getString("status"));assertThrows(IOException.class,()->updates.configure("other/repo",true));assertThrows(IOException.class,updates::clear);
+        assertEquals(apk,prepare());assertEquals("installing",updates.snapshot().getString("status"));assertThrows(IOException.class,()->updates.configure("other/repo",true));
         updates.installEnded();assertFalse(updates.snapshot().getBoolean("busy"));assertTrue(updates.snapshot().getBoolean("ready"));
     }
     @Test public void changedApkAndWrongSignerNeverReachInstaller()throws Exception{

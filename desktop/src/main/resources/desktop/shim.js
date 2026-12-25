@@ -139,7 +139,6 @@
       if (name === 'attachments.pick') return relay(id, pickAttachments(args));
       if ((name === 'project.pick' || name === 'skills.import') && !args.path)
         return void chooseFolder(name === 'project.pick' ? 'Open a folder' : 'Choose a skill folder').then(path => path ? post({id, action: name, args: {...args, path}}) : answer(id, {cancelled: true}));
-      if (name === 'ui.copyCode') return relay(id, navigator.clipboard.writeText(String(args.code || '')).then(() => ({ok: true})));
       if (name === 'ui.textSize') return relay(id, ask(name, args).then(result => { applyTextSize(result.percent); return result; }));
       if (name.startsWith('notifications.')) return relay(id, notifications(name, args));
       if (name === 'chat.send') allowNotifications();

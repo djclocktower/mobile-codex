@@ -8,18 +8,13 @@ import android.provider.DocumentsContract;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -123,17 +118,6 @@ final class DesktopApp implements Engine.Ui {
                     offer(page, args.optString("name", "codex-image.png"), engine.images.mime(imageId), () -> engine.images.open(imageId));
                     respond(page, id, obj("ok", true), null);
                 }
-                case "recovery.export" -> {
-                    String recoveryId = args.getString("id");
-                    offer(page, args.getString("name"), "application/octet-stream", () -> {
-                        File copy = File.createTempFile("recovery-", ".bin", context.getCacheDir());
-                        try {
-                            engine.documents.exportRecovery(recoveryId, Uri.parse("content://" + DocumentsContract.AUTHORITY + "/document/" + Uri.encode(DocumentsContract.documentId(copy))));
-                            return new java.io.ByteArrayInputStream(Files.readAllBytes(copy.toPath()));
-                        } finally { copy.delete(); }
-                    });
-                    respond(page, id, obj("ok", true), null);
-                }
                 case "ui.projects.exportFile" -> {
                     String content = args.getString("content");
                     dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
@@ -145,23 +129,14 @@ final class DesktopApp implements Engine.Ui {
                     context.getSharedPreferences("notifications", 0).edit().putBoolean("enabled", args.optBoolean("enabled", true)).putBoolean("vibration", false).apply();
                     respond(page, id, notifications(), null);
                 }
-                case "updates.state", "updates.configure", "updates.cancel", "updates.clear" -> respond(page, id, updates(), null);
-                case "ensemble.zip" -> {
-                    if (!engine.documents.key().equals(args.getString("workspaceKey"))) throw new IOException("Project changed.");
-                    offer(page, "Ensemble-project.zip", "application/zip", () -> {
-                        File file = new Artifacts(context, engine.documents).zip();
-                        try { return new java.io.ByteArrayInputStream(Files.readAllBytes(file.toPath())); } finally { file.delete(); }
-                    });
-                    respond(page, id, obj("saved", true), null);
-                }
+                case "updates.state", "updates.configure", "updates.cancel" -> respond(page, id, updates(), null);
                 case "ui.textSize" -> {
                     if (args.has("percent")) AppTextSize.set(context, AppTextSize.requireSupportedNumber(args.get("percent")));
                     respond(page, id, AppTextSize.snapshot(context), null);
                 }
-                case "ui.externalBrowser", "ui.openLink" -> {
-                    boolean messageLink = action.equals("ui.openLink");
-                    URI link = web(args.getString("url"), messageLink);
-                    if (link == null) throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS addresses can be opened.") : t("Only HTTPS addresses can be opened."));
+                case "ui.openLink" -> {
+                    URI link = web(args.getString("url"));
+                    if (link == null) throw new IllegalArgumentException(t("Only valid HTTP or HTTPS addresses can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
                 case "project.pick" -> {
@@ -223,10 +198,10 @@ final class DesktopApp implements Engine.Ui {
             "busy", false, "ready", false, "received", 0, "candidate", JSONObject.NULL, "repository", "", "prereleases", false,
             "versionName", version, "versionCode", "PC", "canInstall", false, "canCancel", false);
     }
-    private static URI web(String value, boolean allowHttp) {
+    private static URI web(String value) {
         try {
             URI link = new URI(value);
-            boolean scheme = "https".equals(link.getScheme()) || (allowHttp && "http".equals(link.getScheme()));
+            boolean scheme = "https".equals(link.getScheme()) || "http".equals(link.getScheme());
             return scheme && link.getHost() != null && !link.getHost().isEmpty() && link.getRawUserInfo() == null ? link : null;
         } catch (Exception invalid) { return null; }
     }
