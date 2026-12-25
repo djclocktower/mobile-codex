@@ -15,11 +15,20 @@ check('one press connects an agent, then a folder, then the first chat', {scene:
 });
 check('the pasted code, an error and cancelling', {scene: 'fresh'}, async ({page, called, engine, button}) => {
   await engine(`Object.assign(state.agents.claude, {state: 'connecting', step: 'waiting', needsCode: true, url: 'https://example.com'}); Object.assign(state.agents.gemini, {state: 'error', error: 'Google did not accept this account.', log: 'denied'})`);
-  await page.getByLabel('Your browser shows a code. Copy it and paste it here.').fill(' abc#def '); await page.keyboard.press('Enter');
+  await page.getByLabel('Paste the code your browser shows. If there is none, paste the whole address of the page it ended on.').fill(' abc#def '); await page.keyboard.press('Enter');
   assert.deepEqual(await called('connect.code'), {agent: 'claude', code: 'abc#def'});
   await page.getByRole('alert').getByText('Google did not accept this account.').waitFor();
   await button('Cancel Claude').click(); assert.deepEqual(await called('connect.cancel'), {agent: 'claude'}); await button('Connect Claude').waitFor();
   await button('Try again: Gemini').click(); assert.deepEqual(await called('connect.start'), {agent: 'gemini'});
+});
+check('a browser that does not come back: the address or a code can be pasted', {scene: 'fresh', speed: 20}, async ({page, called, button}) => {
+  await button('Connect Codex').click(); await button('Browser did not come back?').click(); assert.deepEqual(await called('connect.open'), {agent: 'codex', manual: true});
+  await page.getByLabel(/^Paste the code/).fill('http://localhost:1455/auth/callback?code=x'); await button('Continue').click();
+  assert.deepEqual(await called('connect.code'), {agent: 'codex', code: 'http://localhost:1455/auth/callback?code=x'}); await page.getByText('sam@example.com · Pro').waitFor();
+});
+check('sign-ins that are found a moment after the start change nothing on the screen but the usage', {late: 1, speed: 2}, async ({page}) => {
+  await page.locator('.home').waitFor(); assert.equal(await page.locator('.connect, .composer-notice, .invite').count(), 0); assert.equal(await page.getByText('Connect an agent').count(), 0);
+  const at = () => page.locator('.composer').boundingBox(), before = await at(); await page.locator('.usage-item', {hasText: '41%'}).waitFor(); assert.deepEqual(await at(), before);
 });
 check('Android asks for access to files before a folder', {scene: 'fresh', phone: true}, async ({page, called, engine, button}) => {
   await engine(`state.permissions.allFilesAccess = false`); await button('Connect Codex').click(); await button('Start').click();
@@ -30,8 +39,8 @@ check('Android asks for access to files before a folder', {scene: 'fresh', phone
 });
 check('works on a small phone, and can be opened again later', {scene: 'fresh', phone: true, width: 320, height: 568}, async ({page, engine, button, wide}) => {
   await engine(`Object.assign(state.agents.claude, {state: 'connecting', step: 'waiting', needsCode: true, url: 'https://example.com', log: 'x'.repeat(300)})`);
-  assert.ok(await wide() <= 0); await button('Cancel Claude').click(); await button('Connect Codex').click(); await button('Start').click(); await button('Start without a project').click();
-  await page.keyboard.press('Control+k'); await page.keyboard.type('connect an'); await page.keyboard.press('Enter');
+  assert.ok(await wide() <= 0); await button('Cancel Claude').click(); await button('Connect Codex').click(); await button('Start').click(); await button('Start without a project').click(); await page.locator('.app').waitFor();
+  await page.keyboard.press('Control+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type('connect an'); await page.keyboard.press('Enter');
   await button('Connect Gemini').waitFor(); await button('Back').click(); await page.locator('.app').waitFor();
 });
 check('fits with text at twice the size', {scene: 'fresh', phone: true}, async ({page, engine, wide}) => {

@@ -94,7 +94,7 @@ test('stopping a running agent ends its turn as interrupted',{timeout:20000},asy
 });
 test('real service shutdown closes an installed-provider setup subprocess',{timeout:20000},async t=>{
  const s=start(t);let pid;
- await s.call('agents.provider.login',{provider:'agy'});
+ await s.call('agents.provider.connect',{provider:'agy'});
  const output=await s.waitEvent(e=>e.method==='agents.setup'&&e.params.kind==='output'&&/^\d+$/.test(e.params.text));pid=Number(output.params.text);
  assert.doesNotThrow(()=>process.kill(pid,0));
  const exit=once(s.child,'exit');await s.call('agents.shutdown');await exit;

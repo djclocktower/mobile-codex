@@ -19,18 +19,18 @@ check('thirty projects stay readable: old ones are closed, long ones are short, 
   assert.equal(await group('project-20').locator('.chat-row').count(), 0); await group('project-20').getByText('Needs you').waitFor({state: 'attached'});
   await group('project-20').locator('.group-head').click(); await group('project-20').locator('.chat-row').first().waitFor();
   await page.reload(); await engine(many); await group('project-20').locator('.chat-row').first().waitFor();
-  await group('project-3').getByText('Folder missing').waitFor(); assert.equal(await button('New chat in project-3').count(), 0);
+  await group('project-3').getByText('Folder not found').waitFor(); assert.equal(await button('New chat in project-3').count(), 0);
   assert.match(await page.title(), /^\(2\) Ensemble$/);
 });
 check('the palette finds chats, projects, actions and settings from the keyboard', {scene: 'solo'}, async ({page, called}) => {
-  const top = () => page.locator('[role="option"][aria-selected="true"] .palette-label').innerText();
-  await page.keyboard.press('Control+k'); await page.getByRole('combobox').waitFor();
+  const top = () => page.locator('[role="option"][aria-selected="true"] .palette-label').innerText(), find = async () => { await page.keyboard.press('Control+k'); await page.getByRole('combobox').waitFor(); };
+  await find();
   await page.keyboard.type('rdar'); assert.equal(await top(), 'Dark mode for the radar map'); await page.keyboard.press('Enter'); assert.deepEqual(await called('chat.open'), {id: 'th2'});
-  await page.getByRole('combobox').waitFor({state: 'detached'}); await page.keyboard.press('Control+k'); await page.keyboard.type('zzzz'); await page.getByText('Nothing matches “zzzz”.').waitFor();
+  await page.getByRole('combobox').waitFor({state: 'detached'}); await find(); await page.keyboard.type('zzzz'); await page.getByText('Nothing matches “zzzz”.').waitFor();
   await page.getByRole('combobox').fill('portf'); assert.equal(await top(), 'portfolio'); await page.getByRole('combobox').fill('');
   const first = await top(); await page.keyboard.press('ArrowDown'); assert.notEqual(await top(), first); await page.keyboard.press('ArrowUp'); assert.equal(await top(), first);
   await page.getByRole('combobox').fill('dark'); await page.getByRole('option', {name: 'Use the dark theme'}).click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-  await page.keyboard.press('Control+k'); await page.keyboard.type('text size'); await page.keyboard.press('Enter'); await page.getByRole('dialog', {name: 'Settings'}).getByRole('button', {name: 'Text size: Normal'}).waitFor();
+  await find(); await page.keyboard.type('text size'); await page.keyboard.press('Enter'); await page.getByRole('dialog', {name: 'Settings'}).getByRole('button', {name: 'Text size: Normal'}).waitFor();
 });
 check('shortcuts, the list of them, and a sidebar that can go away or change width', {scene: 'team'}, async ({page, called, button}) => {
   const ui = key => page.evaluate(async key => (await import('/app/store.js')).get().ui[key], key);
@@ -42,7 +42,7 @@ check('shortcuts, the list of them, and a sidebar that can go away or change wid
   const edge = page.getByRole('separator', {name: 'Sidebar width'}), width = () => page.locator('.sidebar').evaluate(n => Math.round(n.getBoundingClientRect().width)), before = await width();
   await edge.focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(40); assert.equal(await width(), before + 16);
   const box = await edge.boundingBox(); await page.mouse.move(box.x + 4, 300); await page.mouse.down(); await page.mouse.move(380, 300); await page.mouse.up(); await page.waitForTimeout(40); assert.equal(await width(), 380);
-  await page.keyboard.press('Control+b'); await page.locator('.sidebar').waitFor({state: 'detached'}); await button('Show the sidebar (Ctrl B)').click(); await page.locator('.sidebar').waitFor();
+  await page.keyboard.press('Control+b'); await page.locator('.sidebar').waitFor({state: 'detached'}); await button('Show the sidebar (Ctrl+B)').click(); await page.locator('.sidebar').waitFor();
   await page.keyboard.press('Control+Shift+O'); await called('chat.new');
 });
 check('the chat name is changed in place, and shown in the window title', {scene: 'solo'}, async ({page, called, calls, button}) => {

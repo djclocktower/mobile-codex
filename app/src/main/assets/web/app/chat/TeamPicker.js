@@ -3,13 +3,9 @@ import {html, useRef, useState} from '../../vendor/preact.js';
 import {act, AGENTS, NAMES, setUi} from '../store.js';
 import {Icon, Mark, Marks} from '../icons.js';
 import {Button, IconButton, Menu, MenuItem, Popover, Switch} from '../ui.js';
+import {effortName, modelOf, pickModel, tightest, tune} from '../agents.js';
 import {cls, list, resets} from '../format.js';
 
-const EFFORT = {none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra', max: 'Max', ultra: 'Ultra'};
-const effortName = id => EFFORT[id] || id;
-export const modelOf = agent => agent.models?.find(m => m.id === agent.model) || agent.models?.find(m => m.default) || agent.models?.[0];
-/** The limit that runs out first. */
-export const tightest = agent => (agent?.usage || []).reduce((low, row) => !low || row.remaining < low.remaining ? row : low, null);
 const leadFirst = (members, lead) => [...members].sort((a, b) => (b === lead) - (a === lead));
 
 const crew = (members, lead) => { const rest = members.filter(id => id !== lead).map(id => NAMES[id]); return rest.length ? `${NAMES[lead]} leads, with ${list(rest)}` : NAMES[lead]; };
@@ -48,19 +44,15 @@ function AgentRow({agent, on, last, tuning, onToggle, onTune}) {
 }
 function Tune({agent, model}) {
   const efforts = model?.efforts || [];
-  const set = patch => act('agent.set', {agent: agent.id, model: model.id, effort: agent.effort, fast: !!agent.fast, ...patch});
-  const pick = id => {
-    const next = agent.models.find(m => m.id === id), known = next.efforts || [];
-    set({model: id, effort: known.includes(agent.effort) ? agent.effort : known.includes('medium') ? 'medium' : known[known.length - 1] || '', fast: !!agent.fast && !!next.fast});
-  };
   return html`<div class="who-tune">
-    <label class="tune-line"><span>Model</span><span class="tune-select"><select class="input" value=${model.id} onChange=${e => pick(e.target.value)}>${agent.models.map(m => html`<option key=${m.id} value=${m.id} selected=${m.id === model.id}>${m.label}</option>`)}</select><${Icon} name="down" size="sm"/></span></label>
-    ${efforts.length > 0 && html`<div class="tune-line"><span>Effort</span><div class="segmented" role="radiogroup" aria-label=${agent.name + ' effort'}>${efforts.map(e => html`<button key=${e} type="button" role="radio" aria-checked=${String(e === agent.effort)} onClick=${() => set({effort: e})}>${effortName(e)}</button>`)}</div></div>`}
-    ${model.fast && html`<div class="tune-line"><span>Faster answers<small>Uses more of your limit</small></span><${Switch} checked=${agent.fast} label="Faster answers" onChange=${fast => set({fast})}/></div>`}</div>`;
+    <label class="tune-line"><span>Model</span><span class="tune-select"><select class="input" value=${model.id} onChange=${e => pickModel(agent, e.target.value)}>${agent.models.map(m => html`<option key=${m.id} value=${m.id} selected=${m.id === model.id}>${m.label}</option>`)}</select><${Icon} name="down" size="sm"/></span></label>
+    ${efforts.length > 0 && html`<div class="tune-line"><span>Effort</span><div class="segmented" role="radiogroup" aria-label=${agent.name + ' effort'}>${efforts.map(e => html`<button key=${e} type="button" role="radio" aria-checked=${String(e === agent.effort)} onClick=${() => tune(agent, {effort: e})}>${effortName(e)}</button>`)}</div></div>`}
+    ${model.fast && html`<div class="tune-line"><span>Fast mode<small>Quicker answers, uses more of your plan</small></span><${Switch} checked=${agent.fast} label="Fast mode" onChange=${fast => tune(agent, {fast})}/></div>`}</div>`;
 }
 /** Connecting happens here too; only a sign-in that needs a code goes to its own page. */
 function ConnectRow({agent, on, onRemove}) {
   const {id, name, state} = agent, busy = state === 'connecting';
+  if (state === 'unknown') return html`<${Mark} agent=${id}/><span class="grow"><span class="who-name">${name}</span><small role="status">Checking…</small></span>`;
   return html`<${Mark} agent=${id} working=${busy}/><span class="grow"><span class="who-name">${name}</span><small role="status" class=${state === 'error' ? 'who-low' : ''}>${busy ? agent.detail || 'Connecting…' : state === 'error' ? agent.error : on ? 'Not connected, so it will not take part' : 'Not connected'}</small>
       ${busy && agent.progress != null && html`<progress class="who-progress" value=${agent.progress} max="1" aria-label=${'Setting up ' + name}/>`}</span>
     ${busy ? html`${agent.needsCode ? html`<${Button} size="sm" kind="primary" onClick=${() => setUi({page: {name: 'connect'}})}>Enter code<//>` : agent.url && html`<${Button} size="sm" onClick=${() => act('connect.open', {agent: id})}>Open again<//>`}<${IconButton} size="sm" icon="close" label=${'Stop connecting ' + name} onClick=${() => act('connect.cancel', {agent: id})}/>`

@@ -14,7 +14,7 @@ function set(next) {
   for (const fn of subscribers) fn();
 }
 /** What was said goes where the caret was; if the text changed meanwhile, to the end. */
-export function merge(current, {text, original, start, end}) {
+function merge(current, {text, original, start, end}) {
   if (!text) return current;
   if (current !== original) return current + (!current || /\s$/.test(current) ? '' : '\n') + text;
   const from = Math.min(current.length, start ?? current.length), to = Math.max(from, Math.min(current.length, end ?? from));

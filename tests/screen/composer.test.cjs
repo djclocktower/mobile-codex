@@ -12,7 +12,7 @@ screen('a new chat is written and sent with the keyboard', {scene: 'home', speed
 });
 screen('on a phone Enter is a new line and the button sends', {scene: 'home', device: 'android', speed: 20}, async ({page, field, called, calls}) => {
   const send = page.getByRole('button', {name: 'Send', exact: true});
-  assert.equal(await send.isDisabled(), true);
+  await page.getByRole('button', {name: 'Dictate'}).waitFor(); assert.equal(await send.count(), 0);   // an empty field offers dictation in its place
   await field.tap(); await page.keyboard.type('One'); await page.keyboard.press('Enter'); await page.keyboard.type('two');
   assert.equal((await calls('chat.send')).length, 0);
   await send.tap();

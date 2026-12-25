@@ -4,10 +4,10 @@ import {NAMES, act, setUi, useStore} from '../store.js';
 import {Icon, Mark, Marks} from '../icons.js';
 import {Button, DiffStat, IconButton, Menu, MenuItem, MenuLabel, useNow, useWide} from '../ui.js';
 import {ago, basename, clock, cls, dirname, duration, list, plural} from '../format.js';
+import {RUN_STATUS, towards} from '../work.js';
 import {Markdown} from '../chat/Markdown.js';
 import {stepLabel} from '../chat/Steps.js';
 
-const STATUS = {planning: 'Planning', working: 'Working', reviewing: 'Checking the work', reporting: 'Writing the summary', done: 'Done', stopped: 'Stopped', failed: 'Did not finish'};
 const ACTIVE = ['working', 'changes', 'review'], CLOSED = ['done', 'failed', 'skipped'];
 const TASK_ICON = {waiting: 'clock', review: 'eye', done: 'check', failed: 'warn', skipped: 'minus'};
 const TASK_WORD = {waiting: 'Waiting', working: 'Working', review: 'Being checked', changes: 'Fixing', done: 'Done', failed: 'Did not work', skipped: 'Stopped'};
@@ -46,7 +46,7 @@ function job(run, id) {
   return run.tasks.some(t => t.owner === id && t.status === 'done') ? {text: 'Finished', done: true} : {text: 'Ready to help'};
 }
 /** Tasks in the order they can start: everything in one group can happen side by side. */
-export function stages(tasks) {
+function stages(tasks) {
   const byId = new Map(tasks.map(t => [t.id, t])), depth = new Map();
   const at = (task, seen = []) => {
     if (depth.has(task.id)) return depth.get(task.id);
@@ -131,7 +131,6 @@ function useConversation(run) {
   const reviewedAt = useStore(s => Object.fromEntries((s.engine.thread?.messages || []).filter(m => m.runId === run?.id && m.phase === 'review' && m.taskId).map(m => [m.taskId, m.endedAt || m.createdAt])));
   return useMemo(() => run ? conversation(run, reviewedAt) : [], [run, reviewedAt]);
 }
-const towards = to => to === 'all' ? 'everyone' : to === 'user' ? 'you' : NAMES[to];
 function Talk({run, notes, box}) {
   const [all, setAll] = useState(false);
   const shown = all ? notes : notes.slice(-NOTES);
@@ -180,7 +179,7 @@ function Result({text}) {
 function Picker({runs, run, onPick}) {
   const asked = useStore(s => Object.fromEntries(runs.map(r => [r.id, s.engine.thread?.messages.find(m => m.id === r.messageId)?.text || ''])));
   return html`<${Menu} align="end" label="Team runs in this chat" button=${props => html`<button type="button" class="chip" ...${props}>${runs.indexOf(run) + 1} of ${runs.length}<${Icon} name="down" size="sm"/></button>`}>${close => html`<${MenuLabel}>Team work in this chat<//>
-    ${[...runs].reverse().map(r => html`<${MenuItem} key=${r.id} checked=${r.id === run.id} hint=${[STATUS[r.status], ago(r.startedAt)].join(' · ')} onClick=${() => { onPick(r.id); close(); }}><span class="board-picker-text">${asked[r.id] || plural(r.tasks.length, 'task')}</span><//>`)}`}<//>`;
+    ${[...runs].reverse().map(r => html`<${MenuItem} key=${r.id} checked=${r.id === run.id} hint=${[RUN_STATUS[r.status], ago(r.startedAt)].join(' · ')} onClick=${() => { onPick(r.id); close(); }}><span class="board-picker-text">${asked[r.id] || plural(r.tasks.length, 'task')}</span><//>`)}`}<//>`;
 }
 
 export function Team({arg}) {
@@ -199,7 +198,7 @@ export function Team({arg}) {
   const toggle = id => { const next = new Set(open); if (!next.delete(id)) next.add(id); setOpen(next); };
   return html`<div class="board">
     <div class="panel-scroll">
-      <div class="board-head"><div class="grow"><h2 role="status">${STATUS[run.status]}${over && html` <${Clock} from=${run.startedAt} to=${run.endedAt}/>`}</h2>
+      <div class="board-head"><div class="grow"><h2 role="status">${RUN_STATUS[run.status]}${over && html` <${Clock} from=${run.startedAt} to=${run.endedAt}/>`}</h2>
         <p class="hint">${!over && html`<${Clock} from=${run.startedAt}/>`}${run.tasks.length > 0 && html`<span>${over && done === run.tasks.length ? plural(done, 'task') : `${done} of ${plural(run.tasks.length, 'task')} done`}</span>`}</p></div>
         ${runs.length > 1 && html`<${Picker} runs=${runs} run=${run} onPick=${pick}/>`}</div>
       ${run.tasks.length > 0 && html`<div class="board-progress" aria-hidden="true">${groups.flat().map(t => html`<span key=${t.id} class=${t.status} data-agent=${t.owner}/>`)}</div>`}

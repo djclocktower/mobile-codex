@@ -1,6 +1,6 @@
 /* What the sidebar, the top bar, the palette and the shortcuts can all do. */
 import {act, get, setUi} from '../store.js';
-import {ask} from '../ui.js';
+import {ask, DOCKED} from '../ui.js';
 
 export const ATTENTION = ['approval', 'unread', 'error'];
 export const NO_PROJECT = 'No project';
@@ -14,7 +14,8 @@ export function newChat(projectKey = get().engine.project?.key || '') {
   setUi({sidebar: false, page: null});
   return act('chat.new', {projectKey});
 }
-export function openChat(id) { setUi({sidebar: false, page: null}); return act('chat.open', {id}); }
+/** Whatever covers the chat goes away; a panel beside it stays. */
+export function openChat(id) { setUi({sidebar: false, page: null, palette: false, ...!matchMedia(DOCKED).matches && {panel: null}}); return act('chat.open', {id}); }
 /** Steps through the chats in the order of their last change. */
 export function stepChat(by) {
   const {engine} = get(), rows = recent(engine.threads);

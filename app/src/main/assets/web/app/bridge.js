@@ -16,7 +16,7 @@ export function on(name, fn) {
   listeners.get(name).add(fn);
   return () => listeners.get(name).delete(fn);
 }
-export function emit(name, data) { for (const fn of listeners.get(name) || []) fn(data); }
+function emit(name, data) { for (const fn of [...listeners.get(name) || []]) try { fn(data); } catch (error) { console.error(name, error); } }
 
 const early = [];
 let open = false;

@@ -7,6 +7,7 @@
     "test:project-transfer": "node tools/verify_project_transfer.cjs",
     "desktop": "node packages/desktop-companion/cli.cjs",
     "test:screen": "node --test tests/screen/*.test.cjs",
+    "test:sign-in": "node tools/test_sign_in.cjs",
     "preview": "node tools/preview/server.cjs",
     "preview:shots": "node tools/preview/shots.cjs"
   },

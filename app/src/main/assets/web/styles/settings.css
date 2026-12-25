@@ -37,8 +37,6 @@
 .checks { padding: var(--s1) 0; } .checks li { display: flex; align-items: center; gap: var(--s2); min-height: 1.75rem; font-size: var(--t-sm); } .checks span { width: 5rem; } .checks code { flex: 1; color: var(--text-2); font-size: var(--t-xs); } .checks .ok .icon { color: var(--ok); } .checks .bad .icon { color: var(--warn); }
 .about { display: grid; justify-items: center; gap: var(--s1); padding: var(--s6) 0 var(--s8); text-align: center; } .about h3 { margin-top: var(--s2); font-size: var(--t-lg); } .about p { color: var(--text-2); font-size: var(--t-sm); }
 .notes { padding: var(--s2) 0; font-size: var(--t-sm); } .notes summary { cursor: pointer; font-weight: 500; } .notes pre { margin-top: var(--s2); max-height: 14rem; overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
-.skeleton { height: 2.25rem; margin: var(--s2) 0; border-radius: var(--r-md); background: var(--hover); animation: breath 1.4s ease-in-out infinite alternate; } .skeleton.tall { height: 9rem; }
-@keyframes breath { to { opacity: .45; } }
 
 /* The whole screen on a phone: the list of pages, then a page. */
 @media (max-width: 720px) {

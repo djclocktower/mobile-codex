@@ -164,10 +164,8 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
             binary = Path(directory) / '.local/bin/agy'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'original')
-            with patch.object(sys,'argv',['runtime','agy','install']), patch.object(runtime,'environment',return_value={'HOME':directory}), patch.object(runtime,'capture',return_value=(0,'','--conversation --input-format --output-format')), patch.object(runtime,'download_installer') as download, patch.object(runtime,'emit') as emit:
-                with self.assertRaises(SystemExit) as result:
-                    runtime.main()
-                self.assertEqual(result.exception.code,0)
+            with patch.object(runtime,'capture',return_value=(0,'','--conversation --input-format --output-format\n  login   Sign in')), patch.object(runtime,'download_installer') as download, patch.object(runtime,'emit') as emit:
+                self.assertEqual(runtime.install('agy',str(binary),{'HOME':directory}),0)
                 download.assert_not_called()
                 self.assertEqual(emit.call_args.kwargs['kind'],'output')
                 self.assertEqual(binary.read_bytes(),b'original')
@@ -176,7 +174,7 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'agy'
             binary.write_bytes(b'original')
-            with patch.object(runtime,'usable_agy',return_value=False), patch.object(runtime,'download_installer'), patch.object(runtime,'terminal',return_value=0):
+            with patch.object(runtime,'usable',return_value=False), patch.object(runtime,'download_installer'), patch.object(runtime,'terminal',return_value=0):
                 with self.assertRaises(RuntimeError):
                     runtime.install_existing_agy(binary,'install.sh','url',{})
                 self.assertEqual(binary.read_bytes(),b'original')
@@ -184,14 +182,10 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
     def test_agy_installer_does_not_receive_unsupported_shell_bootstrap_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             installer = Path(directory) / 'official-install.sh'
-            with patch.object(sys, 'argv', ['provider-runtime.py', 'agy', 'install']), \
-                 patch.object(runtime, 'environment', return_value={'HOME': directory}), \
-                 patch.object(runtime, 'download_installer') as download, \
+            with patch.object(runtime, 'download_installer') as download, \
                  patch.object(runtime, 'WORKSPACE', Path(directory)), \
                  patch.object(runtime, 'terminal', return_value=0) as terminal:
-                with self.assertRaises(SystemExit) as result:
-                    runtime.main()
-                self.assertEqual(result.exception.code, 0)
+                self.assertEqual(runtime.install('agy', str(Path(directory) / 'agy'), {'HOME': directory}), 0)
                 download.assert_called_once_with('https://antigravity.google/cli/install.sh', installer, {'HOME': directory})
                 terminal.assert_called_once_with(['/bin/bash', str(installer)], {'HOME': directory})
 

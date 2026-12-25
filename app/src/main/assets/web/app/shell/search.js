@@ -29,7 +29,7 @@ function one(value, term) {
   return loose === null ? null : 700 + loose + longer;
 }
 /** Every word typed has to be in the name or, for less, in the other words. */
-export function score(query, name, words = '') {
+function score(query, name, words = '') {
   let total = 0;
   for (const term of fold(query).split(' ')) {
     const direct = one(fold(name), term), other = fold(words).includes(term) ? 600 : null;

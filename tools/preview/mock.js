@@ -1,5 +1,7 @@
 /* A stand-in for the engine that follows docs/architecture.md. No accounts, no network.
-   Used by the preview server and the browser tests. ?scene=fresh|home|solo|team|team-done|approval|question|errors|long */
+   Used by the preview server and the browser tests. ?scene=fresh|home|solo|team|team-done|approval|question|errors|long
+   &platform=android|pc  &theme=light|dark  &speed=4  &late=1 (sign-ins are found a moment after the start)
+   window.__mock = {calls, state, publish, send, actions}: change the state, publish it, replace an action. */
 (() => {
   'use strict';
   const query = new URLSearchParams(location.search), scene = query.get('scene') || 'home', speed = Number(query.get('speed') || 1);
@@ -100,16 +102,20 @@
     if (m.status === 'streaming') Object.assign(m, {status: 'complete', endedAt: Date.now()});
     state.thread.working = false; publish();
   }
-  async function connect(id) {
-    const a = state.agents[id], go = (stepName, detail, progress = null) => { if (a.state !== 'connecting') throw 0; Object.assign(a, {step: stepName, detail, progress}); publish(); };
+  /** `add`: another Codex account, while the one in use stays connected until the new one is. */
+  async function connect(id, add) {
+    const a = state.agents[id]; if (a.state === 'connecting' || a.state === 'connected' && !add) return;
+    if (add) before[id] = {...a};
+    const go = (stepName, detail, progress = null) => { if (a.state !== 'connecting') throw 0; Object.assign(a, {step: stepName, detail, progress}); publish(); };
     Object.assign(a, {state: 'connecting', error: '', log: ''});
     try {
       if (id !== 'codex') { go('installing', 'Installing ' + a.name + '. This happens once.', .1); for (const p of [.35, .6, .85]) { await wait(500); a.log += 'Downloading… ' + p * 100 + '%\n'; go('installing', a.detail, p); } }
-      go('opening', 'Opening your browser'); await wait(500); a.url = 'https://example.com/sign-in'; go('waiting', 'Finish signing in in your browser. This page updates by itself.'); await wait(2500);
+      go('opening', 'Opening your browser'); await wait(500); a.url = 'https://example.com/sign-in'; go('waiting', 'Finish signing in in your browser. This page updates by itself.'); await wait(2500); while (a.needsCode && !a.code) await wait(100);
       go('finishing', 'Checking your account'); await wait(500);
-      Object.assign(a, ready[id], {step: '', detail: '', url: '', progress: null}); if (!state.draft.members.includes(id)) state.draft.members.push(id); state.draft.lead ||= id; publish();
+      Object.assign(a, ready[id], CLEAR, add && {account: 'new@example.com', accounts: [...before[id].accounts.map(x => ({...x, active: false})), {key: uid('k'), email: 'new@example.com', plan: 'Pro', active: true}]}); delete before[id]; if (!state.draft.members.includes(id)) state.draft.members.push(id); state.draft.lead ||= id; publish();
     } catch { /* cancelled */ }
   }
+  const CLEAR = {step: '', url: '', detail: '', progress: null, needsCode: false, code: ''}, before = {};
   const files = {'': [{name: 'src', path: 'src', type: 'directory'}, {name: 'test', path: 'test', type: 'directory'}, {name: 'package.json', path: 'package.json', type: 'file', size: 812}, {name: 'README.md', path: 'README.md', type: 'file', size: 2304}], src: [{name: 'alerts', path: 'src/alerts', type: 'directory'}, {name: 'forecast.js', path: 'src/forecast.js', type: 'file', size: 1290}, {name: 'errors.js', path: 'src/errors.js', type: 'file', size: 310}]};
   for (const row of Object.values(files).flat()) row.directory = row.type === 'directory';
   // One command at a time, like the engine. "ask" waits for an answer.
@@ -130,7 +136,7 @@
   };
   const target = () => state.thread || state.draft;
   const actions = {
-    state: () => state, 'connect.start': a => { connect(a.agent); }, 'connect.open': () => {}, 'connect.cancel': a => { Object.assign(state.agents[a.agent], {state: 'disconnected', step: '', url: '', detail: ''}); publish(); },
+    state: () => state, 'connect.start': a => { connect(a.agent, a.add); }, 'connect.open': a => { if (a.manual) { state.agents[a.agent].needsCode = true; publish(); } }, 'connect.code': a => { state.agents[a.agent].code = a.code; }, 'connect.cancel': a => { Object.assign(state.agents[a.agent], CLEAR, before[a.agent] || {state: 'disconnected'}); delete before[a.agent]; publish(); },
     'connect.signOut': a => { state.agents[a.agent] = agent(a.agent, state.agents[a.agent].name); state.draft.members = state.draft.members.filter(m => m !== a.agent); publish(); }, 'connect.switch': a => { for (const row of state.agents.codex.accounts) row.active = row.key === a.key; publish(); },
     'agent.set': a => { Object.assign(state.agents[a.agent], Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'agent'))); publish(); },
     'chat.new': a => { state.thread = null; if ('projectKey' in a) state.project = state.projects.find(p => p.key === a.projectKey) || null; publish(); },
@@ -155,13 +161,17 @@
     rpc: a => rpc[a.method]?.(a.params) || {}, 'ui.textSize': a => ({percent: a.percent || 100}), 'devtools.check': () => ({ok: true, checks: [{name: 'Git', ok: true, output: 'git version 2.48.1'}, {name: 'Node.js', ok: true, output: 'v24.4.0'}, {name: 'Python', ok: true, output: 'Python 3.13.1'}]}),
     'skills.import': () => { skills.push({name: 'release-notes', description: 'Writes release notes from the last changes.', path: '/skills/release-notes', enabled: true}); return {path: '/skills/release-notes'}; }, 'phone.stop': () => { state.phone.enabled = false; publish(); }, 'ui.phoneEnable': () => { state.phone.enabled = true; publish(); return state.phone; },
     'connect.remove': a => { state.agents.codex.accounts = state.agents.codex.accounts.filter(x => x.key !== a.key); publish(); }, 'instructions.provider.read': a => ({provider: a.provider, content: 'Prefer small changes. Run the tests.', revision: 'r1'}), 'instructions.save': a => a, 'instructions.provider.save': a => a,
+    'attachments.recover': () => ({receipts: []}), 'voice.recover': () => ({receipts: []}),
     'notifications.state': () => ({enabled: true, vibration: true, permission: true}), 'updates.state': () => ({revision: 1, versionName: '1.0.0', status: 'idle', available: false, message: 'You have the latest version.', repository: 'owner/app', prereleases: true}), 'updates.check': () => ({revision: 2, versionName: '1.0.0', status: 'available', available: true, candidate: {versionName: '1.1.0', size: 88e6, sha256: 'abc', notes: 'Faster start.'}, message: 'A new version is ready to download.', repository: 'owner/app', prereleases: true}), 'instructions.read': () => ({content: 'Prefer small changes. Run the tests.', activePath: 'AGENTS.md'}), 'linux.status': () => ({supported: true, installed: true, enabled: true, state: 'ready', busy: false, hasFiles: true, downloadBytes: 210e6}),
   };
+  // Native actions with nothing to show here. Anything else that is missing above is a mistake.
+  const QUIET = 'attachments.ack attachments.export images.export voice.ack voice.start voice.stop voice.cancel ui.theme ui.openLink ui.storageAccess ui.phoneSettings ui.floatingChat notifications.configure notifications.openSettings updates.configure updates.download updates.install updates.cancel updates.permission linux.install linux.enable linux.remove linux.cancel'.split(' ');
   window.Native = {textSize: () => '{"percent":100}', async postMessage(raw) {
     const {id, action, args = {}} = JSON.parse(raw); calls.push({action, args});
     await wait(15);
-    try { const run = actions[action]; const result = run ? await run(args) : {}; send('response', {id, result: result === undefined ? {ok: true} : result, error: null}); }
+    try { const run = actions[action]; if (!run && !QUIET.includes(action)) throw Error('The preview does not know ' + action + '.'); const result = await run?.(args); send('response', {id, result: result === undefined ? {ok: true} : result, error: null}); }
     catch (error) { send('response', {id, result: null, error: String(error?.message || error)}); }
   }};
+  if (query.get('late')) { const signedIn = state.agents; state.agents = Object.fromEntries(Object.values(signedIn).map(a => [a.id, agent(a.id, a.name)])); setTimeout(() => { state.agents = signedIn; publish(); }, 1200 / speed); }
   Object.assign(window.__mock, {state, publish, send, actions});
 })();

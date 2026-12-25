@@ -172,17 +172,6 @@ final class DesktopApp implements Engine.Ui {
                     if (link == null) throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS addresses can be opened.") : t("Only HTTPS addresses can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
-                case "ui.loginBrowser" -> {
-                    URI link = web(args.getString("url"), false);
-                    if (link == null || !Set.of("auth.openai.com", "chatgpt.com").contains(link.getHost())) throw new IllegalArgumentException(t("Invalid sign-in address."));
-                    Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
-                }
-                case "ui.providerLoginBrowser" -> {
-                    URI link = web(args.getString("url"), false);
-                    if (link == null || !Set.of("claude.ai", "claude.com", "www.claude.com", "console.anthropic.com", "platform.claude.com", "auth.anthropic.com", "accounts.google.com", "antigravity.google", "antigravity.google.com").contains(link.getHost()))
-                        throw new IllegalArgumentException(t("Only an official provider sign-in address can be opened."));
-                    Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
-                }
                 case "project.pick" -> {
                     // The page's folder picker supplies the path; an empty one means it was dismissed.
                     if (args.optString("path").isEmpty()) respond(page, id, obj("cancelled", true), null); else open(page, id, tree(args.getString("path")));

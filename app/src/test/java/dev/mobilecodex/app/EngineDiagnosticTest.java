@@ -171,12 +171,15 @@ public class EngineDiagnosticTest {
         for (String id : List.of("private-other", "private-attempt", "private-attempt")) {
             notification("account/login/completed", obj("success", false, "loginId", id,
                 "error", "timeout permission denied private-token@example.test /private/path"));
+            if (id.equals("private-other")) {
+                assertEquals("the late end of a cancelled sign-in must not end the next one", true, field("loginInProgress"));
+                assertTrue(diagnostics.isEmpty());
+            }
         }
-        assertTrue(loginPreview(0, "login_result", "unknown").isNull("elapsedMs"));
-        long elapsed = loginPreview(1, "login_result", "unknown").getLong("elapsedMs");
+        long elapsed = loginPreview(0, "login_result", "unknown").getLong("elapsedMs");
         assertTrue(elapsed >= 300);
         assertEquals(0, elapsed % 100);
-        assertTrue(loginPreview(2, "login_result", "unknown").isNull("elapsedMs"));
+        assertTrue(loginPreview(1, "login_result", "unknown").isNull("elapsedMs"));
     }
     @Test public void remoteAccountReadAndLocalCredentialApplicationHaveSeparateStages() throws Exception {
         engine.setTestTransport((method, params) -> {

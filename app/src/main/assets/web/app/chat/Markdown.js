@@ -18,7 +18,7 @@ const TYPES = 'jsx?|tsx?|[cm]js|mts|json[cl5]?|html?|s?css|less|vue|svelte|mdx?|
 const LINE = '(?::(\\d+)(?:[:-]\\d+)*|#L(\\d+)(?:-L?\\d+)?)?';
 const WHOLE = new RegExp(`^((?:[a-z]:)?(?:[\\w.@~()\\[\\]+-]*[\\\\/])*[\\w.@+()\\[\\]-]*\\.(?:${TYPES})|(?:[\\w.@-]+/)*(?:Dockerfile|Makefile|LICENSE|\\.gitignore))${LINE}$`, 'i');
 const IN_TEXT = new RegExp(`(?<![\\w/\\\\.:@-])((?:\\.{0,2}/)?(?:[\\w.@()\\[\\]-]+/)+[\\w.@()\\[\\]-]*\\.(?:${TYPES}))${LINE}(?![\\w/-])`, 'gi');
-export function fileRef(text) {
+function fileRef(text) {
   const match = /^[a-z]+:\/\//i.test(text) ? null : WHOLE.exec(text);
   return match && {path: match[1], line: +(match[2] || match[3]) || 0};
 }

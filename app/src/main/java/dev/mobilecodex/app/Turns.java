@@ -170,7 +170,7 @@ final class Turns {
     }
     private void launchRoom(Turn turn) throws Exception {
         String provider = turn.agent.equals("gemini") ? "agy" : turn.agent; boolean read = turn.access.equals("read");
-        JSONObject chat = engine.session(turn.local), memory = memory(chat, turn.agent), choice = engine.providerSettings.preference(provider);
+        JSONObject chat = engine.session(turn.local), memory = memory(chat, turn.agent), choice = engine.choice(turn.agent);
         JSONObject question = question(chat, turn);
         String mode = read ? "read" : "write", approval = turn.access.equals("full") ? "allow-all" : "ask", session = memory.optString("session");
         String prompt = engine.withWorkspace(turn.key, () -> { engine.documents.requireWorkspaceAvailable(); return prompt(turn, chat, question, !session.isEmpty()) + files(turn, question); });
@@ -185,7 +185,7 @@ final class Turns {
     private void launchCodex(Turn turn) throws Exception {
         engine.start(false);
         if (!engine.codexConnected()) throw new IOException(t("Codex is not connected. Connect it in Settings."));
-        JSONObject chat = engine.session(turn.local), choice = engine.providerSettings.preference("codex"), question = question(chat, turn);
+        JSONObject chat = engine.session(turn.local), choice = engine.choice("codex"), question = question(chat, turn);
         String model = engine.resolvedModel(choice.optString("model"));
         JSONObject started = engine.withWorkspace(turn.key, () -> {
             engine.documents.requireWorkspaceAvailable();
@@ -197,7 +197,7 @@ final class Turns {
                 "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "sandboxPolicy", limits.opt("sandboxPolicy"));
             if (!model.isEmpty()) put(params, "model", model);
             if (!choice.optString("effort").isEmpty()) put(params, "effort", choice.optString("effort"));
-            if (choice.optBoolean("fastMode")) try { put(params, "serviceTierForTurn", engine.fastServiceTier(model)); } catch (IOException onlyNormalSpeed) { /* Not every model has a fast mode. */ }
+            if (choice.optBoolean("fast")) try { put(params, "serviceTierForTurn", engine.fastServiceTier(model)); } catch (IOException onlyNormalSpeed) { /* Not every model has a fast mode. */ }
             return engine.call("turn/start", params).optJSONObject("turn");
         });
         turn.codexTurn = started == null ? "" : started.optString("id");

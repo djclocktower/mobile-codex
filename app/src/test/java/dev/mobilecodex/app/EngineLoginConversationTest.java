@@ -32,7 +32,8 @@ public class EngineLoginConversationTest {
     private AccountProfiles profiles;
     private byte[] originalAuth;
     private String originalKey;
-    private boolean failLogin, failStartup, failResume;
+    private boolean failLogin, failStartup, failResume, portTaken;
+    private final List<String> loginTypes = new ArrayList<>();
     private final List<String> threadCalls = new ArrayList<>();
     private final List<JSONObject> completions = new ArrayList<>();
     private final List<JSONObject> diagnostics = new ArrayList<>();
@@ -91,8 +92,10 @@ public class EngineLoginConversationTest {
             if (method.equals("model/list")) return obj("data", new JSONArray());
             if (method.equals("account/login/start")) {
                 assertTrue("login must start before any thread operation", threadCalls.isEmpty());
-                if (failLogin) throw new IOException("device login unavailable");
-                return obj("loginId", "login-test");
+                loginTypes.add(args.getString("type"));
+                if (failLogin || portTaken && args.getString("type").equals("chatgpt")) throw new IOException("device login unavailable");
+                return portTaken ? obj("loginId", "login-test", "userCode", "ABCD-1234", "verificationUrl", "https://auth.openai.com/codex/device")
+                    : obj("loginId", "login-test", "authUrl", "https://auth.openai.com/oauth/authorize?state=s&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback");
             }
             if (method.equals("account/login/cancel")) return obj();
             throw new AssertionError(method);
@@ -123,6 +126,35 @@ public class EngineLoginConversationTest {
             } catch (Throwable error) { result.completeExceptionally(error); }
         });
         result.get(5, TimeUnit.SECONDS);
+    }
+    private JSONObject codex(String state) throws Exception {
+        JSONObject codex = null;
+        for (int i = 0; i < 100; i++) {
+            codex = handle("state", obj()).getJSONObject("agents").getJSONObject("codex");
+            if (codex.getString("state").equals(state)) return codex;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("expected " + state + ": " + codex);
+    }
+    @Test public void connectSignsInThroughTheBrowserAndCancelRestoresTheAccount() throws Exception {
+        create(false); engine.restoreAccount(); assertEquals("old@example.test", codex("connected").getString("account"));
+        handle("connect.start", obj("agent", "codex", "add", true));
+        JSONObject waiting = codex("connecting");
+        for (int i = 0; i < 100 && !waiting.getString("step").equals("waiting"); i++) { Thread.sleep(20); waiting = codex("connecting"); }
+        assertEquals("waiting", waiting.getString("step")); assertTrue(waiting.getString("url").startsWith("https://auth.openai.com/oauth/"));
+        assertEquals(List.of("chatgpt"), loginTypes);
+        assertTrue("the app must survive while the user is in the browser", engine.hasForegroundWork());
+        handle("connect.cancel", obj("agent", "codex"));
+        assertEquals("old@example.test", codex("connected").getString("account"));
+        assertArrayEquals(originalAuth, Files.readAllBytes(new File(home, "auth.json").toPath()));
+    }
+    @Test public void aTakenPortFallsBackToACode() throws Exception {
+        portTaken = true;
+        create(false); handle("connect.start", obj("agent", "codex", "add", true));
+        JSONObject waiting = codex("connecting");
+        for (int i = 0; i < 100 && !waiting.getString("detail").contains("ABCD-1234"); i++) { Thread.sleep(20); waiting = codex("connecting"); }
+        assertTrue(waiting.getString("detail"), waiting.getString("detail").contains("ABCD-1234"));
+        assertEquals(List.of("chatgpt", "chatgptDeviceCode"), loginTypes);
     }
     private void assertConversationPreserved() throws Exception {
         JSONObject state = handle("state", obj());

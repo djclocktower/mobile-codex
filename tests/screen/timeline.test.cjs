@@ -113,9 +113,9 @@ test('a team run is one card that shows who does what', async () => {
   await page.getByRole('button', {name: /3 notes/}).click();
   assert.equal(await page.locator('.team-talk li').count(), 3);
   await tasks.nth(2).locator('.team-line').click(); await tasks.nth(2).getByRole('button', {name: 'Stop this task'}).click();
-  await tasks.nth(2).getByRole('button', {name: 'Try this task again'}).click();
+  await tasks.nth(2).getByRole('button', {name: 'Try again'}).click();
   assert.deepEqual([await page.calls('team.stopTask'), await page.calls('team.retryTask')], [[{runId: 'run1', taskId: 't3'}], [{runId: 'run1', taskId: 't3'}]]);
-  await page.getByRole('button', {name: 'Open board'}).click();
+  await page.getByRole('button', {name: 'Show team'}).click();
   assert.deepEqual(await page.ui(), {panel: 'team', panelArg: {runId: 'run1'}});
   assert.deepEqual(page.problems, []);
 });

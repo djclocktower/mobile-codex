@@ -1,13 +1,13 @@
 /* What changed: in one turn, which can be undone, or everything that is not committed yet. */
 import {html, useEffect, useRef, useState} from '../../vendor/preact.js';
-import {NAMES, act, setUi, toast, useStore} from '../store.js';
+import {NAMES, act, setUi, useStore} from '../store.js';
 import {call, on} from '../bridge.js';
 import {Icon, Marks} from '../icons.js';
-import {Button, DiffStat, Empty, IconButton, Segmented, ask} from '../ui.js';
+import {Button, DiffStat, Empty, IconButton, Segmented, Skeleton} from '../ui.js';
 import {ago, basename, cls, dirname, plural} from '../format.js';
+import {FileStatus, useUndo} from '../work.js';
 import {Diff} from '../chat/Diff.js';
 
-const LETTER = {added: 'A', modified: 'M', deleted: 'D', renamed: 'R', untracked: 'A'}, WORD = {added: 'New file', modified: 'Changed', deleted: 'Deleted', renamed: 'Renamed', untracked: 'New file'};
 const PAGE = 200;
 
 const known = new WeakMap();
@@ -43,7 +43,7 @@ function FileDiff({file, load, version}) {
     load(file.path).then(diffs => current && set({diffs}), error => current && set({error: error.message || 'The changes could not be loaded.'}));
     return () => { current = false; };
   }, [file.path, version, again]);
-  if (!state) return html`<div class="panel-lines-skeleton" aria-label="Loading"><i/><i/><i/></div>`;
+  if (!state) return html`<${Skeleton} lines=${3}/>`;
   if (state.error) return html`<p class="panel-error">${state.error}<${Button} kind="ghost" size="sm" onClick=${() => { set(null); retry(again + 1); }}>Try again<//></p>`;
   return state.diffs.length ? state.diffs.map((diff, i) => html`<${Diff} key=${i} diff=${diff} path=${file.path} maxLines=${300}/>`) : html`<p class="hint">Nothing to show for this file.</p>`;
 }
@@ -59,24 +59,14 @@ function ChangedFiles({files, load, version, focus}) {
   const toggle = path => { const next = new Set(open); if (!next.delete(path)) next.add(path); setOpen(next); };
   return html`<ul ref=${box} class="changes">${files.slice(0, limit).map(f => html`<li key=${f.path} class=${cls('change', open.has(f.path) && 'open')} data-path=${f.path}>
       <div class="change-head"><button type="button" class="change-row" aria-expanded=${String(open.has(f.path))} title=${f.path} onClick=${() => toggle(f.path)}>
-        <${Icon} name="right" size="sm"/><span class=${'change-status ' + f.status} title=${WORD[f.status]}>${LETTER[f.status] || 'M'}<span class="sr-only"> ${WORD[f.status]}</span></span>
+        <${Icon} name="right" size="sm"/><${FileStatus} status=${f.status}/>
         <span class="grow truncate"><span class="file-name">${basename(f.path)}</span> <span class="file-dir">${dirname(f.path)}</span></span><${DiffStat} ...${f}/></button>
         ${f.status !== 'deleted' && html`<${IconButton} icon="file" label=${'Open ' + basename(f.path)} size="sm" class="panel-reveal" onClick=${() => setUi({panel: 'files', panelArg: {path: f.path}})}/>`}</div>
       ${open.has(f.path) && html`<div class="change-diff"><${FileDiff} file=${f} load=${load} version=${version}/></div>`}</li>`)}
     ${files.length > limit && html`<li><${Button} kind="ghost" size="sm" onClick=${() => setLimit(limit + PAGE)}>Show ${Math.min(PAGE, files.length - limit)} more of ${plural(files.length, 'file')}<//></li>`}</ul>`;
 }
-const Skeleton = () => html`<div class="panel-rows-skeleton" role="status" aria-label="Loading">${[0, 1, 2, 3].map(i => html`<i key=${i}/>`)}</div>`;
-
-async function restore(checkpoint, back) {
-  if (await act(back ? 'checkpoint.redo' : 'checkpoint.undo', {id: checkpoint.id}) === undefined) return;
-  toast(back ? 'The changes are back.' : 'Changes undone.', {tone: 'success', action: {label: back ? 'Undo' : 'Bring back', run: () => restore(checkpoint, !back)}});
-}
 function Turn({turn, latest, focus}) {
-  const {checkpoint: cp, agents, at} = turn, [busy, setBusy] = useState(false);
-  const change = async () => {
-    if (!cp.undone && !await ask({title: 'Undo these changes?', message: `${plural(cp.files.length, 'file')} will go back to how ${cp.files.length === 1 ? 'it was' : 'they were'} before ${agents.length > 1 ? 'the team' : NAMES[agents[0]]} started. You can bring the changes back.`, confirm: 'Undo changes', danger: true})) return;
-    setBusy(true); await restore(cp, cp.undone); setBusy(false);
-  };
+  const {checkpoint: cp, agents, at} = turn, [busy, change] = useUndo(cp, agents.length > 1 ? 'the team' : NAMES[agents[0]]);
   return html`<div class="turn-head"><${Marks} agents=${agents} size="sm"/><span class="grow truncate"><b>${agents.length > 1 ? 'Team' : NAMES[agents[0]]}</b><span class="hint"> · ${ago(at) === 'now' ? 'just now' : ago(at) + ' ago'}</span></span>
       ${(cp.canUndo || cp.undone) && html`<${Button} size="sm" icon=${cp.undone ? 'redo' : 'undo'} busy=${busy} onClick=${change}>${cp.undone ? 'Bring back' : 'Undo'}<//>`}</div>
     ${!latest && html`<p class="turn-note">This is an earlier turn.<button type="button" onClick=${() => setUi({panelArg: null})}>Show the last one</button></p>`}

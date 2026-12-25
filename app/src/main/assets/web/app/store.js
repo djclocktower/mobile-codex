@@ -5,8 +5,9 @@ import {call, on, start} from './bridge.js';
 export const AGENTS = ['claude', 'codex', 'gemini'];
 export const NAMES = {claude: 'Claude', codex: 'Codex', gemini: 'Gemini', local: 'Local', user: 'You', all: 'Everyone'};
 
-const saved = key => { try { return JSON.parse(localStorage.getItem('ensemble.' + key)); } catch { return null; } };
-const persist = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
+/** Small choices of this window that survive a restart. */
+export const saved = key => { try { return JSON.parse(localStorage.getItem('ensemble.' + key)); } catch { return null; } };
+export const persist = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
 
 /** What a snapshot may leave out. */
 const EMPTY = {ready: false, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
@@ -124,15 +125,27 @@ export async function act(action, args) {
 }
 
 const dark = window.matchMedia?.('(prefers-color-scheme: dark)');
-export function applyTheme() {
+function applyTheme() {
   const theme = state.ui.theme === 'system' ? (dark?.matches ? 'dark' : 'light') : state.ui.theme;
   document.documentElement.dataset.theme = theme;
   try { window.Native?.postMessage(JSON.stringify({id: 'theme', action: 'ui.theme', args: {theme: state.ui.theme}})); } catch { /* not in the app */ }
 }
 
+/* The engine checks sign-ins after it starts. For someone who was here before, that is "one moment", not "not connected". */
+let settling = new Set();
+function settle(engine) {
+  if (!state.loaded && (engine.threads.length || engine.projects.length)) {
+    settling = new Set(AGENTS.filter(id => engine.agents[id]?.state === 'disconnected'));
+    if (settling.size) setTimeout(() => { settling.clear(); call('state').then(receive, () => {}); }, 6000);
+  }
+  for (const id of settling) if (engine.agents[id]?.state !== 'disconnected') settling.delete(id);
+  return settling.size ? {...engine, agents: Object.fromEntries(Object.entries(engine.agents).map(([id, agent]) => [id, settling.has(id) ? {...agent, state: 'unknown'} : agent]))} : engine;
+}
+const receive = next => setEngine(reconcile(state.engine, settle({...EMPTY, ...next, thread: keepHistory(state.engine.thread, next.thread) || null})));
+
 export function boot() {
   dark?.addEventListener?.('change', applyTheme);
-  on('state', next => setEngine(reconcile(state.engine, {...EMPTY, ...next, thread: keepHistory(state.engine.thread, next.thread)})));
+  on('state', receive);
   on('message.delta', data => delta(data, 'text'));
   on('step.delta', data => delta(data, 'output'));
   on('notice', data => toast(data.message, {tone: data.tone || 'info'}));
@@ -140,7 +153,7 @@ export function boot() {
   on('viewport', data => setUi({keyboard: !!data.keyboardVisible}));
   start();
   applyTheme();
-  call('state').then(next => setEngine(reconcile(state.engine, {...EMPTY, ...next})), error => toast(error.message, {tone: 'error'}));
+  call('state').then(receive, error => toast(error.message, {tone: 'error'}));
 }
 
 /* Selections used in several places */

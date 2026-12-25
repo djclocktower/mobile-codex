@@ -1,32 +1,34 @@
-/* Keyboard shortcuts, and the list of them (Ctrl+/). Ctrl+K and Ctrl+B are handled in main.js. */
-import {html, useEffect} from '../../vendor/preact.js';
+/* Keyboard shortcuts, and the list of them (Ctrl+/). */
+import {html, useLayoutEffect} from '../../vendor/preact.js';
 import {get, setUi} from '../store.js';
-import {Dialog} from '../ui.js';
-import {newChat, openPage, openSettings, stepChat, togglePanel} from './actions.js';
+import {covered, Dialog} from '../ui.js';
+import {newChat, openPage, openSettings, stepChat, togglePanel, toggleSidebar} from './actions.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 /** 'mod+shift+o' → ⇧⌘O on a Mac, Ctrl Shift O elsewhere. */
-export function Keys({combo}) {
-  const names = MAC ? {mod: '⌘', shift: '⇧', enter: '↩'} : {mod: 'Ctrl', shift: 'Shift', enter: 'Enter', esc: 'Esc'};
-  return html`<span class="keys">${combo.split('+').map(k => html`<kbd key=${k}>${names[k] || k.toUpperCase()}</kbd>`)}</span>`;
-}
+const NAMES = MAC ? {mod: '⌘', shift: '⇧', enter: '↩'} : {mod: 'Ctrl', shift: 'Shift', enter: 'Enter', esc: 'Esc'};
+const names = combo => combo.split('+').map(k => NAMES[k] || k.toUpperCase());
+export const Keys = ({combo}) => html`<span class="keys">${names(combo).map(k => html`<kbd key=${k}>${k}</kbd>`)}</span>`;
+/** 'Send now' + 'mod+enter' → "Send now (Ctrl+Enter)", for a tooltip. */
+export const withKeys = (text, combo) => `${text} (${names(combo).join(MAC ? '' : '+')})`;
 const LIST = [
   ['Chats', [['mod+k', 'Search chats, projects and settings'], ['mod+shift+o', 'New chat'], ['mod+shift+[', 'Newer chat'], ['mod+shift+]', 'Older chat']]],
   ['Message', [['enter', 'Send'], ['shift+enter', 'New line'], ['esc', 'Close what is on top']]],
   ['View', [['mod+b', 'Show or hide the sidebar'], ['mod+shift+d', 'Changes'], ['mod+shift+e', 'Files'], ['mod+j', 'Terminal'], ['mod+,', 'Settings'], ['mod+/', 'This list']]],
 ];
 const RUN = {
+  k: () => setUi({palette: true}), b: () => toggleSidebar(true),
   '/': () => openPage('shortcuts'), ',': () => openSettings(), j: () => togglePanel('terminal'),
   'shift+KeyO': () => newChat(), 'shift+KeyD': () => togglePanel('changes'), 'shift+KeyE': () => togglePanel('files'),
   'shift+BracketLeft': () => stepChat(-1), 'shift+BracketRight': () => stepChat(1),
 };
 export function useShortcuts() {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const press = event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return;
       const run = RUN[event.shiftKey ? 'shift+' + event.code : event.key.toLowerCase()];
       // A dialog keeps the keyboard until it is closed.
-      if (!run || document.querySelector('[aria-modal="true"]')) return;
+      if (!run || covered()) return;
       event.preventDefault(); run();
     };
     addEventListener('keydown', press);

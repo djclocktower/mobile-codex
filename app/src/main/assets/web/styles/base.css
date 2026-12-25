@@ -8,6 +8,7 @@ ul, ol { list-style: none; }
 button, input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit; }
 button { appearance: none; background: none; border: 0; padding: 0; text-align: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
+@media (hover: none) { button:active:not(:disabled) { opacity: .6; } }
 a { color: inherit; text-underline-offset: .18em; text-decoration-color: var(--line-strong); }
 code, pre, kbd { font-family: var(--mono); font-size: var(--t-code); font-variant-ligatures: none; }
 img, svg { display: block; }

@@ -1,6 +1,6 @@
 'use strict';
 /* The PC page with its real bridge script, against a small stand-in for the local server. */
-const test = require('node:test'), assert = require('node:assert/strict'), http = require('node:http'), fs = require('node:fs'), path = require('node:path'), {chromium} = require('playwright');
+const test = require('node:test'), assert = require('node:assert/strict'), http = require('node:http'), fs = require('node:fs'), path = require('node:path'), {launch} = require('./browser.cjs');
 const web = path.resolve(__dirname, '../../app/src/main/assets/web'), own = path.resolve(__dirname, '../../desktop/src/main/resources/desktop');
 const types = {'.css': 'text/css', '.js': 'application/javascript', '.html': 'text/html', '.woff2': 'font/woff2'};
 const snapshot = {ready: true, version: '1.0.0', platform: 'pc', agents: {codex: {id: 'codex', name: 'Codex', state: 'connected', accounts: [], models: [], usage: []}}, projects: [], project: null, threads: [], thread: null, draft: {members: ['codex'], lead: 'codex', access: 'ask'}, approvals: [], permissions: {allFilesAccess: true}};
@@ -25,7 +25,7 @@ test.before(async () => {
     res.writeHead(200, {'Content-Type': types[path.extname(file)] || 'application/octet-stream'}).end((url.pathname === '/desktop/shim.js' ? 'window.__mobileCodexDesktop={"textSize":{"percent":115}};\n' : '') + (/js|css/.test(path.extname(file)) ? fs.readFileSync(file, 'utf8') : '') || fs.readFileSync(file));
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
-  browser = await chromium.launch(fs.existsSync('/opt/pw-browsers/chromium') ? {executablePath: '/opt/pw-browsers/chromium'} : {});
+  browser = await launch();
 });
 test.after(async () => { await browser?.close(); stream?.end(); server?.closeAllConnections(); server?.close(); });
 async function open(run) {

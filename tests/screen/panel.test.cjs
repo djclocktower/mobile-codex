@@ -1,31 +1,21 @@
 /* The panel beside the chat, in a real browser against the mock engine. */
 'use strict';
-const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs');
-const {chromium} = require('playwright'), {createServer} = require('../../tools/preview/server.cjs');
+const test = require('node:test'), assert = require('node:assert/strict');
+const {screens} = require('./browser.cjs');
 
 const PHONE = {viewport: {width: 393, height: 852}, hasTouch: true, isMobile: true}, PC = {viewport: {width: 1360, height: 860}};
-let server, browser;
-test.before(async () => {
-  server = createServer(); await new Promise(done => server.listen(0, '127.0.0.1', done));
-  browser = await chromium.launch(fs.existsSync('/opt/pw-browsers/chromium') ? {executablePath: '/opt/pw-browsers/chromium'} : {});
-});
-test.after(async () => { await browser?.close(); server?.close(); });
+const start = screens(test);
 
 /** Runs `run(page)` and fails on any error the page reports. */
 async function screen(scene, device, run) {
-  const context = await browser.newContext(device), page = await context.newPage(), problems = [];
-  page.setDefaultTimeout(8000);
-  page.on('pageerror', error => problems.push(error.stack)); page.on('console', m => m.type() === 'error' && problems.push(m.text()));
-  await page.goto(`http://127.0.0.1:${server.address().port}/?scene=${scene}&platform=${device === PC ? 'pc' : 'android'}&speed=4`);
+  const page = await start({scene, platform: device === PC ? 'pc' : 'android', speed: 4}, {context: device});
   await page.waitForSelector('.app');
   page.open = (panel, panelArg = null) => page.evaluate(async patch => (await import('/app/store.js')).setUi(patch), {panel, panelArg}).then(() => page.waitForSelector(panel ? '.panel' : 'body'));
-  page.engine = (change, arg) => page.evaluate(`(${change})(window.__mock, ${JSON.stringify(arg ?? null)}); window.__mock.publish()`);
-  page.calls = action => page.evaluate(name => window.__mock.calls.filter(c => c.action === name).map(c => c.args), action);
   try {
     await run(page);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal scroll');
-  } finally { await context.close(); }
-  assert.deepEqual(problems, []);
+  } finally { await page.context().close(); }
+  assert.deepEqual(page.problems, []);
 }
 const text = (page, selector) => page.locator(selector).innerText();
 
@@ -161,7 +151,7 @@ test('files: search in names and contents, and jump to the line', () => screen('
 }));
 
 test('files: mention goes to the chat, pictures show, other files are explained', () => screen('solo', PHONE, async page => {
-  await page.evaluate(() => { window.mentions = []; addEventListener('ensemble:mention', e => window.mentions.push(e.detail)); });
+  const field = page.getByRole('textbox', {name: 'Message'}); await field.fill('Look at  first'); await field.evaluate(el => el.setSelectionRange(8, 8));
   await page.open('files', {path: 'art/sky.svg'}); await page.waitForSelector('.reader-image img');
   await page.open('files', {path: 'app.apk'}); await page.waitForSelector('text=This file cannot be shown here');
   await page.click('text=Save a copy'); await page.waitForFunction(() => window.__mock.calls.some(c => c.action === 'attachments.export'));
@@ -169,7 +159,7 @@ test('files: mention goes to the chat, pictures show, other files are explained'
   await page.open('files', {path: 'README.md'}); await page.waitForSelector('.reader-text h2, .reader-text h1');
   await page.click('.reader >> text=Source'); await page.waitForSelector('.code-line');
   await page.click('[aria-label="Mention in chat"]'); await page.waitForSelector('.panel', {state: 'detached'});
-  assert.deepEqual(await page.evaluate(() => window.mentions), [{path: 'README.md'}]);
+  await page.waitForFunction(() => document.activeElement.value === 'Look at @README.md first'); assert.equal(await field.evaluate(el => el.selectionStart), 'Look at @README.md '.length);
 }));
 
 test('terminal: run, colours, failure, history, answer, stop, and a transcript that stays', () => screen('solo', PC, async page => {
