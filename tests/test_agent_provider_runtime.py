@@ -294,6 +294,15 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
             {'label': 'Gemini Models', 'limit': 'Weekly Limit Remaining', 'remainingPercent': 92.0, 'resetsAt': '2026-10-21T13:00:21Z'},
             {'label': 'Claude and GPT models', 'limit': 'Weekly Limit Remaining', 'remainingPercent': 100.0, 'resetsAt': '2026-10-22T02:52:21Z'}])
 
+    def test_long_gemini_chats_are_shortened_early_unless_the_user_says_otherwise(self):
+        name = 'AGY_CLI_AUTO_COMPACT_OVERRIDE'
+        with tempfile.TemporaryDirectory() as homes, patch.object(runtime, 'HOMES', Path(homes)), patch.dict(os.environ):
+            os.environ.pop(name, None)
+            self.assertEqual(runtime.environment('agy')[name], '120000')
+            self.assertNotIn(name, runtime.environment('claude'))
+            os.environ[name] = '80%'
+            self.assertEqual(runtime.environment('agy')[name], '80%')
+
     def test_agy_usage_is_empty_when_signed_out_and_ignores_other_lines(self):
         self.assertEqual(runtime.agy_status(1, 'Authentication required. Please sign in.\n', ''), (False, []))
         self.assertEqual(runtime.agy_status(0, 'Welcome to Antigravity! Choose an account', ''), (None, []))

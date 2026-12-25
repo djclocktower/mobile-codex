@@ -89,9 +89,9 @@ Agent = {
   account: 'me@example.com', plan: 'Max',
   accounts: [{key, email, plan, active}],     // codex only; others []
   models: [{id, label, efforts: ['low', …], default: bool, fast: bool,
-    defaultEffort, hint}],          // codex only: the effort it has by itself, and what the model is for
+    defaultEffort, hint}],          // the effort it has by itself (codex only), and what to know about the model
   model, effort, fast,              // the choice for new turns
-  usage: [{label, remaining: 0..100, resetsAt: ms|0}],
+  usage: [{label, remaining: 0..100, resetsAt: ms|0, other}],   // other: true for a limit of models that are not in use (gemini)
 }
 ```
 
@@ -248,9 +248,9 @@ app answers itself where the access setting allows it: that is how it can refuse
 file someone else is working on. Codex's own helper agents are switched off there.
 All of them reach the same `TeamRun`.
 
-## What Codex costs
+## What a chat costs
 
-Measured with the real `codex` against a local stand-in for its service. Cached
+Measured for Codex with the real `codex` against a local stand-in for its service. Cached
 input costs 1/20 of new input and output five times as much, so what counts is the
 model, the effort, the length of the chat and the number of turns; the app's own
 tools and instructions (about 8,500 of 54,000 characters) hardly do. Therefore:
@@ -261,6 +261,11 @@ tools and instructions (about 8,500 of 54,000 characters) hardly do. Therefore:
   120,000, unless the user's `config.toml` sets it; Codex waits for about twice as
   many. The first resume of a thread decides, later ones are ignored, so
   `codexConfig` goes with all of them.
+- `ToolResults` cuts what an agent reads of the app's tools: files at 40,000
+  characters (`offset` and `limit` get the rest), command output at 30,000, lists
+  to bare names. Claude and Gemini have no other way into the project.
+- agy shortens a chat at 120,000 tokens (`AGY_CLI_AUTO_COMPACT_OVERRIDE`), not at
+  several hundred thousand.
 - What was sent before is never changed, only added to, or the cache is lost.
 
 ## Projects are not trusted

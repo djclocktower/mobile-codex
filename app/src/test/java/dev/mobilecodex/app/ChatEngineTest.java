@@ -402,6 +402,14 @@ public class ChatEngineTest {
 
     // ---- Files, checkpoints, commands
 
+    @Test public void anAgentReadsOnlyWhatMattersOfLongResults() throws Exception {
+        act("chat.setup", obj("members", array("gemini"), "access", "full")); write("long.txt", "a line of this file\n".repeat(5000)); send("Look", "threadId", ""); launched(1);
+        JSONObject read = tool("mobile_read", obj("path", "long.txt", "offset", 4999), "r").get(5, TimeUnit.SECONDS);
+        assertEquals("a line of this file\n".repeat(2), read.getString("content")); assertEquals("4999-5000 of 5000", read.getString("lines")); assertFalse(read.has("sha256"));
+        JSONObject command = obj("command", "seq 1 10000"); permission("mobile_exec", command, "e1").get(5, TimeUnit.SECONDS);
+        String told = tool("mobile_exec", command, "e1").get(20, TimeUnit.SECONDS).getString("output"); idle();
+        assertTrue(told.length() < 31_000 && told.startsWith("1\n2\n") && told.endsWith("9999\n10000\n") && told.contains("characters left out"));
+    }
     @Test public void aCommandStreamsAndTheTurnCanBeUndone() throws Exception {
         act("chat.setup", obj("members", array("claude"), "access", "full")); write("a.txt", "one\n"); send("Change it", "threadId", ""); launched(1); events.clear();
         JSONObject command = obj("command", "echo start; echo two > a.txt; echo new > b.txt; sleep 0.3; echo end; exit 3");

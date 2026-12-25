@@ -21,8 +21,8 @@ public final class ToolCatalog {
             obj("query", text("Exact text to find, or a regular expression when regex is true", 1000), "path", str("Folder or file to search in; leave out for the whole project"),
                 "glob", str("Only files like this, for example *.js or src/**/*.{ts,tsx}"), "regex", flag("Treat query as a regular expression"),
                 "ignore_case", flag("Match upper and lower case alike")), "query"));
-        out.put(tool("mobile_read", "Read a UTF-8 text file, returning its content and SHA-256 version. Maximum 1 MiB.",
-            obj("path", str("Relative file path")), "path"));
+        out.put(tool("mobile_read", "Read a UTF-8 text file, at most 40,000 characters at once. The whole file also returns its SHA-256 version. In a long file find the place with mobile_grep first and read only the lines you need. Do not read a file again that has not changed.",
+            obj("path", str("Relative file path"), "offset", whole("First line to read, 1 if left out"), "limit", whole("How many lines to read; leave out for the rest of the file")), "path"));
         out.put(tool("mobile_edit", "Change part of a UTF-8 text file: replaces old_string with new_string. The usual way to edit. old_string must match the file exactly, including indentation, and appear only once, unless replace_all is true. On a refusal nothing is changed.",
             obj("path", str("Relative file path"), "old_string", str("Exact text to replace, with enough surrounding lines to be unique"),
                 "new_string", str("The text to put in its place; empty to remove it"), "replace_all", flag("Replace every occurrence")), "path", "old_string", "new_string"));
@@ -67,6 +67,7 @@ public final class ToolCatalog {
     }
     private static JSONObject str(String description) { return obj("type", "string", "description", description); }
     private static JSONObject text(String description, int max) { return obj("type", "string", "description", description, "minLength", 1, "maxLength", max); }
+    private static JSONObject whole(String description) { return obj("type", "integer", "description", description, "minimum", 1); }
     private static JSONObject flag(String description) { return obj("type", "boolean", "description", description); }
     private static JSONObject tool(String name, String description, JSONObject properties, String... required) {
         return obj("type", "function", "name", name, "description", description, "deferLoading", false,

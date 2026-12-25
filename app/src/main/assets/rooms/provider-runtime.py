@@ -72,6 +72,10 @@ def environment(provider, signing_in=False):
            'TERM': 'xterm-256color', 'LANG': 'C.UTF-8', 'NO_COLOR': '1',
            # Without this agy may keep its account in a keyring shared with the user's own installation.
            'AGY_CLI_FORCE_FILE_TOKEN_STORAGE': '1'}
+    if provider == 'agy':
+        # Every step reads the whole conversation again, which counts against the plan. By itself agy
+        # shortens it only at several hundred thousand tokens.
+        env.setdefault('AGY_CLI_AUTO_COMPACT_OVERRIDE', '120000')
     if WINDOWS:
         # Windows programs find the user's folder through USERPROFILE, not HOME.
         env['USERPROFILE'] = str(home)

@@ -465,7 +465,7 @@ public class TeamRunTest {
         TeamRun run = new TeamRun("r", "m1", "Add weather alerts", "claude", TEAM, "/work/app", now); run.facts.putAll(facts);
         take(run.start(now)); String brief = prompt(turn(run, "claude"));
         assertTrue(brief, brief.contains("uses Big one, 7% of its usage limit is left"));
-        assertEquals(Map.of("claude", 7), Teams.left(obj("claude", obj("usage", array(obj("remaining", 40), obj("remaining", 7))), "codex", obj("usage", array())), TEAM));
+        assertEquals("the limit of models it does not use says nothing", Map.of("claude", 7), Teams.left(obj("claude", obj("usage", array(obj("remaining", 40), obj("remaining", 7), obj("remaining", 1, "other", true))), "codex", obj("usage", array())), TEAM));
     }
 
     @Test public void aMemberWhoseLimitIsLowIsSparedWhileOthersCanDoIt() {

@@ -629,9 +629,10 @@ final class Turns {
             }
             if (command != null) turn.commands.remove(call);
             String notes = turn.member == null || turn.ended ? "" : teams.notes(turn.member);
-            if (notes.isEmpty()) reply.complete(result, error);
+            JSONObject read = error != null ? null : ToolResults.forAgent(tool, args, result);
+            if (notes.isEmpty()) reply.complete(read, error);
             else if (error != null) reply.complete(null, new IOException(Engine.unwrap(error).getMessage() + "\n\n" + notes));
-            else reply.complete(with(copy(result), "teamNotes", notes), null);
+            else reply.complete(with(copy(read), "teamNotes", notes), null);
         });
         try {
             Object grant = turn.granted.remove(signature(tool, args)); String access = access(turn);

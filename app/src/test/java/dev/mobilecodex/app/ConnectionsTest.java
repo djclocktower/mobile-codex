@@ -423,6 +423,19 @@ public class ConnectionsTest {
         assertTrue(host.calls.contains("codex logout"));
     }
 
+    @Test public void googleCountsItsOwnModelsApart() throws Exception {
+        JSONObject check = ready(); put(check, "models", array(obj("id", "gemini-3-flash-high", "label", "Flash"), obj("id", "claude-sonnet-5", "label", "Sonnet")));
+        put(check, "usage", array(obj("label", "Gemini Models", "limit", "Weekly", "remainingPercent", 80), obj("label", "Claude and GPT models", "limit", "Weekly", "remainingPercent", 3)));
+        host.checks.put("agy", check);
+        assertTrue(agent("gemini").getJSONArray("models").getJSONObject(0).getString("hint").contains("uses more of your plan")); assertFalse(agent("gemini").getJSONArray("models").getJSONObject(1).has("hint"));
+        // The limit with the least left comes first.
+        JSONArray usage = agent("gemini").getJSONArray("usage");
+        assertTrue(usage.toString(), usage.getJSONObject(0).getBoolean("other")); assertFalse(usage.getJSONObject(1).has("other"));
+        send("agent.set", "agent", "gemini", "model", "claude-sonnet-5").get();
+        usage = agent("gemini").getJSONArray("usage");
+        assertFalse(usage.getJSONObject(0).has("other")); assertTrue(usage.getJSONObject(1).getBoolean("other"));
+    }
+
     @Test public void choicesStayWithinWhatTheModelOffers() throws Exception {
         host.checks.put("claude", ready());
         send("agent.set", "agent", "claude", "effort", "high").get();

@@ -1547,7 +1547,7 @@ public final class Engine {
     private JSONArray roomTools(String mode,boolean team) throws Exception {
         JSONArray out=new JSONArray();if(mode.equals("chat"))return out;
         JSONArray all=ToolCatalog.all();
-        all.put(obj("type","function","name","mobile_exec","description","Run one shell command in the selected project. A command may run for up to 10 minutes; its output comes back when it ends.",
+        all.put(obj("type","function","name","mobile_exec","description","Run one shell command in the selected project. A command may run for up to 10 minutes; its output comes back when it ends, the middle left out above 30,000 characters. Prefer quiet options and only the output you need.",
             "inputSchema",obj("type","object","properties",obj("command",obj("type","string","maxLength",8000)),"required",array("command"),"additionalProperties",false)));
         if(team)for(JSONArray more=ToolCatalog.team();more.length()>0;)all.put(more.remove(0));
         for(int i=0;i<all.length();i++){

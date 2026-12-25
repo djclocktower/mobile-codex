@@ -75,7 +75,8 @@ final class Teams {
         Map<String, Integer> out = new HashMap<>();
         for (String id : members) {
             JSONArray usage = agents.optJSONObject(id) == null ? null : agents.optJSONObject(id).optJSONArray("usage");
-            for (int i = 0; usage != null && i < usage.length(); i++) out.merge(id, usage.optJSONObject(i).optInt("remaining"), Math::min);
+            for (int i = 0; usage != null && i < usage.length(); i++)
+                if (!usage.optJSONObject(i).optBoolean("other")) out.merge(id, usage.optJSONObject(i).optInt("remaining"), Math::min);
         }
         return out;
     }

@@ -503,8 +503,12 @@ final class Connections {
             usage = UsageWidgetData.provider(check);
         }
         JSONArray limits = new JSONArray();
-        for (UsageWidgetData.Limit limit : usage.current(System.currentTimeMillis()))
-            limits.put(obj("label", capital(limit.label()), "remaining", Math.round(limit.remaining()), "resetsAt", limit.resetsAt()));
+        for (UsageWidgetData.Limit limit : usage.current(System.currentTimeMillis())) {
+            JSONObject one = obj("label", capital(limit.label()), "remaining", Math.round(limit.remaining()), "resetsAt", limit.resetsAt());
+            // Google counts Gemini models and those of other companies apart. Only the limit of the model in use matters.
+            if (agent.id.equals("gemini") && row != null && !google(limit.label()).isEmpty() && !google(row.optString("id")).isEmpty() && !google(limit.label()).equals(google(row.optString("id")))) put(one, "other", true);
+            limits.put(one);
+        }
         return obj("id", agent.id, "name", agent.name, "state", state, "step", agent.step, "progress", agent.progress, "detail", agent.detail,
             "url", agent.url, "needsCode", agent.needsCode, "log", agent.log.toString(),
             "error", !agent.error.isEmpty() ? agent.error : state.equals("error") ? brokenReason(agent) : "",
@@ -563,7 +567,10 @@ final class Connections {
             if (!agent.codex()) {
                 JSONArray efforts = row.optJSONArray("efforts");
                 // Both CLIs list the model they use by themselves first.
-                out.put(obj("id", row.optString("id"), "label", row.optString("label", row.optString("id")), "efforts", efforts == null ? new JSONArray() : efforts, "default", out.length() == 0, "fast", false));
+                JSONObject one = obj("id", row.optString("id"), "label", row.optString("label", row.optString("id")), "efforts", efforts == null ? new JSONArray() : efforts, "default", out.length() == 0, "fast", false);
+                // Google offers each level as a model of its own.
+                if (agent.id.equals("gemini") && row.optString("id").matches(".*-(medium|high|xhigh|max)")) put(one, "hint", t("Thinks longer and uses more of your plan than the lower levels of this model."));
+                out.put(one);
                 continue;
             }
             String id = row.optString("model", row.optString("id"));
@@ -590,6 +597,7 @@ final class Connections {
     }
     // Android's optString renders an explicit JSON null as the text "null".
     private static String text(JSONObject value, String key) { return value.isNull(key) ? "" : value.optString(key); }
+    private static String google(String name) { String lower = name.toLowerCase(java.util.Locale.ROOT); return lower.contains("gemini") ? "own" : lower.matches(".*(claude|gpt).*") ? "foreign" : ""; }
     private static String capital(String text) { return text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1); }
     private static String plan(String type) { return type.equals("unknown") ? "" : type.equals("prolite") ? "Pro Lite" : capital(type.replace('_', ' ')); }
     private Agent byRunner(String runner) {
