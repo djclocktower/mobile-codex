@@ -128,6 +128,8 @@ test('pictures reach the agent and the page',async()=>{
   assert.equal(s.thread.messages[0].attachments[0].image,true);assert.equal(last(s).status,'complete',last(s).error);
   const shown=await fetch(new URL('/images/'+picture.id,app.entry),{headers:{cookie:app.cookie}});assert.equal(shown.status,200);assert.match(shown.headers.get('content-type'),/^image\//);assert.ok((await shown.arrayBuffer()).byteLength>0);
   assert.equal((await fetch(new URL('/images/'+picture.id,app.entry))).status>=400,true,'only for this app');
+  const copy=await app.call('chat.fork',{id:s.thread.id,messageId:last(s).id});await send('say Again',{threadId:copy.id,attachments:[picture.id]});const forked=await done();
+  assert.equal(forked.thread.id,copy.id);assert.equal(forked.thread.messages.length,4);assert.equal(forked.thread.messages[2].attachments[0].id,picture.id,'the same file can be sent again');
 });
 test('changes are shown and committed as the user',async()=>{
   let status=await app.call('git.status');assert.equal(status.branch,'main');assert.ok(status.files.some(f=>f.path==='bee.txt'));
