@@ -12,6 +12,8 @@ check('agents: model, effort, accounts and signing out', {}, async ({page, calle
   await page.getByRole('radio', {name: 'work@example.com'}).click(); assert.deepEqual(await called('connect.switch'), {agent: 'codex', key: 'b'});
   await button('Remove sam@example.com').click(); await button('Remove').click(); assert.deepEqual(await called('connect.remove'), {agent: 'codex', key: 'a'});
   await button('Use one').click(); await button('Refill').click(); await page.getByText('Your Codex limit is full again.').waitFor();
+  await button('Claude account').click(); await page.getByRole('menuitem', {name: 'Update Claude'}).click(); await button('Update').click(); assert.deepEqual(await called('connect.start'), {agent: 'claude', update: true});
+  await button('Codex account').click(); assert.equal(await page.getByRole('menuitem', {name: /^Update/}).count(), 0); await page.keyboard.press('Escape');
   await button('Gemini account').click(); await page.getByRole('menuitem', {name: 'Sign out'}).click(); await button('Sign out').click(); assert.deepEqual(await called('connect.signOut'), {agent: 'gemini'}); await button('Connect Gemini').waitFor();
   await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({state: 'detached'});
 });

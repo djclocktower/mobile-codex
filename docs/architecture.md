@@ -153,7 +153,7 @@ Approval = {
 | --- | --- | --- |
 | `state` | | Returns the snapshot. |
 | `sessions.recover` | `copy` | Brings back the good copies that `recovery` offered, or tries again for `space`. |
-| `connect.start` | `agent, add` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. |
+| `connect.start` | `agent, add, update` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. `update: true` (Claude, Gemini) downloads the newest version of a connected agent, which is how new models arrive; if it fails, the old version stays. |
 | `connect.open` | `agent, manual` | Opens the sign-in page again. `manual: true` = "the browser did not come back": sets `needsCode`. |
 | `connect.code` | `agent, code` | Only when `needsCode`. Accepts a code or a whole callback URL. |
 | `connect.cancel` | `agent` | |

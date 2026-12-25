@@ -47,9 +47,11 @@ function Connected({id}) {
   </div>`;
 }
 function More({id}) {
+  const update = async () => { if (await ask({title: `Update ${NAMES[id]}?`, message: 'This downloads the newest version, which also brings new models. It can be a few hundred megabytes, so use Wi-Fi if you can. Your chats and your sign-in stay.', confirm: 'Update'})) act('connect.start', {agent: id, update: true}); };
   const out = async () => { if (await ask({title: `Sign out of ${NAMES[id]}?`, message: 'Your chats stay. You can connect again at any time.', confirm: 'Sign out', danger: true})) act('connect.signOut', {agent: id}); };
   return html`<${Menu} label=${NAMES[id]} align="end" button=${props => html`<button type="button" class="icon-btn" aria-label=${NAMES[id] + ' account'} title="Account" ...${props}><${Icon} name="more"/></button>`}>${close => html`
     ${id === 'codex' && html`<${MenuItem} icon="plus" onClick=${() => { close(); act('connect.start', {agent: id, add: true}); }}>Add another account<//>`}
+    ${id !== 'codex' && html`<${MenuItem} icon="download" onClick=${() => { close(); update(); }}>Update ${NAMES[id]}<//>`}
     <${MenuItem} icon="signout" onClick=${() => { close(); out(); }}>Sign out<//>`}<//>`;
 }
 export function Agents({at}) {

@@ -70,6 +70,7 @@ async function action(method,p={}) {
     case 'agents.stopAll':for(const controller of runs.values())controller.abort();return {ok:true};
     case 'agents.shutdown':await shutdown();setTimeout(()=>process.exit(),20);return {ok:true};
     case 'agents.provider.connect':return provider().setupStart('connect');
+    case 'agents.provider.update':return provider().setupStart('update');
     case 'agents.provider.logout':return provider().setupStart('logout');
     case 'agents.provider.input':return provider().setupInput(p.text);
     case 'agents.provider.stop':return provider().setupStop();

@@ -140,7 +140,7 @@ class CliProvider {
       throw new Error('Auto-review is not available for this CLI or model. Choose another approval mode for the participant.');
   }
   async setupStart(action) {
-    if(!['connect','logout'].includes(action))throw new Error('Unsupported setup action.');
+    if(!['connect','update','logout'].includes(action))throw new Error('Unsupported setup action.');
     if(this.setup||this.preparing)throw new Error('Finish the installation or sign-in already in progress first.');
     if([...this.sessions.values()].some(s=>s.turn))throw new Error('Stop the provider\'s reply first.');
     this.preparing=true;

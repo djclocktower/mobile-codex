@@ -497,6 +497,27 @@ def connect(provider, binary, env):
             raise RuntimeError(f'{name} did not finish signing in. Press Connect to try again.')
     return 0
 
+def update(provider, binary, env):
+    """Replaces the program with its newest version, which is also how new models arrive. The account stays."""
+    name = NAMES[provider]
+    emit(kind='step', step='installing')
+    code = install(provider, binary, env, fresh=True)
+    if code < 0:
+        return 1  # Cancelled.
+    if code or not usable(provider, binary, env):
+        raise RuntimeError(f'Could not update {name}. Check your internet connection and free space, then try again.')
+    remove_old_versions(Path(binary))
+    return 0
+
+def remove_old_versions(binary):
+    """Claude's installer keeps every version beside the one in use, hundreds of megabytes each."""
+    current = binary.resolve()
+    if not binary.is_symlink() or current.parent != (binary.parent.parent / 'share/claude/versions').resolve():
+        return
+    for version in current.parent.iterdir():
+        if version != current and version.is_file():
+            version.unlink(missing_ok=True)
+
 def sign_out(provider, binary, env):
     capture([binary, 'auth', 'logout'] if provider == 'claude' else [binary, 'logout'], env, timeout=STEP_SECONDS)
     if signed_in(provider, binary, env) is not False:
@@ -539,8 +560,8 @@ def installer_command(installer, *options):
         return ['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(installer), *options]
     return [BASH, str(installer), *options]
 
-def install_existing_agy(binary, installer, url, env):
-    if usable('agy', binary, env):
+def install_existing_agy(binary, installer, url, env, fresh=False):
+    if not fresh and usable('agy', binary, env):
         emit(kind='output', text='Gemini is already installed. Checking your account.\n')
         return 0
     # Stage a repair beside the existing executable. Leave account data and the
@@ -556,16 +577,17 @@ def install_existing_agy(binary, installer, url, env):
         candidate.replace(binary)
     return 0
 
-def install(provider, binary, env):
+def install(provider, binary, env, fresh=False):
     script = 'install.ps1' if WINDOWS else 'install.sh'
     url = ('https://claude.ai/' if provider == 'claude' else 'https://antigravity.google/cli/') + script
     installer = WORKSPACE / ('official-' + script)
     if provider == 'agy' and Path(binary).is_file():
-        return install_existing_agy(Path(binary), installer, url, env)
+        return install_existing_agy(Path(binary), installer, url, env, fresh)
     download_installer(url, installer, env)
     # The agy shell bootstrapper accepts --dir/--help only; its native
     # installer handles interactive shell setup through the same terminal.
-    options = ['stable'] if provider == 'claude' else []
+    # Claude's "stable" is a week or more behind and lacks the newest models.
+    options = ['latest'] if provider == 'claude' else []
     if WINDOWS and provider == 'agy':
         # The Windows installer's default is a per-user folder outside this integration's home.
         options = ['--dir', str(Path(binary).parent)]
@@ -574,7 +596,7 @@ def install(provider, binary, env):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('provider', choices=['claude', 'agy'])
-    parser.add_argument('action', choices=['probe', 'connect', 'logout', 'run'])
+    parser.add_argument('action', choices=['probe', 'connect', 'update', 'logout', 'run'])
     args = parser.parse_args()
     env = environment(args.provider)
     binary = str(Path(env['HOME']) / '.local/bin' / (('claude' if args.provider == 'claude' else 'agy') + EXE))
@@ -582,6 +604,8 @@ def main():
         emit(kind='probe', **probe(args.provider, binary, env))
     elif args.action == 'connect':
         sys.exit(connect(args.provider, binary, env))
+    elif args.action == 'update':
+        sys.exit(update(args.provider, binary, env))
     elif args.action == 'logout':
         sign_out(args.provider, binary, env)
     else:

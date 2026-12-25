@@ -59,7 +59,8 @@
       const places = element('div', null, 'desktop-places'), list = element('div', null, 'desktop-folders'), note = element('p', null, 'desktop-note');
       note.setAttribute('role', 'alert'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Folders');
       ui.body.append(path, places, list, note);
-      let current = null;
+      /* `latest` ends with whether the folder asked for last is the one on screen. */
+      let current = null, latest = Promise.resolve(false);
       const say = error => { note.textContent = error.message; };
       function draw(result) {
         current = result; path.value = result.path; note.textContent = ''; choose.disabled = false;
@@ -69,7 +70,16 @@
         if (!result.entries.length) list.append(element('p', 'No folders in here.', 'desktop-none'));
         list.scrollTop = 0;
       }
-      const show = target => ask('desktop.browse', {path: target || ''}).then(draw, say);
+      function show(target) {
+        const mine = ask('desktop.browse', {path: target || ''}).then(result => { if (mine === latest) draw(result); return true; },
+          error => { if (mine === latest) { say(error); latest = Promise.resolve(!!current); } return false; });
+        return latest = mine;
+      }
+      /** What the field says counts, also without Enter and before the list has followed. */
+      async function pick() {
+        const typed = path.value.trim();
+        if (await (typed && typed !== current.path ? show(typed) : latest) && ui.dialog.open) finish(current.path);
+      }
       path.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); show(path.value.trim()); } });
       /** The name is typed in the row where the new folder will appear. */
       function nameFolder() {
@@ -81,7 +91,7 @@
         });
         list.prepend(name); list.scrollTop = 0; name.focus();
       }
-      const choose = button('Choose this folder', 'primary', () => finish(current.path)); choose.disabled = true;
+      const choose = button('Choose this folder', 'primary', pick); choose.disabled = true;
       const create = button('New folder', 'ghost', nameFolder); create.classList.add('desktop-first');
       ui.foot.append(create, button('Cancel', 'ghost', () => finish('')), choose);
       ui.dialog.showModal(); show('');

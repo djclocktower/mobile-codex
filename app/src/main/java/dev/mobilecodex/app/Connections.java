@@ -59,6 +59,8 @@ final class Connections {
         volatile boolean connecting;
         /** Stopping: the cancelled sign-in has not ended yet. Again: Connect was pressed meanwhile. */
         boolean stopping, again, waitingForLinux, running, signedIn, needsCode;
+        /** A connected agent gets its newest version. Whatever goes wrong, the one it has keeps working. */
+        boolean updating;
         /** Every step has its own number, so a late timer or reply can tell that it is no longer wanted. */
         int phase;
         String step = "", detail = "", error = "", failure = "", loginId = "", secret = "";
@@ -86,7 +88,7 @@ final class Connections {
         Agent agent = agents.get(args.optString("agent"));
         if (agent == null) throw new IOException(t("Choose Claude, Codex or Gemini."));
         switch (action) {
-            case "connect.start" -> { start(agent, args.optBoolean("add")); reply.complete(obj("ok", true), null); }
+            case "connect.start" -> { start(agent, args.optBoolean("add"), args.optBoolean("update")); reply.complete(obj("ok", true), null); }
             case "connect.open" -> { open(agent, args.optBoolean("manual")); reply.complete(obj("ok", true), null); }
             case "connect.code" -> code(agent, args.getString("code").strip(), reply);
             case "connect.cancel" -> { cancel(agent); reply.complete(obj("ok", true), null); }
@@ -97,11 +99,13 @@ final class Connections {
     }
 
     // ---- Connecting -----------------------------------------------------------------------
-    private void start(Agent agent, boolean add) {
+    private void start(Agent agent, boolean add, boolean update) throws IOException {
         if (agent.connecting) return;
         // Only Codex keeps several accounts. The others would lose the one they have.
-        if ("connected".equals(settledState(agent)) && !(add && agent.codex())) return;
-        agent.connecting = true;
+        boolean connected = "connected".equals(settledState(agent));
+        if (update && agent.codex()) throw new IOException(t("Codex is updated together with the app."));
+        if (connected && !update && !(add && agent.codex())) return;
+        agent.connecting = true; agent.updating = update && connected;
         agent.signedIn = agent.needsCode = false;
         agent.error = agent.failure = agent.url = agent.codePage = agent.returnPage = agent.loginId = agent.secret = "";
         agent.log.setLength(0);
@@ -165,7 +169,7 @@ final class Connections {
         agent.running = true;
         step(agent, "preparing", t("Getting ") + agent.name + t(" ready."), 40 * MINUTE);
         int phase = agent.phase;
-        host.runner("agents.provider.connect", obj("provider", agent.runner), (result, error) -> {
+        host.runner(agent.updating ? "agents.provider.update" : "agents.provider.connect", obj("provider", agent.runner), (result, error) -> {
             if (error != null && agent.phase == phase) { agent.running = false; fail(agent, plain(error)); }
         });
     }
@@ -187,7 +191,7 @@ final class Connections {
         switch (kind) {
             case "step" -> {
                 switch (data.optString("step")) {
-                    case "installing" -> step(agent, "installing", t("Installing ") + agent.name + t(". This happens once."), 30 * MINUTE);
+                    case "installing" -> step(agent, "installing", agent.updating ? t("Downloading the newest version of ") + agent.name + "." : t("Installing ") + agent.name + t(". This happens once."), 30 * MINUTE);
                     case "opening" -> step(agent, "opening", t("Opening your browser."), 3 * MINUTE);
                     case "finishing" -> step(agent, "finishing", t("Checking your account."), 5 * MINUTE);
                     default -> { }
@@ -200,7 +204,7 @@ final class Connections {
             case "exit" -> {
                 agent.running = false;
                 if (data.optInt("code", -1) != 0)
-                    fail(agent, agent.failure.isEmpty() ? agent.name + t(" could not be set up. Press Connect to try again.") : agent.failure);
+                    fail(agent, !agent.failure.isEmpty() ? agent.failure : agent.updating ? notUpdated(agent) : agent.name + t(" could not be set up. Press Connect to try again."));
                 else { agent.signedIn = true; step(agent, "finishing", t("Checking your account."), 5 * MINUTE); }
             }
             default -> { }
@@ -227,7 +231,7 @@ final class Connections {
         for (Agent agent : agents.values()) {
             agent.stopping = false;
             if (agent.signOut != null) { Engine.Reply reply = agent.signOut; agent.signOut = null; reply.complete(null, new IOException(t("Could not sign out. Try again in a moment."))); }
-            if (agent.connecting && agent.running) { agent.running = false; fail(agent, t("The setup was interrupted. Press Connect to try again.")); }
+            if (agent.connecting && agent.running) { agent.running = false; fail(agent, agent.updating ? notUpdated(agent) : t("The setup was interrupted. Press Connect to try again.")); }
         }
     }
     /** Codex reports the end of its own sign-in, successful or not. */
@@ -251,7 +255,7 @@ final class Connections {
         host.changed();
     }
     private void timedOut(Agent agent) {
-        String message = switch (agent.step) {
+        String message = agent.updating ? notUpdated(agent) : switch (agent.step) {
             case "waiting" -> t("Nobody finished signing in. Press Connect when you are ready.");
             case "opening" -> agent.name + t(" did not offer a sign-in page. Check your internet connection, then press Connect again.");
             case "finishing" -> t("Checking the account took too long. Press Connect to try again.");
@@ -261,22 +265,26 @@ final class Connections {
         fail(agent, message);
     }
     private void succeed(Agent agent) {
+        boolean updated = agent.updating;
         end(agent);
         agent.error = "";
         host.changed();
-        host.finished(agent.name + t(" is connected"));
+        if (updated) host.notice(agent.name + t(" is up to date"), "success");
+        else host.finished(agent.name + t(" is connected"));
     }
     private void fail(Agent agent, String message) {
         if (!agent.connecting) return;
+        boolean updating = agent.updating;
         end(agent);
-        agent.error = message;
+        agent.error = updating ? "" : message;
         host.changed();
         // With another account still connected the card keeps showing that one.
-        if ("connected".equals(settledState(agent))) host.notice(message, "error");
+        if (updating || "connected".equals(settledState(agent))) host.notice(message, "error");
     }
+    private static String notUpdated(Agent agent) { return agent.name + t(" was not updated. The version you have still works."); }
     private void end(Agent agent) {
         agent.phase++;
-        agent.connecting = agent.waitingForLinux = agent.running = agent.needsCode = agent.again = false;
+        agent.connecting = agent.updating = agent.waitingForLinux = agent.running = agent.needsCode = agent.again = false;
         agent.step = agent.detail = agent.url = agent.codePage = agent.returnPage = agent.loginId = agent.secret = "";
         agent.progress = null;
     }

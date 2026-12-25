@@ -8,7 +8,7 @@ const folders = {'/home/me': ['Work', 'Music'], '/home/me/Work': ['site'], '/hom
 const listing = at => ({path: at, parent: at === '/home/me' ? '/home' : path.dirname(at), home: '/home/me', roots: [{name: '/', path: '/'}], entries: (folders[at] || []).map(name => ({name, path: at + '/' + name}))});
 let server, browser, stream, seen, uploads;
 const answers = {
-  state: () => snapshot, 'desktop.ready': () => ({}), 'desktop.browse': a => { if (a.path === '/nowhere') throw new Error('Not a folder.'); return listing(a.path || '/home/me'); }, 'desktop.mkdir': a => listing(a.path + '/' + a.name),
+  state: () => snapshot, 'desktop.ready': () => ({}), 'desktop.browse': async a => { if (/slow/.test(a.path)) await new Promise(done => setTimeout(done, 500)); if (a.path === '/nowhere') throw new Error('Not a folder.'); return listing(a.path || '/home/me'); }, 'desktop.mkdir': a => listing(a.path + '/' + a.name),
   'desktop.draft': () => ({draftKey: 'd1'}), 'notifications.state': () => ({enabled: false, vibration: false, permission: true}), 'notifications.configure': a => a, 'ui.textSize': a => ({percent: a.percent || 100}), 'updates.state': () => ({status: 'idle', revision: 0}),
 };
 const push = (name, data) => stream.write('data: ' + JSON.stringify({name, data}) + '\n\n');
@@ -16,7 +16,7 @@ test.before(async () => {
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'); let body = ''; if (req.method === 'POST') for await (const chunk of req) body += chunk;
     if (url.pathname === '/events') { res.writeHead(200, {'Content-Type': 'text/event-stream'}); res.write(': connected\n\n'); stream = res; return; }
-    if (url.pathname === '/bridge') { const {id, action, args} = JSON.parse(body); seen.push({action, args}); res.writeHead(204).end(); let result = {}, error = null; try { result = answers[action]?.(args) ?? {}; } catch (e) { error = e.message; } return push('response', {id, result, error}); }
+    if (url.pathname === '/bridge') { const {id, action, args} = JSON.parse(body); seen.push({action, args}); res.writeHead(204).end(); let result = {}, error = null; try { result = await answers[action]?.(args) ?? {}; } catch (e) { error = e.message; } return push('response', {id, result, error}); }
     if (url.pathname === '/upload') { uploads.push({name: url.searchParams.get('name'), body}); return res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({id: 'f' + uploads.length, name: url.searchParams.get('name'), mime: 'text/plain', size: body.length, image: false})); }
     if (url.pathname.startsWith('/download/')) return res.writeHead(200, {'Content-Disposition': 'attachment'}).end('saved');
     if (url.pathname === '/') return res.writeHead(200, {'Content-Type': 'text/html'}).end(fs.readFileSync(path.join(web, 'index.html'), 'utf8').replace("connect-src 'none'", "connect-src 'self'").replace('<!-- host:styles -->', '<link rel="stylesheet" href="desktop/desktop.css">').replace('<!-- host:scripts -->', '<script src="desktop/shim.js"></script>'));
@@ -42,6 +42,16 @@ test('a folder is chosen in the page: browse, type a path, make a new one', () =
   await dialog.getByRole('button', {name: 'New folder'}).click(); await page.keyboard.type('new-one'); await page.keyboard.press('Enter'); assert.deepEqual(await called('desktop.mkdir'), {path: '/home/me/Work', name: 'new-one'}); await dialog.getByText('No folders in here.').waitFor();
   await dialog.getByRole('button', {name: 'Choose this folder'}).click(); assert.deepEqual(await called('project.pick'), {path: '/home/me/Work/new-one'});
   await page.keyboard.press('Control+k'); await page.keyboard.type('open a folder'); await page.keyboard.press('Enter'); await dialog.waitFor(); await page.keyboard.press('Escape'); await dialog.waitFor({state: 'detached'}); assert.equal(seen.filter(c => c.action === 'project.pick').length, 1);
+}));
+test('the folder in the field is the one chosen, without Enter, before the list follows, and never another one', () => open(async ({page, called}) => {
+  const dialog = page.getByRole('dialog', {name: 'Open a folder'}), field = dialog.getByLabel('Folder path'), choose = dialog.getByRole('button', {name: 'Choose this folder'});
+  const show = async () => { await page.keyboard.press('Control+k'); await page.keyboard.type('open a folder'); await page.keyboard.press('Enter'); await dialog.getByRole('button', {name: 'Work', exact: true}).waitFor(); };
+  await show(); await field.fill('/home/me/Work'); await choose.click(); assert.deepEqual(await called('project.pick'), {path: '/home/me/Work'});
+  await show(); await field.fill('/home/slow'); await page.keyboard.press('Enter'); await choose.click(); assert.deepEqual(await called('project.pick', 2), {path: '/home/slow'});
+  await show(); await field.fill('/nowhere'); await choose.click(); await dialog.getByRole('alert').getByText('Not a folder.').waitFor(); assert.equal(seen.filter(c => c.action === 'project.pick').length, 2);
+  // An answer that comes late does not replace the folder that was opened after it.
+  await field.fill('/home/slow'); await page.keyboard.press('Enter'); await dialog.getByRole('button', {name: 'Music'}).click(); await page.waitForTimeout(700); assert.equal(await field.inputValue(), '/home/me/Music');
+  await choose.click(); assert.deepEqual(await called('project.pick', 3), {path: '/home/me/Music'});
 }));
 test('dropped files are uploaded and handed to the message', () => open(async ({page}) => {
   await page.evaluate(() => { const old = window.mobileCodexEvent; window.mobileCodexEvent = (name, data) => { if (name === 'attachments.picked') window.__picked = data; old(name, data); };

@@ -13,9 +13,10 @@ fs.mkdirSync(tools);
 for(const name of ['codex','xdg-open'])fs.symlinkSync(fake,path.join(tools,name));
 // The official installers are replaced by one that puts the stand-in where the real CLI would go.
 fs.writeFileSync(path.join(tools,'curl'),`#!/bin/sh
+[ -e ${root}/offline ] && exit 7
 while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
 case $1 in *claude*) name=claude;; *) name=agy;; esac
-printf '#!/bin/bash\\necho Installing\\nmkdir -p "$HOME/.local/bin"\\nln -s "${fake}" "$HOME/.local/bin/%s"\\n' $name > "$out"
+printf '#!/bin/bash\\necho Installing\\nmkdir -p "$HOME/.local/bin"\\nln -sf "${fake}" "$HOME/.local/bin/%s"\\necho "$1" >> "${root}/%s-wanted"\\n' $name $name > "$out"
 `,{mode:0o755});
 const opened=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n'):[];
 
@@ -65,6 +66,14 @@ const ids=['claude','codex','gemini'];
     await app.close();app=await launch('main');
     for(const id of ids)await app.state(id,'connected');
     assert.equal(opened().length,3);
+    const notices=()=>app.events.filter(e=>e.name==='notice').map(e=>e.data.message),wanted=()=>fs.readFileSync(path.join(root,'claude-wanted'),'utf8').trim().split('\n');
+    const update=async what=>{const before=notices().length;await app.call('connect.start',{agent:'claude',update:true});await app.until('claude',what,()=>notices().length>before);return notices().at(-1);};
+    assert.deepEqual(wanted(),['latest'],'a stable version would lack the newest models');
+    assert.equal(await update('updated'),'Claude is up to date');assert.equal((await app.state('claude','connected')).account,'sam@example.test');assert.deepEqual(wanted(),['latest','latest']);
+    fs.writeFileSync(path.join(root,'offline'),'');assert.match(await update('not updated'),/^Could not reach claude.ai/);
+    assert.equal((await app.state('claude','connected')).error,'','the old version still works');fs.rmSync(path.join(root,'offline'));
+    await assert.rejects(app.call('connect.start',{agent:'codex',update:true}),/together with the app/);assert.equal(opened().length,3,'an update asks nobody to sign in');
+    console.log('ok: a connected agent is updated and stays signed in, also when that fails');
     for(const agent of ids){await app.call('connect.signOut',{agent});await app.state(agent,'disconnected');}
     console.log('ok: accounts survive a restart and can be signed out');
     await app.close();

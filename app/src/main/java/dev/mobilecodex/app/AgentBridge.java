@@ -69,7 +69,7 @@ final class AgentBridge implements AutoCloseable {
         worker.execute(()->{
             try{
                 start();
-                boolean setup=action.equals("agents.provider.connect")||action.equals("agents.provider.logout");
+                boolean setup=action.equals("agents.provider.connect")||action.equals("agents.provider.update")||action.equals("agents.provider.logout");
                 if(setup&&!setups.add(args.optString("provider")))throw new IOException(t("Finish the installation or sign-in already in progress first."));
                 // Status checks run one CLI at a time and each is bounded by the runner.
                 rpc.request(action,args,action.equals("agents.providers.check")?300:60).whenComplete((result,error)->{

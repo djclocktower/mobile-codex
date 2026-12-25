@@ -179,6 +179,38 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
                     runtime.install_existing_agy(binary,'install.sh','url',{})
                 self.assertEqual(binary.read_bytes(),b'original')
 
+    def test_an_update_removes_only_older_versions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory) / '.local'
+            versions = local / 'share/claude/versions'
+            versions.mkdir(parents=True)
+            (local / 'bin').mkdir()
+            for name in ('2.1.352', '2.1.358'):
+                (versions / name).write_text(name)
+            binary = local / 'bin/claude'
+            binary.symlink_to(versions / '2.1.358')
+            with patch.object(runtime, 'install', return_value=0) as install, patch.object(runtime, 'usable', return_value=True), patch.object(runtime, 'emit'):
+                self.assertEqual(runtime.update('claude', str(binary), {}), 0)
+                self.assertTrue(install.call_args.kwargs['fresh'])
+            self.assertEqual([item.name for item in versions.iterdir()], ['2.1.358'])
+            # A program that lives anywhere else, as on Windows, has nothing beside it that is ours.
+            other = local / 'bin/copy'
+            other.write_text('x')
+            runtime.remove_old_versions(other)
+            self.assertTrue(binary.exists())
+
+    def test_an_update_replaces_a_working_agy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'agy'
+            binary.write_bytes(b'original')
+
+            def put(command, env):
+                (Path(command[-1]) / 'agy').write_bytes(b'newer')
+                return 0
+            with patch.object(runtime, 'usable', return_value=True), patch.object(runtime, 'download_installer'), patch.object(runtime, 'terminal', side_effect=put), patch.object(runtime, 'emit'):
+                self.assertEqual(runtime.update('agy', str(binary), {}), 0)
+            self.assertEqual(binary.read_bytes(), b'newer')
+
     def test_agy_installer_does_not_receive_unsupported_shell_bootstrap_flags(self):
         with tempfile.TemporaryDirectory() as directory:
             installer = Path(directory) / 'official-install.sh'
