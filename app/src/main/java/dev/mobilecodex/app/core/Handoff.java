@@ -2,12 +2,14 @@ package dev.mobilecodex.app.core;
 
 import org.json.*;
 import java.util.*;
+import java.util.regex.*;
 
 /**
  * What an agent has to be told before it answers. It remembers its own turns, so it only gets a compact
  * account of what others wrote and did since, or of the whole chat when it is new here.
  */
 public final class Handoff {
+    private static final Pattern MENTION = Pattern.compile("(?<![\\p{L}\\p{N}_@/.])@(?:\"([^\"\\n]+)\"|([^\\s\"@]+))");
     private static final int BUDGET = 60_000, LONG = 6_000, RECENT = 4;
     private Handoff() {}
 
@@ -31,6 +33,23 @@ public final class Handoff {
         if (lines.isEmpty()) return "";
         return "[Earlier in this chat. This is background: it is already done, do not do it again."
             + (omitted ? " The oldest messages are left out." : "") + "]\n\n" + String.join("\n\n", lines) + "\n\n[New message]\n";
+    }
+    /** What others already answered to the message this agent is about to answer too. */
+    public static String replies(JSONArray messages, int after) {
+        List<String> lines = new ArrayList<>();
+        for (int i = after + 1; i < messages.length(); i++) {
+            String line = "assistant".equals(messages.optJSONObject(i).optString("role")) ? line(messages.optJSONObject(i), LONG) : "";
+            if (!line.isEmpty()) lines.add(line);
+        }
+        return lines.isEmpty() ? "" : "\n\n[Already answered by others. Do not repeat it: add only what is missing or wrong, or say briefly that you agree.]\n\n" + String.join("\n\n", lines);
+    }
+    /** Files named in a message as @path or @"path with spaces". */
+    public static List<String> mentions(String text) {
+        Set<String> paths = new LinkedHashSet<>();
+        Matcher found = MENTION.matcher(text);
+        while (found.find()) paths.add(found.group(1) != null ? found.group(1) : found.group(2).replaceFirst("[.,;:!?)\\]]+$", ""));
+        paths.remove("");
+        return new ArrayList<>(paths);
     }
     public static int indexOf(JSONArray messages, String id) {
         for (int i = messages.length() - 1; i >= 0 && !id.isEmpty(); i--) if (id.equals(messages.optJSONObject(i).optString("id"))) return i;

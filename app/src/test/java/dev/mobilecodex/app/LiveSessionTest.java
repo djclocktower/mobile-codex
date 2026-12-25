@@ -40,7 +40,7 @@ public class LiveSessionTest {
     }
     @After public void teardown() throws Exception {
         engine.io.shutdownNow();
-        Field f=Engine.class.getDeclaredField("approvalTimer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
+        Field f=Engine.class.getDeclaredField("timer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
     }
     void field(String name,Object value)throws Exception { Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);f.set(engine,value); }
     JSONObject call(String action,JSONObject params)throws Exception {
@@ -111,7 +111,7 @@ public class LiveSessionTest {
         assertEquals("replacement", params("thread/resume").getString("threadId"));
         JSONObject state = call("state", obj());
         assertEquals("chatgpt", state.getJSONObject("account").getString("type"));
-        assertEquals(1, state.getJSONArray("sessions").length());
+        assertEquals(1, state.getJSONArray("threads").length());
         assertEquals(1, calls.stream().filter(call -> "thread/start".equals(call.optString("method"))).count());
         assertFalse(calls.stream().anyMatch(call -> call.optString("method").startsWith("turn/")));
     }
@@ -122,7 +122,7 @@ public class LiveSessionTest {
         assertTrue(error.getCause().getMessage().contains("Start a new chat to use Live"));
         JSONObject state = call("state", obj());
         assertEquals(local, state.getString("threadId"));
-        assertEquals("Keep this message", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("Keep this message", state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         assertEquals("", state.getJSONObject("live").getString("key"));
         assertFalse(calls.stream().anyMatch(call -> "thread/start".equals(call.optString("method"))));
     }
@@ -171,8 +171,8 @@ public class LiveSessionTest {
             calls.stream().map(entry -> entry.optString("method")).toList());
         JSONObject restored = call("state", obj());
         assertEquals("legacy-remote", restored.getString("threadId"));
-        assertEquals("Keep this message", restored.getJSONArray("messages").getJSONObject(0).getString("text"));
-        assertEquals(1, restored.getJSONArray("messages").getJSONObject(1).getJSONArray("images").length());
+        assertEquals("Keep this message", restored.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals(1, restored.getJSONObject("thread").getJSONArray("messages").getJSONObject(1).getJSONArray("parts").getJSONObject(0).getJSONArray("images").length());
         JSONObject persisted = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(stateFile)).getJSONObject(0);
         assertEquals(1, persisted.getInt("imageHistoryVersion"));
         assertEquals(2, persisted.getJSONArray("messages").length());
@@ -310,7 +310,6 @@ public class LiveSessionTest {
                 if ("live.event".equals(name) && "deviceSpeech.result".equals(data.optString("method")))
                     spoken.add(data.optJSONObject("params").optString("text"));
             }
-            @Override public void approval(Engine.Approval approval) { }
         });
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", params));
@@ -332,7 +331,7 @@ public class LiveSessionTest {
             obj("id", "old-tail", "type", "transcriptSegment", "role", "user", "text", "Old canonical tail")));
         JSONObject state = call("state", obj());
         assertEquals("device", state.getJSONObject("live").getString("key"));
-        assertEquals("Old canonical tail", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("Old canonical tail", state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         call("live.text", obj("key", "device", "text", "Read the disk value"));
         fails("live.text", obj("key", "device", "text", "Duplicate while busy"));
         assertEquals("selected-model", params("turn/start").getString("model"));
@@ -595,7 +594,7 @@ public class LiveSessionTest {
         call("live.start",args("one"));call("live.stop",obj("key","one"));
         JSONObject event=obj("threadId","remote-live","item",obj("id","speech-1","type","transcriptSegment","role","user","text","remember this"));
         notice("thread/realtime/item/completed",event);notice("thread/realtime/item/completed",event);
-        assertEquals(1,call("state",obj()).getJSONArray("messages").length());
+        assertEquals(1,call("state",obj()).getJSONObject("thread").getJSONArray("messages").length());
         JSONArray disk=new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(RuntimeEnvironment.getApplication().getFilesDir(),"sessions.json").toPath()));
         assertEquals("remember this",disk.getJSONObject(0).getJSONArray("messages").getJSONObject(0).getString("text"));
     }

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 import static dev.mobilecodex.app.core.Json.*;
 
 /** APK-installed native tools and versioned, offline standard-library installation. */
-final class DevTools {
+class DevTools {
     private final Context context;
     private final File nativeDir;
     private JSONObject manifest;
@@ -124,7 +124,7 @@ final class DevTools {
         for (String[] pair : new String[][]{{"codex", "libcodex.so"}, {"codex-code-mode-host", "libcodexmodehostx.so"}}) {
             File alias = new File(bin, pair[0]);
             String target = new File(nativeDir, pair[1]).getAbsolutePath();
-            try { if (Os.readlink(alias.getAbsolutePath()).equals(target)) continue; } catch (android.system.ErrnoException ignored) {}
+            try { if (target.equals(Os.readlink(alias.getAbsolutePath()))) continue; } catch (android.system.ErrnoException ignored) {}
             Files.deleteIfExists(alias.toPath());
             Os.symlink(target, alias.getAbsolutePath());
         }

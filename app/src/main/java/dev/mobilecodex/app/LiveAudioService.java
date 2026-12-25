@@ -213,7 +213,6 @@ public final class LiveAudioService extends Service implements Engine.Ui {
             if (user) userCaption = text; else assistantCaption = text;
         }
     }); }
-    @Override public void approval(Engine.Approval approval) { /* Existing activity/notification approval flow owns this. */ }
 
     void stop(String sessionKey) {
         if (key.isEmpty() || !key.equals(sessionKey)) return;

@@ -59,7 +59,6 @@ public class EngineTurnCompletionTest {
                 if ("state".equals(name)) state = data;
                 if ("error".equals(name)) errors.add(data);
             }
-            @Override public void approval(Engine.Approval approval) { }
         });
         CompletableFuture<JSONObject> snapshot = new CompletableFuture<>();
         engine.handle("state", obj(), (value, error) -> {
@@ -71,12 +70,12 @@ public class EngineTurnCompletionTest {
 
     @After public void after() throws Exception {
         engine.io.shutdownNow();
-        ((ScheduledExecutorService) get("approvalTimer")).shutdownNow();
+        ((ScheduledExecutorService) get("timer")).shutdownNow();
     }
 
     @Test public void interruptedTurnReportsStoppedAndPersistsStoppedImageReason() throws Exception {
-        session.getJSONArray("messages").put(obj("id", "image-one", "role", "assistant", "kind", "image",
-            "imageGroup", "turn-one", "imageStatus", "generating"));
+        Method started = Engine.class.getDeclaredMethod("onNotification", String.class, JSONObject.class); started.setAccessible(true);
+        started.invoke(engine, "item/started", obj("threadId", "remote-thread", "turnId", "turn-one", "item", obj("type", "imageGeneration", "id", "image-one", "status", "inProgress")));
 
         complete(obj("id", "turn-one", "status", "interrupted", "error", JSONObject.NULL));
 
@@ -90,9 +89,9 @@ public class EngineTurnCompletionTest {
         assertFalse(session.getBoolean("approvalPending"));
         assertTrue(errors.isEmpty());
         JSONArray saved = new JSONArray(Utf8Files.read(new File(application.getFilesDir(), "sessions.json").toPath()));
-        JSONObject image = saved.getJSONObject(0).getJSONArray("messages").getJSONObject(0);
-        assertEquals("failed", image.getString("imageStatus"));
-        assertEquals("Image generation did not finish because the task was stopped.", image.getString("imageError"));
+        JSONObject answer = saved.getJSONObject(0).getJSONArray("messages").getJSONObject(0), image = answer.getJSONArray("parts").getJSONObject(0);
+        assertEquals("interrupted", answer.getString("status")); assertEquals("failed", image.getString("state"));
+        assertEquals("Image generation did not finish because the task was stopped.", image.getString("error"));
     }
 
     @Test public void completedTurnRetainsSuccessfulNotification() throws Exception {

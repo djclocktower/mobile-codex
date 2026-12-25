@@ -32,13 +32,12 @@ public class EngineDiagnosticTest {
         engine = new Engine(context);
         engine.attach(new Engine.Ui() {
             @Override public void event(String name, JSONObject data) { if (name.equals("diagnostics.available")) diagnostics.add(data); if (name.equals("diagnostics.cleared")) recoveries.add(data); }
-            @Override public void approval(Engine.Approval approval) { fail("unexpected approval"); }
         });
         handle("state");
     }
     @After public void after() throws Exception {
         engine.io.shutdownNow();
-        ((ScheduledExecutorService) field("approvalTimer")).shutdownNow();
+        ((ScheduledExecutorService) field("timer")).shutdownNow();
     }
     private static void remove(File file) {
         File[] children = file.listFiles(); if (children != null) for (File child : children) remove(child);

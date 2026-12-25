@@ -114,7 +114,7 @@ final class FloatingChat implements Engine.Ui {
         transcript = new TextView(service); transcript.setTextColor(text()); transcript.setTextSize(14); transcript.setLineSpacing(0, 1.2f); transcript.setTextIsSelectable(true); transcript.setPadding(dp(12), dp(10), dp(12), dp(10)); scroll.addView(transcript);
         panel.addView(scroll, scrollLayout);
         LinearLayout actions = new LinearLayout(service); actions.setGravity(Gravity.CENTER_VERTICAL);
-        stop = pill(t("Stop"), false, () -> command("chat.stop", obj(), null));
+        stop = pill(t("Stop"), false, () -> command("chat.stop", obj("threadId", state.optString("threadId")), null));
         resume = pill(t("Continue"), false, () -> { if (input.getText().toString().isBlank()) input.setText(t("Check the current state and continue the interrupted task.")); submit(); });
         LinearLayout.LayoutParams actionLayout = new LinearLayout.LayoutParams(-2, dp(32)); actionLayout.setMargins(0, 0, dp(6), dp(8));
         actions.addView(stop, actionLayout); actions.addView(resume, new LinearLayout.LayoutParams(actionLayout));
@@ -188,7 +188,7 @@ final class FloatingChat implements Engine.Ui {
         bubble.setVisibility(expanded?View.GONE:View.VISIBLE);
         panel.setVisibility(expanded?View.VISIBLE:View.GONE);
         status.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        status.setText(state.optString("status", t("Checking connection")) + (expanded ? t(" · Collapse this window to control the phone") : "")); transcript.setText(transcriptText); updateButtons(); updateFace();
+        status.setText((attention ? t("Check approvals / questions in the app.") : state.optString("status", t("Checking connection"))) + (expanded ? t(" · Collapse this window to control the phone") : "")); transcript.setText(transcriptText); updateButtons(); updateFace();
     }
     private void updateButtons() {
         if(send==null) return;
@@ -232,11 +232,9 @@ final class FloatingChat implements Engine.Ui {
     }
     private void submit() {
         String text=input.getText().toString(); if(sending||text.isBlank()) return;
-        String submittedScope=scope; boolean busy=state.optBoolean("busy");
-        JSONObject workspace=state.optJSONObject("workspace");
-        JSONObject args=obj("text",text,"expectedThreadId",state.optString("threadId"),"workspaceKey",workspace==null?"":workspace.optString("key"),"expectedTurnId",state.optString("turnId"));
+        String submittedScope=scope;
         sending=true; updateButtons(); collapseForAction();
-        command(busy?"chat.steer":"chat.send",args,() -> {
+        command("chat.send",obj("text",text,"threadId",state.optString("threadId"),"now",state.optBoolean("busy")),() -> {
             if(drafts.getString(draftKey(submittedScope),"").equals(text)) drafts.edit().remove(draftKey(submittedScope)).apply();
             if(scope.equals(submittedScope)&&input.getText().toString().equals(text)) input.setText("");
         });
@@ -249,6 +247,15 @@ final class FloatingChat implements Engine.Ui {
             updateButtons();
         }));
     }
+    /** The small window shows what is said, not what is thought. */
+    private boolean thinking(JSONObject delta) {
+        JSONObject thread=state.optJSONObject("thread"); JSONArray messages=thread==null?null:thread.optJSONArray("messages");
+        for(int i=0;messages!=null&&i<messages.length();i++) {
+            JSONArray parts=messages.optJSONObject(i).optString("id").equals(delta.optString("id"))?messages.optJSONObject(i).optJSONArray("parts"):null;
+            for(int j=0;parts!=null&&j<parts.length();j++) if(parts.optJSONObject(j).optString("id").equals(delta.optString("partId"))) return parts.optJSONObject(j).optString("type").equals("thinking");
+        }
+        return false;
+    }
     @Override public void event(String name,JSONObject data) {
         final JSONObject copy=parse(data.toString());
         main.post(()->{
@@ -256,13 +263,12 @@ final class FloatingChat implements Engine.Ui {
             if(name.equals("voice.changed")) { voiceChanged(); }
             else if(name.equals("state")) {
                 String next=scope(copy); if(!next.equals(scope)) { saveDraft(); scope=next; binding=true; input.setText(drafts.getString(draftKey(scope),"")); binding=false; }
-                state=copy; JSONArray messages=copy.optJSONArray("messages"); StringBuilder text=new StringBuilder();
-                if(messages!=null) for(int i=Math.max(0,messages.length()-4);i<messages.length();i++){JSONObject m=messages.optJSONObject(i); if(m!=null) text.append(m.optString("role").equals("user")?t("Me: "):m.optString("agentName","Codex")+": ").append(m.optString("text")).append("\n\n");}
+                state=copy; attention=copy.optJSONArray("approvals")!=null&&copy.optJSONArray("approvals").length()>0;
+                JSONObject thread=copy.optJSONObject("thread"); JSONArray messages=thread==null?null:thread.optJSONArray("messages"); StringBuilder text=new StringBuilder();
+                if(messages!=null) for(int i=Math.max(0,messages.length()-4);i<messages.length();i++){JSONObject m=messages.optJSONObject(i); if(m!=null) text.append(m.optString("role").equals("user")?t("Me: "):AgentGroup.name(m.optString("agent"))+": ").append(m.optString("text")).append("\n\n");}
                 transcriptText=text.length()>12000?text.substring(text.length()-12000):text.toString(); display();
-            } else if(name.equals("message.delta")) { transcriptText+=copy.optString("delta"); if(transcriptText.length()>12000)transcriptText=transcriptText.substring(transcriptText.length()-12000); transcript.setText(transcriptText); }
-            else if(name.equals("server.request")) { attention = true; status.setText(t("Check approvals / questions in the app.")); updateFace(); }
+            } else if(name.equals("message.delta")&&!thinking(copy)) { transcriptText+=copy.optString("delta"); if(transcriptText.length()>12000)transcriptText=transcriptText.substring(transcriptText.length()-12000); transcript.setText(transcriptText); }
             else if(name.equals("error")) status.setText(copy.optString("message"));
         });
     }
-    @Override public void approval(Engine.Approval approval) { main.post(()->{if(visible){attention=true;status.setText(t("Review file changes in the app."));updateFace();}}); }
 }

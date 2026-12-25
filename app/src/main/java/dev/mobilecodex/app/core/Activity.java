@@ -11,15 +11,18 @@ import java.util.*;
 public final class Activity {
     public static final int OUTPUT_LIMIT = 16 * 1024, DIFF_LIMIT = 64 * 1024, TITLE_LIMIT = 4000;
     private static final int THINKING_LIMIT = 64 * 1024, MESSAGE_LIMIT = 256 * 1024, OLD_MESSAGE_LIMIT = 32 * 1024, RECENT = 20;
-    private final JSONObject message;
-    private final JSONArray parts;
+    private JSONObject message;
+    private JSONArray parts;
     private final Map<String, JSONObject> byId = new HashMap<>();
     private final Map<String, StringBuilder> streams = new LinkedHashMap<>();
 
-    public Activity(JSONObject message) {
+    public Activity(JSONObject message) { rebind(message); }
+    /** Goes on with a copy of the message, after the saved chats were replaced as a whole. */
+    public void rebind(JSONObject message) {
         this.message = message;
         JSONArray existing = message.optJSONArray("parts");
         parts = existing == null ? new JSONArray() : existing;
+        byId.clear();
         for (int i = 0; i < parts.length(); i++) byId.put(parts.optJSONObject(i).optString("id"), parts.optJSONObject(i));
         put(message, "parts", parts);
     }

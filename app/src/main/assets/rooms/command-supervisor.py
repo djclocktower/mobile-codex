@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Bound the lifetime of an explicitly approved Android shell command and its jobs."""
+import json
 import os
 import signal
 import subprocess
 import sys
 
 def main():
-    command = sys.stdin.buffer.readline(32001).decode('utf-8')
-    import json
-    command = json.loads(command)['command']
+    request = json.loads(sys.stdin.buffer.readline(64001).decode('utf-8'))
+    command, limit = request['command'], request.get('timeout', 60)
     if os.name == 'nt':
-        return windows(command)
+        return windows(command, limit)
     # The phone's shell where it exists; otherwise this is a PC host with its own.
     shell = '/system/bin/sh' if os.path.exists('/system/bin/sh') else '/bin/sh'
     child = subprocess.Popen([shell, '-c', command], start_new_session=True, stdin=subprocess.DEVNULL)
@@ -23,7 +23,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        return child.wait(timeout=60)
+        return child.wait(timeout=limit)
     except subprocess.TimeoutExpired:
         return 124
     finally:
@@ -34,7 +34,7 @@ def main():
             pass
         child.wait()
 
-def windows(command):
+def windows(command, limit):
     """A Windows PC host: the command and everything it started end together."""
     hidden = 0x08000000
     child = subprocess.Popen([os.environ.get('ComSpec', 'cmd.exe'), '/d', '/s', '/c', command], stdin=subprocess.DEVNULL, creationflags=hidden | 0x00000200)
@@ -43,7 +43,7 @@ def windows(command):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        return child.wait(timeout=60)
+        return child.wait(timeout=limit)
     except subprocess.TimeoutExpired:
         return 124
     finally:

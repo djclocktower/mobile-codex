@@ -81,7 +81,7 @@ public class ProjectIdentityIntegrationTest {
         snapshot = call("chat.resume", obj("id", "thread-b"));
         assertEquals("b", snapshot.getJSONObject("workspace").getString("key"));
         assertEquals(projectId, snapshot.getJSONObject("workspace").getString("projectId"));
-        assertEquals(2, snapshot.getJSONArray("sessions").length());
+        assertEquals(2, snapshot.getJSONArray("threads").length());
         assertEquals(migratedSessions, Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
         assertEquals(legacy, context.getSharedPreferences("projects", 0).getString("registry-before-identities-v1", ""));
     }
@@ -175,7 +175,7 @@ public class ProjectIdentityIntegrationTest {
             assertEquals("remote-a", remote.get(engine));
             call("chat.rename", obj("id", "b-chat", "title", "renamed B"));
             call("chat.delete", obj("id", "b-chat"));
-            assertEquals(1, call("state", obj()).getJSONArray("sessions").length());
+            assertEquals(1, call("state", obj()).getJSONArray("threads").length());
             assertThrows(ExecutionException.class, () -> call("chat.delete", obj("id", "a-chat")));
             assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
             // Protection must follow A even after the user switches away from it.
@@ -221,7 +221,7 @@ public class ProjectIdentityIntegrationTest {
         ExecutionException failure = assertThrows(ExecutionException.class, () -> call("projects.remove", obj("key", "a")));
         assertTrue(failure.getCause().getMessage().contains("The project link was removed, but conversation history could not finish saving"));
         assertEquals(durableBefore, Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
-        assertEquals("", call("state", obj()).getJSONArray("sessions").getJSONObject(1).getString("workspaceKey"));
+        assertEquals("", call("state", obj()).getJSONArray("threads").getJSONObject(1).getString("projectKey"));
         File[] backups = context.getFilesDir().listFiles((directory, name) -> name.startsWith("sessions-before-project-remove-") && name.endsWith(".json"));
         assertNotNull(backups); assertEquals(1, backups.length); assertEquals(durableBefore, Utf8Files.read(backups[0].toPath()));
 

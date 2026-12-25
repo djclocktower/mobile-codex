@@ -113,20 +113,6 @@
     return {receiptId: pageId + '-' + Date.now(), draftKey: args.draftKey, ...await uploadAll(files), cancelled: !files.length};
   }
 
-  /* Approvals are answered in the chat. This is for the few questions the engine asks before a file operation. */
-  let approval = null;
-  function showApproval(data) {
-    if (approval?.id === data.id) return;
-    if (approval) closeApproval(approval.id);
-    const decide = approved => { ask('desktop.approval', {id: data.id, approved}).catch(() => {}); closeApproval(data.id); };
-    const ui = sheet(data.title || 'Allow this?', () => decide(false));
-    ui.body.append(element('pre', data.message || '', 'desktop-question'));
-    ui.foot.append(button('Cancel', 'ghost', () => decide(false)), button('Allow', 'primary', () => decide(true)));
-    approval = {id: data.id, close: ui.close};
-    ui.dialog.showModal();
-  }
-  function closeApproval(id) { if (approval?.id === id) { approval.close(); approval = null; } }
-
   function save(data) {
     const link = element('a'); link.href = data.url; link.download = data.name || ''; link.hidden = true;
     document.body.append(link); link.click(); link.remove();
@@ -174,8 +160,6 @@
         const request = waiting.get(data.id); waiting.delete(data.id);
         return data.error ? request.reject(new Error(data.error)) : request.resolve(data.result);
       }
-      if (name === 'desktop.approval') return showApproval(data);
-      if (name === 'desktop.approval.closed') return closeApproval(data.id);
       if (name === 'desktop.download') return save(data);
       if (name === 'desktop.notification') return notify(data);
       deliver(name, data);

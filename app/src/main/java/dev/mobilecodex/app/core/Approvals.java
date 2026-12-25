@@ -57,9 +57,9 @@ public final class Approvals {
         for (Request same : remove(r -> !r.rule().isEmpty() && r.rule().equals(allowed.rule()) && r.view().optString("threadId").equals(allowed.view().optString("threadId"))))
             same.answer().accept(Decision.ALLOWED);
     }
-    /** Refuses everything this source still waits for. True when there was something. */
+    /** Refuses everything this source, or a part of it ("source/part"), still waits for. True when there was something. */
     public boolean cancel(String source) {
-        List<Request> gone = remove(r -> r.source().equals(source));
+        List<Request> gone = remove(r -> r.source().equals(source) || r.source().startsWith(source + "/"));
         for (Request request : gone) request.answer().accept(Decision.CANCELLED);
         return !gone.isEmpty();
     }

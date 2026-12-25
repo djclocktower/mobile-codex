@@ -74,7 +74,6 @@ public class EngineAccountRestoreTest {
         List<JSONObject> states = new CopyOnWriteArrayList<>();
         engine.attach(new Engine.Ui() {
             @Override public void event(String name, JSONObject data) { if ("state".equals(name)) states.add(data); }
-            @Override public void approval(Engine.Approval approval) { fail("restore must not request approval"); }
         });
         handle("state"); return states;
     }

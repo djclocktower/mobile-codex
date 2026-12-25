@@ -42,7 +42,7 @@ public class EngineFileContextTest {
     }
     @After public void after() throws Exception {
         engine.io.shutdownNow();
-        java.lang.reflect.Field field = Engine.class.getDeclaredField("approvalTimer"); field.setAccessible(true);
+        java.lang.reflect.Field field = Engine.class.getDeclaredField("timer"); field.setAccessible(true);
         ((ScheduledExecutorService) field.get(engine)).shutdownNow();
         Files.deleteIfExists(source.toPath());
         new File(context.getFilesDir(), "sessions.json").delete();
@@ -61,30 +61,11 @@ public class EngineFileContextTest {
         try { result.get(5, TimeUnit.SECONDS); fail("stale file operations must fail"); }
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The project changed")); }
     }
-    @Test public void scopedFileRequestsRejectAnotherWorkspaceBeforeReadingOrMutating() throws Exception {
+    @Test public void scopedFileRequestsRejectAnotherWorkspaceBeforeReading() throws Exception {
         for (String action : new String[]{"files.list", "files.search", "files.read", "files.mention", "images.read"}) {
             assertStale(request(action, obj("workspaceKey", "another-project", "path", source.getName(), "query", "file-context")));
         }
-        JSONObject original = handle("files.read", obj("workspaceKey", "", "path", source.getName()));
-        assertStale(request("files.mutate", obj("workspaceKey", "another-project", "operation", "mobile_write", "arguments",
-            obj("path", source.getName(), "content", "wrong-project-edit", "expectedSha256", original.getString("sha256")))));
         assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));
         assertEquals("original", handle("files.read", obj("path", source.getName())).getString("content"));
-    }
-    @Test public void approvingAnOldFileMutationAfterProjectSwitchDoesNotModifyTheOriginalFile() throws Exception {
-        CompletableFuture<Engine.Approval> shown = new CompletableFuture<>();
-        engine.attach(new Engine.Ui() {
-            public void event(String name, JSONObject data) {}
-            public void approval(Engine.Approval approval) { shown.complete(approval); }
-        });
-        JSONObject original = handle("files.read", obj("workspaceKey", "", "path", source.getName()));
-        CompletableFuture<JSONObject> mutation = request("files.mutate", obj("workspaceKey", "", "operation", "mobile_write", "arguments",
-            obj("path", source.getName(), "content", "pending edit", "expectedSha256", original.getString("sha256"))));
-        Engine.Approval approval = shown.get(5, TimeUnit.SECONDS);
-        handle("projects.create", obj("name", "Another project"));
-        assertFalse(handle("state", obj()).getJSONObject("workspace").getString("key").isEmpty());
-        approval.decision.complete(true);
-        assertStale(mutation);
-        assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));
     }
 }

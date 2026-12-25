@@ -13,7 +13,6 @@
 .desktop-folder:focus-visible { outline-offset: -2px; }
 .desktop-none { padding: var(--s3); color: var(--text-2); }
 .desktop-note { color: var(--bad); font-size: var(--t-sm); } .desktop-note:empty { display: none; }
-.desktop-question { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 .desktop-banner, .desktop-hint { display: none; position: fixed; left: 50%; transform: translateX(-50%); z-index: 90; padding: var(--s2) var(--s4); border-radius: var(--r-lg); font-size: var(--t-sm); font-weight: 550; box-shadow: var(--shadow-3); }
 .desktop-banner { top: var(--s3); background: var(--bad-bg); color: var(--bad); }

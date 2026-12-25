@@ -102,7 +102,6 @@ public class EngineLoginConversationTest {
                 if (name.equals("login.completed")) completions.add(data);
                 if (name.equals("diagnostics.available")) diagnostics.add(data);
             }
-            @Override public void approval(Engine.Approval approval) { fail("login must not request tool approval"); }
         });
         if (selected) handle("chat.resume", obj("id", "local-saved"));
         else handle("state", obj());
@@ -128,7 +127,7 @@ public class EngineLoginConversationTest {
     private void assertConversationPreserved() throws Exception {
         JSONObject state = handle("state", obj());
         assertEquals("local-saved", state.getString("threadId"));
-        assertEquals("Keep this conversation", state.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("Keep this conversation", state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         JSONObject stored = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(sessionsFile.toPath())).getJSONObject(0);
         assertEquals("remote-saved", stored.getString("codexThreadId"));
     }

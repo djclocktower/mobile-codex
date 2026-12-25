@@ -56,10 +56,10 @@ public class PhoneUseTest {
     @Test public void phoneScreenshotsDoNotBecomeGeneratedImagesInGallery() throws Exception {
         Engine engine = new Engine(RuntimeEnvironment.getApplication());
         try {
-            Method record = Engine.class.getDeclaredMethod("recordImages", JSONObject.class, boolean.class, String.class); record.setAccessible(true);
+            Method record = Engine.class.getDeclaredMethod("image", JSONObject.class, boolean.class); record.setAccessible(true);
             JSONObject item = obj("type", "dynamicToolCall", "tool", "mobile_phone_screen", "id", "screenshot", "contentItems",
                 array(obj("type", "inputImage", "imageUrl", "data:image/png;base64,not-a-gallery-image")));
-            assertEquals(false, record.invoke(engine, item, true, "turn"));
+            assertNull(record.invoke(engine, item, true));
         } finally { engine.io.shutdownNow(); }
     }
     // This protocol-only test follows EngineOfflineSessionTest's SDK: API 35's unconfigured

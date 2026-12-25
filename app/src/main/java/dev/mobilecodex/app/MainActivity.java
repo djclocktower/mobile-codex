@@ -14,8 +14,6 @@ import android.os.*;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.webkit.*;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import org.json.JSONObject;
@@ -92,8 +90,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private String liveAudioRequest;
     private boolean loaded, foreground;
     private AppUpdates updates;
-    private AlertDialog approvalDialog;
-    private String approvalId = "", exportId = "";
+    private String exportId = "";
     private String pendingPickerId, pendingSkillId;
     private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40;
     private String pendingProjectRequest, pendingProjectExport;
@@ -156,7 +153,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 String path = uri.getPath();
                 if (path != null && path.startsWith("/images/")) {
                     try {
-                        String id = path.substring("/images/".length());
+                        String id = engine.picture(path.substring("/images/".length()));
                         return new WebResourceResponse(engine.images.mime(id), null, 200, "OK",
                             Map.of("Cache-Control", "private, max-age=86400", "X-Content-Type-Options", "nosniff"), engine.images.open(id));
                     } catch (Exception e) { return denied(); }
@@ -250,7 +247,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
         liveAudioService = null;
         engine.unobserve(this);
         engine.detach(this);
-        if (approvalDialog != null) approvalDialog.dismiss();
         web.removeJavascriptInterface("Native"); web.destroy(); super.onDestroy();
     }
     @Override public void onBackPressed() { handleBack(); }
@@ -398,25 +394,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private void respond(String id, JSONObject result, Throwable error) {
         event("response", obj("id", id, "result", result, "error", error == null ? null : error.getMessage()));
     }
-    @Override public void approval(Engine.Approval approval) {
-        runOnUiThread(() -> {
-            if (!foreground || isDestroyed() || isFinishing() || approval.decision.isDone() || approvalId.equals(approval.id)) return;
-            approvalId = approval.id;
-            TextView text = new TextView(this);
-            int space8 = Math.round(8 * getResources().getDisplayMetrics().density), space12 = Math.round(12 * getResources().getDisplayMetrics().density);
-            text.setText(approval.message); text.setTextIsSelectable(true); text.setTextSize(14); text.setPadding(space12, space8, space12, space8);
-            ScrollView scroll = new ScrollView(this); scroll.addView(text);
-            approvalDialog = new AlertDialog.Builder(this).setTitle(approval.title).setView(scroll)
-                .setPositiveButton(t("Apply"), (dialog, which) -> approval.decision.complete(true))
-                .setNegativeButton(t("Cancel"), (dialog, which) -> approval.decision.complete(false))
-                .setOnCancelListener(dialog -> approval.decision.complete(false)).create();
-            approvalDialog.setOnDismissListener(dialog -> approvalId = "");
-            approvalDialog.show();
-            approval.decision.whenComplete((result, error) -> runOnUiThread(() -> {
-                if (approvalId.equals(approval.id) && approvalDialog != null) approvalDialog.dismiss();
-            }));
-        });
-    }
     private void chooseFolder(String id, String projectKey) {
         if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("Folder selection is already in progress."))); return; }
         pendingPickerId = id;
@@ -556,7 +533,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 getContentResolver().takePersistableUriPermission(uri, flags);
                 engine.io.execute(() -> {
                     try {
-                        JSONObject workspace = engine.selectProjectFolder(uri, projectKey); respond(id, workspace, null);
+                        respond(id, projectKey == null ? engine.openFolder(uri) : engine.selectProjectFolder(uri, projectKey), null);
                     }
                     catch (Exception e) { respond(id, null, e); }
                 });
@@ -850,6 +827,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         } catch (Exception e) { respond(id, null, e); }
                     }); return;
                 }
+                if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id, null)); return; }
                 if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
                 if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
                 if(action.equals("ensemble.zip")){

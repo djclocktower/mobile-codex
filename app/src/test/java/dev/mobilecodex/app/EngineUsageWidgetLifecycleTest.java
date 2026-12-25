@@ -36,7 +36,6 @@ public class EngineUsageWidgetLifecycleTest {
     private final JSONObject account = obj("type", "chatgpt", "email", "widget@example.test", "planType", "plus");
     private static final Engine.Ui UI = new Engine.Ui() {
         public void event(String name, JSONObject data) {}
-        public void approval(Engine.Approval approval) {}
     };
     private static final class Child extends Process {
         boolean alive = true;

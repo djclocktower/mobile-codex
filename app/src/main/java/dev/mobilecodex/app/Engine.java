@@ -48,29 +48,24 @@ public final class Engine {
         publishDiagnostic(diagnostic, action, data.has("threadId") ? data.optString("threadId") : threadId);
         event("error", data);
     }
-    /** State events are frequent and cross the WebView bridge, so only expose a bounded tail. */
-    private static final int SNAPSHOT_MESSAGE_LIMIT = 40;
     public interface Ui {
         void event(String name, JSONObject data);
-        void approval(Approval approval);
     }
     public interface Reply { void complete(JSONObject result, Throwable error); }
     /** Narrow in-process seam for protocol regression tests; production always uses RpcClient. */
     interface TestTransport { JSONObject call(String method, JSONObject params) throws Exception; }
     interface TestAgentTransport { void handle(String action, JSONObject args, Reply reply); }
-    public static final class Approval {
-        public final String id = UUID.randomUUID().toString();
-        public final String title, message;
-        public final CompletableFuture<Boolean> decision = new CompletableFuture<>();
-        Approval(String title, String message) { this.title = title; this.message = message; }
-    }
-    private final Context context;
+    final Context context;
+    private final String platform, version;
+    final Turns turns = new Turns(this);
+    final Rewind rewind;
+    final Chats chats;
     private final UsageWidgetStore usageWidgets;
     public final DocumentStore documents;
     final ImageStore images;
     final AttachmentStore attachments;
     public final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final ScheduledExecutorService approvalTimer = Executors.newSingleThreadScheduledExecutor();
+    final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private volatile Ui ui;
     private final Set<Ui> observers = new CopyOnWriteArraySet<>();
     private final ChangeReview changes;
@@ -86,7 +81,7 @@ public final class Engine {
     private volatile boolean ready, busy;
     /** Turn ids are scoped to their server thread. The UI may move to another
      * conversation while an earlier thread continues in the same app-server. */
-    private final Map<String, String> runningTurns = new HashMap<>();
+    final Map<String, String> runningTurns = new HashMap<>();
     private final Map<String, ConsultGrant> consultGrants = new HashMap<>();
     private volatile PendingConsultation pendingConsultation;
     private boolean consultMcpReady;
@@ -133,12 +128,12 @@ public final class Engine {
         try { return new JSONObject(member.toString()).put("mode","write").put("approvalMode","allow-all"); }
         catch (JSONException e) { throw new IllegalStateException(e); }
     }
-    private final Map<String, PendingRequest> requests = new LinkedHashMap<>();
     private final TerminalSession terminal = new TerminalSession((name, data) -> {
         event(name, data);
         if (name.equals("terminal.state") && !data.optBoolean("running") && !io.isShutdown()) io.execute(this::stopServiceIfIdle);
     });
-    private String status = t("Ready to start"), threadId = "", turnId = "", serverThreadId = "";
+    private String status = t("Ready to start"), turnId = "", serverThreadId = "";
+    String threadId = "";
     private JSONObject account = new JSONObject();
     // Unknown is not signed out. Keep startup/refresh mechanics out of the login UI.
     private String authState = "unknown", authError = "";
@@ -166,7 +161,6 @@ public final class Engine {
     private String liveConfiguredModel = "", liveReroutedModel = "";
     private boolean liveDeviceSpeech;
     private String liveDeviceInstructions = "";
-    private Approval pendingApproval;
     private File stateFile;
     private SessionStore sessionStore;
     private final File workDir;
@@ -176,7 +170,7 @@ public final class Engine {
     private File processHome;
     private final AccountProfiles accountProfiles;
     private final PersonalInstructions instructions;
-    private final ProviderSettings providerSettings;
+    final ProviderSettings providerSettings;
     private final ProviderInstructions providerInstructions;
     private final DevTools devTools;
     private final LinuxRuntime linux;
@@ -187,7 +181,7 @@ public final class Engine {
     private AgentBridge agentBridge;
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
     /** Tool permission keyed by a unique agent turn, never shared between participants. */
-    private final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
+    final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
     private volatile Process roomCommand;
     private volatile String roomCommandRunId = "";
     /** Agents invited before a new chat's first message creates its session. */
@@ -253,10 +247,8 @@ public final class Engine {
     private static final int MAX_INVOCATIONS = 200;
     private record CodexInvocation(String id, String turnId, long started) {}
     private final Map<String, CodexInvocation> codexInvocations = new HashMap<>();
-    private Approval agentApproval;
     private AgentConsent activeAgentConsent;
     private String addAccountRestoreKey = "";
-    private record PendingRequest(RpcClient connection, Object id, String method, JSONObject params) {}
     /** Debug-build ADB task intake (see docs/adb-task-intake.md). Null in release builds: no mailbox exists. */
     private final DelegationMailbox delegation;
     /** Explicit per-process UI opt-in, independent of phone control. Never persisted. */
@@ -390,7 +382,7 @@ public final class Engine {
             if(taskTimer!=null)taskTimer.cancel(false);
             taskTimer=null;
         }else if(taskTimer==null){
-            taskTimer=approvalTimer.scheduleWithFixedDelay(()->{
+            taskTimer=timer.scheduleWithFixedDelay(()->{
                 if(!io.isShutdown())io.execute(this::tickBoard);
             },2,15,TimeUnit.SECONDS);
         }
@@ -415,7 +407,7 @@ public final class Engine {
     private void tickBoard(){
         long now=System.currentTimeMillis();
         if(active==null||!runningCard.isEmpty()||busy||loginInProgress||autoRestorePaused||terminal.busy()
-            ||pendingApproval!=null||!armedChatQueues.isEmpty()||!addAccountRestoreKey.isBlank())return;
+            ||!turns.idle()||!armedChatQueues.isEmpty()||!addAccountRestoreKey.isBlank())return;
         try{ensureEngineIdle();}catch(IOException wait){return;}
         JSONObject task=TaskBoard.due(active,now);
         if(task==null)return;
@@ -495,9 +487,10 @@ public final class Engine {
         if(!run.plan.paused.contains(id)&&run.queue.contains(id))advanceGroup(run);
     }
 
-    public Engine(Context context) {
+    public Engine(Context context) { this(context, "android", ""); }
+    public Engine(Context context, String platform, String version) {
         notebook=new Notebook(context);
-        this.context = context;
+        this.context = context; this.platform = platform; this.version = version;
         usageWidgets = new UsageWidgetStore(context);
         loadTeamAccess();
         documents = new DocumentStore(context);
@@ -516,12 +509,15 @@ public final class Engine {
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
             () -> linux.status().optBoolean("enabled"));
         changes = new ChangeReview(new File(context.getFilesDir(), "change-backups"), this::git);
+        rewind = new Rewind(this, new Checkpoints(new File(context.getFilesDir(), "checkpoints"), this::gitCommand));
+        chats = new Chats(this, new ProjectGit(this::gitCommand));
         workDir = new File(context.getFilesDir(), "workspace"); workDir.mkdirs();
         stateFile = new File(context.getFilesDir(), "sessions.json");
         sessionStore = new SessionStore(stateFile);
         try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
         if (!sessionStore.recoveryRequired()) {
             restoreSessionProjects();
+            for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i));
             try{for(int i=0;i<sessions.length();i++)TaskBoard.recover(sessions.optJSONObject(i));}
             catch(org.json.JSONException e){throw new IllegalStateException(e);}
         }
@@ -539,9 +535,7 @@ public final class Engine {
             if (this.ui == ui) { promoteWidgetRuntime(); linuxCodex.check(); }
             else if (this.ui == null && observers.isEmpty()) releaseWidgetRuntime();
             publish();
-            if (pendingApproval != null && !pendingApproval.decision.isDone()) ui.approval(pendingApproval);
             if (pendingConsultation != null) ui.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared));
-            requests.forEach((key, request) -> event("server.request", obj("key", key, "method", request.method, "params", requestUiParams(request))));
         });
     }
     public void detach(Ui ui) { if (this.ui == ui) this.ui = null; }
@@ -577,52 +571,33 @@ public final class Engine {
             publish(); throw error;
         } finally { lastAccountCheckElapsed = SystemClock.elapsedRealtime(); }
     }
-    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); if (pendingApproval != null && !pendingApproval.decision.isDone()) observer.approval(pendingApproval); if (pendingConsultation != null) observer.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared)); requests.forEach((key, request) -> observer.event("server.request", obj("key", key, "method", request.method, "params", requestUiParams(request)))); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
+    public void observe(Ui observer) { observers.add(observer); io.execute(() -> { if (observers.contains(observer)) { promoteWidgetRuntime(); observer.event("state", snapshot()); if (pendingConsultation != null) observer.event("pro.consult", (JSONObject) uiJsonCopy(pendingConsultation.prepared)); } else if (ui == null && observers.isEmpty()) releaseWidgetRuntime(); }); }
     public void unobserve(Ui observer) { observers.remove(observer); }
     void setTestTransport(TestTransport value) { testTransport = value; }
     void setTestAgentTransport(TestAgentTransport value) { testAgentTransport = value; }
     void setTestAccountValidation(boolean value) { testAccountValidation = value; }
     File processHomeForTest() { return processHome; }
-    private void event(String name, JSONObject data) {
+    void event(String name, JSONObject data) {
         Ui current = ui; if (current != null) current.event(name, data); for (Ui observer : observers) if (observer != current) observer.event(name, data);
-    }
-    private JSONObject requestUiParams(PendingRequest request) {
-        try {
-            JSONObject result = new JSONObject(request.params.toString());
-            String local = localIdForCodexThread(result.optString("threadId"));
-            if (!local.isBlank()) result.put("threadId", local);
-            return result;
-        } catch (Exception ignored) { return request.params; }
     }
     static Intent taskNotificationIntent(Context context, String kind, String title, String message, String thread, String approval) {
         return new Intent(context, CodexNotificationReceiver.class).setAction(CodexNotificationReceiver.ACTION)
             .putExtra("kind", kind).putExtra("title", title).putExtra("message", message)
             .putExtra("threadId", thread == null ? "" : thread).putExtra("approvalId", approval == null ? "" : approval);
     }
-    private void taskNotification(String kind, String title, String message, String thread, String approval) {
+    void taskNotification(String kind, String title, String message, String thread, String approval) {
         context.sendBroadcast(taskNotificationIntent(context, kind, title, message, thread, approval));
     }
     private JSONObject snapshot() {
-        JSONArray summaries = new JSONArray();
-        for (int i = sessions.length() - 1; i >= 0; i--) {
-            JSONObject s = sessions.optJSONObject(i);
-            if (s == null || s.optBoolean("deletionPending")) continue;
-            String title = s.optString("title");
-            summaries.put(obj("id", s.optString("id"), "title", "Voice conversation".equals(title) ? t(title) : title,
-                "workspace", s.optString("workspace"), "workspaceKey", s.optString("workspaceKey"), "projectId", documents.projectId(s.optString("workspaceKey")),
-                "busy", runningTurns.containsKey(s.optString("id")) || s.optJSONObject("proOperation") != null || groupRunning(s.optString("id")),
-                "approvalPending", s.optBoolean("approvalPending")));
-        }
-        return obj("ready", ready, "busy", busy, "status", t(status), "account", account, "sessionStorage", sessionStore.status(),
+        turns.flush();
+        JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status), "account", account, "sessionStorage", sessionStore.status(),
             "authState", authState, "authError", t(authError),
-            "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(), "projects", documents.projects(), "sessions", summaries,
+            "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
             "threadId", threadId, "turnId", turnId, "live", obj("key", liveKey, "threadId", liveLocal,
                 "model", liveConfiguredModel, "reroutedModel", liveReroutedModel), "proBusy", (pendingConsultation != null && pendingConsultation.localThread.equals(threadId)) || (active != null && active.optJSONObject("proOperation") != null),
             "pendingProConsultation", pendingConsultation == null ? JSONObject.NULL : uiJsonCopy(pendingConsultation.prepared),
             "consultProAvailable", consultProAvailable(),
             "consultProUnavailableReason", consultProAvailable() ? "" : t(consultMcpError),
-            "turnDiff", active == null ? "" : active.optString("turnDiff"), "messages", snapshotMessages(),
-            "messageHistory", messageHistory(active == null ? null : active.optJSONArray("messages"), snapshotMessageStart()),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
             "teamSettings",active==null?null:uiJsonCopy(active.optJSONObject("teamSettings")),
@@ -634,20 +609,10 @@ public final class Engine {
             "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
             "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1, "delegation", delegationView(),
-            "fullTeamAccess", fullTeamAccess, "permissions", permissionMode, "approvalMode", approvalMode, "allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED),
+            "fullTeamAccess", fullTeamAccess, "approvalMode", approvalMode, "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
             "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
-    }
-    /** Return the most recent messages in their original chronological order. */
-    private JSONArray snapshotMessages() {
-        JSONArray messages = active == null ? null : active.optJSONArray("messages");
-        if (messages == null) return new JSONArray();
-        int start = Math.max(0, messages.length() - SNAPSHOT_MESSAGE_LIMIT);
-        JSONArray result = new JSONArray();
-        // MainActivity serializes events after crossing to the UI thread.
-        // Copy this bounded page so a later streaming delta cannot mutate an
-        // already-emitted state snapshot before WebView serialization.
-        for (int i = start; i < messages.length(); i++) result.put(uiJsonCopy(messages.opt(i)));
-        return result;
+        chats.addTo(view);
+        return view;
     }
     private static Object uiJsonCopy(Object value) {
         try {
@@ -656,29 +621,34 @@ public final class Engine {
         } catch (Exception ignored) { }
         return value;
     }
-    private int snapshotMessageStart() {
-        JSONArray messages = active == null ? null : active.optJSONArray("messages");
-        return messages == null ? 0 : Math.max(0, messages.length() - SNAPSHOT_MESSAGE_LIMIT);
-    }
-    /** Metadata points to the first returned item; history requests exclude that cursor item. */
-    private JSONObject messageHistory(JSONArray messages, int start) {
-        int total = messages == null ? 0 : messages.length();
-        start = Math.max(0, Math.min(total, start));
-        String beforeId = "";
-        if (start > 0) {
-            JSONObject first = messages.optJSONObject(start);
-            beforeId = first == null ? "" : first.optString("id");
-        }
-        return obj("hasMore", start > 0, "beforeId", beforeId, "total", total);
-    }
-    private void publish() {
+    void publish() {
         scheduleBoard();
+        // A turn in the background briefly works with another project; the screen must not see it.
+        if (borrowed > 0) { publishLater = true; return; }
         if (!suppressStatePublish) {
             // Staged logins/switches are private until their credential transaction commits.
             if (!loginInProgress && addAccountRestoreKey.isBlank()) usageWidgets.codex(accountProfiles.activeKey(), authState, rateLimits);
-            event("state", snapshot());
+            long began = System.nanoTime();
+            event("state", snapshot()); turns.published();
+            publishCost = (System.nanoTime() - began) / 1_000_000;
         }
     }
+    private int borrowed;
+    private boolean publishLater, publishing, persisting;
+    private long publishCost;
+    /** Publishes once for everything that happens in the next moment. A big chat is sent less often than a small one. */
+    void publishSoon() {
+        if (publishing) return;
+        publishing = true;
+        timer.schedule(() -> later(() -> { publishing = false; publish(); }), Math.min(1000, 120 + 5 * publishCost), TimeUnit.MILLISECONDS);
+    }
+    /** Streaming only reaches the disk now and then; the end of a turn is always saved. */
+    void persistSoon() {
+        if (persisting) return;
+        persisting = true;
+        timer.schedule(() -> later(() -> { if (persisting) persist(); }), 10, TimeUnit.SECONDS);
+    }
+    void later(Runnable work) { if (!io.isShutdown()) io.execute(work); }
     /** A JobService owns the execution window; quota refresh never sends a model prompt. */
     void refreshUsageWidget(String provider, Reply reply) {
         io.execute(() -> {
@@ -725,7 +695,8 @@ public final class Engine {
         catch (Exception ignored) { models = new JSONArray(); }
         if (models == null) models = new JSONArray();
     }
-    private void persist() {
+    void persist() {
+        persisting = false; turns.flush();
         try { persistSessions(sessions); }
         catch (IOException e) { error("sessions.save", obj("message", t("Could not save conversation history."))); }
     }
@@ -911,7 +882,7 @@ public final class Engine {
             active.put("codexThreadId", remote); serverThreadId = remote;
         } else {
             serverThreadId = previousRemote;
-            restoreImageHistory();
+            restoreImageHistory(active);
             if (processRelease != null) confirmedModel = updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
         }
         active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
@@ -1141,7 +1112,7 @@ public final class Engine {
         });
     }
     private void scheduleDelegationPoll() {
-        if (delegationPoll == null) delegationPoll = approvalTimer.scheduleWithFixedDelay(
+        if (delegationPoll == null) delegationPoll = timer.scheduleWithFixedDelay(
                 () -> { if (!io.isShutdown()) io.execute(this::scanDelegation); },
                 0, DELEGATION_POLL_MS, TimeUnit.MILLISECONDS);
     }
@@ -1345,8 +1316,9 @@ public final class Engine {
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
                     throw new DiagnosticFailure.StorageFailure(t("Chat history cannot be saved until recovery. The original is preserved."), null);
-                if (Set.of("terminal.run", "files.mutate", "changes.restore", "recovery.restore").contains(action) && (!roomLeases.isEmpty() || (roomCommand != null && roomCommand.isAlive())))
+                if (Set.of("changes.restore", "recovery.restore").contains(action) && (!roomLeases.isEmpty() || (roomCommand != null && roomCommand.isAlive())))
                     throw new IOException(t("Stop the invited agent's work before changing files or running commands."));
+                if (!forGroups(action, args) && chats.handle(action, args, reply)) return;
                 switch (action) {
                     case "ensemble.files","ensemble.preview" -> {
                         requireScope(args);requireChatScope(args);
@@ -1546,16 +1518,6 @@ public final class Engine {
                         }
                         reply.complete(result, null);
                     }
-                    case "rpc.respond" -> {
-                        PendingRequest pending = requests.remove(args.getString("key"));
-                        if (pending == null) throw new IOException(t("This request has already ended."));
-                        if (pending.method.contains("requestApproval")) {
-                            JSONObject approvalSession = sessionByCodexThreadId(pending.params.optString("threadId"));
-                            if (approvalSession != null) { approvalSession.put("approvalPending", false); persist(); }
-                        }
-                        pending.connection.respond(pending.id, args.getJSONObject("result"));
-                        reply.complete(obj("ok", true), null);
-                    }
                     case "terminal.run" -> reply.complete(runTerminal(args.getString("command")), null);
                     case "files.list" -> { requireFileScope(args); reply.complete(documents.list(args.optString("path", "")), null); }
                     case "files.search" -> { requireFileScope(args); reply.complete(documents.search(args.getString("query")), null); }
@@ -1572,10 +1534,9 @@ public final class Engine {
                         reply.complete(new GeneratedFiles(context,documents).prepare(GeneratedFiles.path(args.getString("path")),attachments),null);
                     }
                     case "images.read" -> { requireChatScope(args); reply.complete(readImage(args.getString("path")), null); }
-                    case "files.mutate" -> { requireFileScope(args); mutate(args.getString("operation"), args.getJSONObject("arguments"), true, reply); }
                     case "recovery.list" -> reply.complete(obj("entries", documents.recoveryList()), null);
                     case "recovery.preview" -> { requireScope(args); reply.complete(documents.previewRecovery(args.getString("id")), null); }
-                    case "recovery.restore" -> { ensureEngineIdle(); requireScope(args); JSONObject restore = documents.recoveryMutation(args.getString("id")); mutate(restore.getString("operation"), restore.getJSONObject("arguments"), true, reply); }
+                    case "recovery.restore" -> { ensureEngineIdle(); requireScope(args); JSONObject restore = documents.recoveryMutation(args.getString("id")); reply.complete(mutate(restore.getString("operation"), restore.getJSONObject("arguments")), null); }
                     case "changes.list" -> { requireScope(args); reply.complete(changes.list(reviewDirectory()), null); }
                     case "changes.history" -> { requireScope(args); reply.complete(obj("entries", changes.history(reviewDirectory())), null); }
                     case "changes.preview" -> { requireScope(args); reply.complete(changes.preview(reviewDirectory(), args.getString("path")), null); }
@@ -1595,27 +1556,7 @@ public final class Engine {
                         JSONObject result = changes.restore(reviewDirectory(), args.getString("token")); event("files.changed", result); reply.complete(result, null);
                     }
                     case "projects.select" -> { documents.selectProject(args.optString("key", "")); clearActive(); publish(); reply.complete(snapshot(), null); }
-                    case "projects.remove" -> {
-                        String key = args.getString("key");
-                        ensureProjectIdle(key);
-                        boolean activeProjectRemoved = active != null && key.equals(active.optString("workspaceKey"));
-                        JSONArray replacement = new JSONArray(sessions.toString()); int moved = moveSessionsToGeneral(replacement, key);
-                        if (moved > 0) backupSessionsForProjectRemoval(sessions.toString());
-                        JSONObject removed = documents.removeProject(key);
-                        if (moved > 0) {
-                            try { persistSessions(replacement); }
-                            catch (IOException error) {
-                                // The durable project tombstone is itself the recovery journal:
-                                // startup will idempotently generalize the still-intact sessions file.
-                                replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn(); publish();
-                                throw new IOException(t("The project link was removed, but conversation history could not finish saving. Conversations are preserved and migration to General chat will retry when the app restarts."), error);
-                            }
-                            replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn();
-                        }
-                        publish();
-                        removed.put("movedChats", moved).put("workspace", documents.workspace());
-                        reply.complete(removed, null);
-                    }
+                    case "projects.remove" -> reply.complete(removeProject(args.getString("key")), null);
                     case "projects.rename" -> { JSONObject renamed = documents.renameProject(args.getString("key"), args.getString("name")); publish(); reply.complete(renamed, null); }
                     case "projects.export" -> reply.complete(documents.exportProject(args.getString("key")), null);
                     case "projects.import.preview" -> reply.complete(documents.previewProjects(args.getString("content")), null);
@@ -1632,7 +1573,6 @@ public final class Engine {
                     case "chat.queue.add" -> { queueChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.remove" -> { removeQueuedChat(args); reply.complete(snapshot(), null); }
                     case "chat.queue.run" -> { requireQueueScope(args); ensureEngineIdle(); armedChatQueues.add(threadId); try { dispatchQueuedChat(threadId); } catch (Exception e) { armedChatQueues.remove(threadId); publish(); throw e; } reply.complete(snapshot(), null); }
-                    case "chat.history" -> reply.complete(history(args), null);
                     case "chat.pro.prepare" -> reply.complete(preparePro(args), null);
                     case "chat.pro.complete" -> reply.complete(completePro(args), null);
                     case "chat.pro.fail" -> reply.complete(failPro(args), null);
@@ -1644,13 +1584,12 @@ public final class Engine {
                     }
                     case "chat.resume" -> { resume(args.getString("id")); draftAgents = new JSONArray(); reply.complete(snapshot(), null); }
                     case "chat.agents.set" -> { setAgents(args.optJSONArray("agents")); reply.complete(snapshot(), null); }
-                    case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(snapshot(), null); }
-                    case "chat.fork" -> { forkChat(args); reply.complete(snapshot(),null); }
+                    case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
+                    case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
                         boolean deletionPending = deleteSession(args.getString("id"));
                         publish();
-                        JSONObject result = snapshot(); result.put("deletionPending", deletionPending);
-                        reply.complete(result, null);
+                        reply.complete(obj("ok", true, "deletionPending", deletionPending), null);
                     }
                     case "chat.stop" -> {
                         if (pendingConsultation != null && pendingConsultation.localThread.equals(threadId))
@@ -1661,7 +1600,6 @@ public final class Engine {
                         boolean deferred = false;
                         if (run != null && run.local.equals(threadId)) cancelGroup(run);
                         else if (!turnId.isEmpty()) deferred = stopActiveCodexTurn(reply);
-                        if (pendingApproval != null) pendingApproval.decision.complete(false);
                         if (!deferred) reply.complete(obj("ok", true), null);
                     }
                     default -> throw new IOException(t("Unsupported request: ") + action);
@@ -1674,9 +1612,34 @@ public final class Engine {
             }
         });
     }
-    private static Throwable unwrap(Throwable e) {
+    /** Requests in the shape that team chats used before TeamRun. They still run the scheduled tasks. */
+    private static boolean forGroups(String action, JSONObject args) {
+        return Set.of("chat.send", "chat.stop").contains(action) ? !args.has("threadId") : action.equals("chat.new") && !args.has("projectKey");
+    }
+    static Throwable unwrap(Throwable e) {
         while ((e instanceof ExecutionException || e instanceof CompletionException) && e.getCause() != null) e = e.getCause();
         return e;
+    }
+    /** Forgets the project. Its folder stays, and its chats move to those without a project. */
+    JSONObject removeProject(String key) throws Exception {
+        ensureProjectIdle(key);
+        boolean activeProjectRemoved = active != null && key.equals(active.optString("workspaceKey"));
+        JSONArray replacement = new JSONArray(sessions.toString()); int moved = moveSessionsToGeneral(replacement, key);
+        if (moved > 0) backupSessionsForProjectRemoval(sessions.toString());
+        JSONObject removed = documents.removeProject(key);
+        if (moved > 0) {
+            try { persistSessions(replacement); }
+            catch (IOException error) {
+                // The durable project tombstone is itself the recovery journal:
+                // startup will idempotently generalize the still-intact sessions file.
+                replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn(); publish();
+                throw new IOException(t("The project link was removed, but conversation history could not finish saving. Conversations are preserved and migration to General chat will retry when the app restarts."), error);
+            }
+            replaceSessions(replacement); if (activeProjectRemoved) serverThreadId = ""; syncCurrentTurn();
+        }
+        publish();
+        removed.put("movedChats", moved).put("workspace", documents.workspace());
+        return removed;
     }
     public void workspaceChanged() {
         io.execute(() -> { clearActive(); publish(); });
@@ -1688,14 +1651,22 @@ public final class Engine {
         clearActive(); publish();
         return workspace;
     }
-    private void syncCurrentTurn() {
+    /** Opens the folder the user picked. A project whose folder was lost is connected again when a folder of the same name comes back. */
+    JSONObject openFolder(Uri uri) throws Exception {
+        String name = documents.folderName(uri), lost = ""; JSONArray known = documents.projects();
+        for (int i = 0; i < known.length(); i++) if (!known.optJSONObject(i).optBoolean("available") && name.equals(known.optJSONObject(i).optString("name"))) lost = known.optJSONObject(i).optString("key");
+        if (!lost.isEmpty()) ensureProjectIdle(lost);
+        documents.select(uri, lost); clearActive(); publish(); rewind.prepare(documents.key());
+        return chats.opened();
+    }
+    void syncCurrentTurn() {
         turnId = threadId.isBlank() ? "" : runningTurns.getOrDefault(threadId, "");
         GroupRun run = group;
         String speaking = run != null && !threadId.isBlank() && run.local.equals(threadId) ? run.current : "";
-        busy = !turnId.isBlank() || groupRunning(threadId);
+        busy = !turnId.isBlank() || groupRunning(threadId) || !threadId.isBlank() && turns.running(threadId) != null;
         status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("Responding") : t("Working")) : (ready ? t("Connected") : status);
     }
-    private void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
+    void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
     public boolean isBusy() { return busy; }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
     private boolean hasProOperations() {
@@ -1709,7 +1680,7 @@ public final class Engine {
     private void ensureSessionIdle(String id) throws IOException {
         if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
         JSONObject target = session(id);
-        if (runningTurns.containsKey(id) || groupRunning(id) || (id.equals(threadId) && busy))
+        if (runningTurns.containsKey(id) || groupRunning(id) || turns.running(id) != null)
             throw new IOException(t("Stop the current task in this conversation first."));
         if (target != null && target.optJSONObject("proOperation") != null)
             throw new IOException(t("Stop the conversation waiting for GPT-6-Pro before continuing."));
@@ -1718,6 +1689,7 @@ public final class Engine {
     }
     private void ensureProjectIdle(String key) throws IOException {
         if(roomCommand!=null&&roomCommand.isAlive())throw new IOException(t("The previous command is stopping. Try sending again shortly."));
+        if(turns.working(key))throw new IOException(t("Stop the agent answering in this project first."));
         if(roomLeases.values().stream().anyMatch(lease->key.equals(lease.optString("projectKey"))))throw new IOException(t("Stop the agent answering in this project first."));
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject target = sessions.optJSONObject(i);
@@ -1728,7 +1700,7 @@ public final class Engine {
         if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("End the voice conversation first."));
         if (roomCommand != null && roomCommand.isAlive()) throw new DiagnosticFailure.EngineBusy(t("The previous command is stopping. Try sending again shortly."));
         if (!roomLeases.isEmpty() || group != null) throw new DiagnosticFailure.EngineBusy(t("Stop the invited agent's answer first."));
-        if (hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
+        if (!turns.idle() || hasRunningTurns() || hasProOperations()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
     }
     private void ensureRuntimeSettingsIdle() throws IOException {
         ensureEngineIdle();
@@ -1740,17 +1712,18 @@ public final class Engine {
         if (io.isShutdown()) return;
         io.execute(() -> { event("linux.changed", linux.status()); stopServiceIfIdle(); });
     }
-    private void stopServiceIfIdle() {
+    void stopServiceIfIdle() {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
     }
     boolean hasForegroundWork() {
         return (!autoRestorePaused&&taskTimer!=null) || ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
             || agentRequests.get() > 0 || (agentBridge != null && agentBridge.busy())
-            || !roomLeases.isEmpty() || group != null || (roomCommand != null && roomCommand.isAlive());
+            || !roomLeases.isEmpty() || !turns.idle() || group != null || (roomCommand != null && roomCommand.isAlive());
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
     private void clearRunningState() {
         clearLive("runtimeStopped");
+        turns.codexGone("");
         GroupRun run = group; if (run != null) cancelGroup(run);
         if (pendingConsultation != null) finishConsultation(pendingConsultation, "failed", t("Codex disconnected before the Pro consultation could finish."), null);
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
@@ -1775,7 +1748,7 @@ public final class Engine {
         start(true);
     }
     /** Authentication can start in an empty HOME without touching saved threads. */
-    private void start(boolean restoreConversation) throws Exception {
+    void start(boolean restoreConversation) throws Exception {
         start(restoreConversation, true);
     }
     private void start(boolean restoreConversation, boolean foregroundRuntime) throws Exception {
@@ -1808,7 +1781,7 @@ public final class Engine {
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
                     && !loginInProgress && !hasRunningTurns() && group == null && liveRemote.isBlank()
-                    && pendingApproval == null && !hasProOperations()) {
+                    && !hasProOperations()) {
                 stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
@@ -1952,20 +1925,17 @@ public final class Engine {
         if (launched.isAlive()) launched.destroyForcibly();
         PhoneUseService.stopControl(); disableDelegation();
         widgetProcess = null; process = null; rpc = null;
-        requests.forEach((key, value) -> event("server.resolved", obj("key", key)));
-        requests.clear();
-        ready = false; clearRunningState(); serverThreadId = "";
+        ready = false; turns.codexGone("Codex stopped unexpectedly. Try again."); clearRunningState(); serverThreadId = "";
         if (consultMcp != null) consultMcp.close(); consultMcp = null;
         String detail = error == null ? t("Codex disconnected.") : error.getMessage();
         String diagnosis = stderrTail.diagnosis();
         status = t("The execution engine disconnected") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ". " + detail
             + (diagnosis.isEmpty() ? "" : t(" Diagnostic hint: ") + diagnosis + ".") + t(" Please reconnect.");
-        if (pendingApproval != null) pendingApproval.decision.complete(false);
         publish();
         stopServiceIfIdle();
     }
-    private JSONObject call(String method, JSONObject params) throws Exception { return call(method, params, 65); }
-    private JSONObject call(String method, JSONObject params, int timeoutSeconds) throws Exception {
+    JSONObject call(String method, JSONObject params) throws Exception { return call(method, params, 65); }
+    JSONObject call(String method, JSONObject params, int timeoutSeconds) throws Exception {
         if (testTransport != null) return testTransport.call(method, params);
         if (rpc == null) throw new IOException(t("Start Codex first."));
         return rpc.request(method, params).get(timeoutSeconds, TimeUnit.SECONDS);
@@ -2119,7 +2089,7 @@ public final class Engine {
             publish();
         }
     }
-    private String resolvedModel(String requested) {
+    String resolvedModel(String requested) {
         if (ProContextBuilder.MODEL_ID.equals(requested))
             throw new IllegalArgumentException(t("The GPT-6-Pro web model cannot be used in Codex requests."));
         if (requested != null && !requested.isBlank()) return requested;
@@ -2130,7 +2100,7 @@ public final class Engine {
         return "";
     }
     /** Catalog-driven Fast selection. Do not infer support from a model id or display name. */
-    private String fastServiceTier(String model) throws IOException {
+    String fastServiceTier(String model) throws IOException {
         JSONObject selected = null;
         for (int i = 0; i < models.length(); i++) {
             JSONObject candidate = models.optJSONObject(i);
@@ -2176,9 +2146,13 @@ public final class Engine {
             + "Use the normal approval policy for Linux commands and package installations. PRoot does not grant Android root or provide a security sandbox. "
             + "Host credentials are not automatically available inside Linux. Do not copy them to work around login requirements. Model inference remains online.";
     }
+    /** What Codex may do in the open chat when it is not told so for a single turn. */
+    private JSONObject openLimits() {
+        return active != null && active.has("access") ? Turns.codexLimits(chats.access(active)) : obj("sandbox", permissionMode, "approvalPolicy", approvalPolicy());
+    }
     private String approvalPolicy() { return "allow-all".equals(approvalMode) ? "never" : "on-request"; }
     private String approvalsReviewer() { return "auto-review".equals(approvalMode) ? "auto_review" : "user"; }
-    private JSONObject threadStartParams(String model) throws Exception {
+    JSONObject threadStartParams(String model) throws Exception {
         return threadStartParams(model, null);
     }
     /**
@@ -2188,14 +2162,14 @@ public final class Engine {
      */
     private JSONObject threadStartParams(String model, DelegatedTurnPolicy policy) throws Exception {
         model = resolvedModel(model);
-        String approval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
+        String approval = policy == null ? openLimits().optString("approvalPolicy") : policy.approvalPolicy(approvalPolicy());
         JSONArray tools = policy == null ? ToolCatalog.all() : policy.dynamicTools();
-        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "sandbox", permissionMode, "approvalPolicy", approval, "approvalsReviewer", approvalsReviewer(),
+        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "sandbox", policy == null ? openLimits().opt("sandbox") : permissionMode, "approvalPolicy", approval, "approvalsReviewer", approvalsReviewer(),
             "developerInstructions", workspaceInstructions(model), "dynamicTools", tools);
         if (!model.isEmpty()) params.put("model", model);
         return params;
     }
-    private String codexThreadId(JSONObject session) {
+    String codexThreadId(JSONObject session) {
         if (session == null) return "";
         if (session.has("codexThreadId")) return session.optString("codexThreadId");
         return session.has("sessionVersion") ? "" : session.optString("id");
@@ -2222,9 +2196,9 @@ public final class Engine {
             throw new IOException(t("Reconnect this conversation's original work folder."));
         documents.requireWorkspaceAvailable();
         call("thread/resume", obj("threadId", remoteId, "excludeTurns", true, "cwd", projectDirectory().getAbsolutePath(),
-            "sandbox", permissionMode, "approvalPolicy", approvalPolicy(), "approvalsReviewer", approvalsReviewer(), "developerInstructions", workspaceInstructions(resolvedModel(model))));
+            "sandbox", openLimits().opt("sandbox"), "approvalPolicy", openLimits().opt("approvalPolicy"), "approvalsReviewer", approvalsReviewer(), "developerInstructions", workspaceInstructions(resolvedModel(model))));
         serverThreadId = remoteId;
-        restoreImageHistory();
+        restoreImageHistory(active);
         refreshConsultMcpAvailability(remoteId);
     }
     /**
@@ -2296,24 +2270,26 @@ public final class Engine {
         return "consult_pro".equals(name) || name.endsWith("__consult_pro") || name.endsWith(".consult_pro") || name.endsWith("/consult_pro");
     }
     /** Old local records predate persisted image IDs; only recover them after a server resume. */
-    private void restoreImageHistory() {
-        if (active == null || active.optInt("imageHistoryVersion") >= 1) return;
+    void restoreImageHistory(JSONObject chat) {
+        if (chat == null || chat.optInt("imageHistoryVersion") >= 1) return;
         try {
-            String remoteId = activeCodexThreadId();
+            String remoteId = codexThreadId(chat);
             if (remoteId.isBlank()) return;
             JSONObject thread = call("thread/read", obj("threadId", remoteId, "includeTurns", true)).optJSONObject("thread");
             JSONArray turns = thread == null ? null : thread.optJSONArray("turns");
             if (turns == null) return;
             for (int t = 0; t < turns.length(); t++) {
-                JSONObject turn = turns.optJSONObject(t); if (turn == null) continue;
-                JSONArray items = turn.optJSONArray("items");
-                if (items != null) for (int n = 0; n < items.length(); n++) {
-                    JSONObject item = items.optJSONObject(n); if (item != null) recordImages(item, true, turn.optString("id"));
+                JSONArray items = turns.optJSONObject(t) == null ? null : turns.optJSONObject(t).optJSONArray("items");
+                for (int n = 0; items != null && n < items.length(); n++) {
+                    JSONObject item = items.optJSONObject(n);
+                    if (item == null || Handoff.indexOf(chat.getJSONArray("messages"), item.optString("id")) >= 0) continue;
+                    JSONObject image = image(item, true);
+                    if (image != null) new Activity(message(chat.optString("id"), item.getString("id")).put("agent", "codex")).image(item.getString("id") + "-image", image);
                 }
             }
-            active.put("imageHistoryVersion", 1); persist(); publish();
+            chat.put("imageHistoryVersion", 1); persist(); publish();
         } catch (Exception e) {
-            event("notice", obj("message", t("Could not load previous images: ") + unwrap(e).getMessage()));
+            event("notice", obj("message", t("Could not load previous images: ") + unwrap(e).getMessage(), "tone", "error"));
         }
     }
     private JSONArray input(String text, JSONArray attachmentIds, JSONArray skills, JSONArray mentions) throws Exception {
@@ -2340,7 +2316,7 @@ public final class Engine {
             result.put(obj("type", "skill", "name", name, "path", path));
         }
     }
-    private void addMentions(JSONArray result, JSONArray mentions) throws Exception {
+    void addMentions(JSONArray result, JSONArray mentions) throws Exception {
         if (mentions == null) return;
         if (mentions.length() > 64) throw new IOException(t("You can add up to 64 mentions per message."));
         HashSet<String> seen = new HashSet<>();
@@ -2525,40 +2501,6 @@ public final class Engine {
             error("chat.send",obj("threadId",local,"message",unwrap(e).getMessage()),e);
         }
     }
-    /** Fetch older local display history without exposing another thread or an overlapping cursor item. */
-    private JSONObject history(JSONObject args) throws IOException {
-        // JSONObject#getString throws checked JSONException. Validate the wire
-        // shape explicitly so malformed/stale requests take the normal RPC
-        // error path and this helper remains an IOException-only boundary.
-        Object rawThread = args.opt("threadId");
-        Object rawBeforeId = args.opt("beforeId");
-        if (!(rawThread instanceof String) || !(rawBeforeId instanceof String))
-            throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
-        String requestedThread = (String) rawThread;
-        String beforeId = (String) rawBeforeId;
-        if (requestedThread.isBlank() || beforeId.isBlank() || active == null || !requestedThread.equals(threadId)
-                || !requestedThread.equals(active.optString("id")))
-            throw new IOException(t("The conversation changed. Reopen the current conversation."));
-        JSONObject stored = session(requestedThread);
-        if (stored == null || stored.optBoolean("deletionPending")) throw new IOException(t("Conversation not found."));
-        JSONArray messages = stored.optJSONArray("messages");
-        if (messages == null) messages = new JSONArray();
-        int cursor = -1;
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject message = messages.optJSONObject(i);
-            if (message != null && beforeId.equals(message.optString("id"))) {
-                if (cursor >= 0) throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
-                cursor = i;
-            }
-        }
-        if (cursor < 0) throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
-        int requestedLimit = args.has("limit") ? args.optInt("limit", SNAPSHOT_MESSAGE_LIMIT) : SNAPSHOT_MESSAGE_LIMIT;
-        int limit = Math.max(1, Math.min(SNAPSHOT_MESSAGE_LIMIT, requestedLimit));
-        int start = Math.max(0, cursor - limit);
-        JSONArray page = new JSONArray();
-        for (int i = start; i < cursor; i++) page.put(uiJsonCopy(messages.opt(i)));
-        return obj("threadId", requestedThread, "messages", page, "messageHistory", messageHistory(messages, start));
-    }
     private void steer(JSONObject args) throws Exception {
         requireChatScope(args);
         String text = args.optString("text").trim();
@@ -2601,11 +2543,13 @@ public final class Engine {
         if (documents.workspace().optBoolean("selected") && documents.directDirectory() == null) throw new IOException(t("This folder only supports document-provider access. Check file changes in recovery copies."));
         return projectDirectory();
     }
-    private byte[] git(File directory, List<String> arguments) throws Exception {
+    private byte[] git(File directory, List<String> arguments) throws Exception { return ProcessOutput.run(gitCommand(directory, arguments), 16 * 1024 * 1024, 15); }
+    /** Git with the user's own settings, which never waits for a password. */
+    private ProcessBuilder gitCommand(File directory, List<String> arguments) throws Exception {
         List<String> argv = new ArrayList<>(); argv.add(devTools.git().getAbsolutePath()); argv.add("--no-pager"); argv.add("--literal-pathspecs"); argv.addAll(arguments);
         ProcessBuilder builder = new ProcessBuilder(argv).directory(directory);
         devTools.configure(builder, codexHome.root(), runtimeAliases()); builder.environment().put("GIT_OPTIONAL_LOCKS", "0"); builder.environment().put("GIT_TERMINAL_PROMPT", "0");
-        return ProcessOutput.run(builder, 16 * 1024 * 1024, 15);
+        return builder;
     }
     /** Worktree checkout into a separate, explicitly granted empty project. */
     private JSONObject createProjectWorktree(JSONObject args) throws Exception {
@@ -2710,7 +2654,7 @@ public final class Engine {
         PendingConsultation pending = new PendingConsultation(connection, requestId, operationId, localThread,
             remoteThread, requestTurn, messageId, grant.token, prepared, responder);
         pendingConsultation = pending;
-        pending.timeout = approvalTimer.schedule(() -> io.execute(() ->
+        pending.timeout = timer.schedule(() -> io.execute(() ->
             finishConsultation(pending, "timeout", t("The Pro consultation timed out. It will not be resent automatically."), null)), 640, TimeUnit.SECONDS);
         publish(); event("pro.consult", (JSONObject) uiJsonCopy(prepared));
     }
@@ -3052,7 +2996,7 @@ public final class Engine {
         }
         busy = true; status = t("Working"); publish();
         try {
-            String turnApproval = policy == null ? approvalPolicy() : policy.approvalPolicy(approvalPolicy());
+            String turnApproval = policy == null ? openLimits().optString("approvalPolicy") : policy.approvalPolicy(approvalPolicy());
             JSONObject params = obj("threadId", targetRemote, "input", input, "cwd", projectDirectory().getAbsolutePath(), "approvalPolicy", turnApproval, "approvalsReviewer", approvalsReviewer());
             if(policy==null&&owner.optBoolean("codexReviewSandbox"))params.put("sandboxPolicy",linuxLiveSandboxPolicy());
             if (!actualModel.isEmpty()) params.put("model", actualModel);
@@ -3095,7 +3039,51 @@ public final class Engine {
             if (group != null && group.local.equals(targetLocal)) advanceGroup(group);
         } catch (Exception e) { syncCurrentTurn(); status = t("Request failed"); publish(); throw e; }
     }
-    private void resume(String id) throws Exception {
+    /** Every chat that was not deleted, oldest first. */
+    List<JSONObject> chats() {
+        List<JSONObject> out = new ArrayList<>();
+        for (int i = 0; i < sessions.length(); i++) if (sessions.optJSONObject(i) != null && !sessions.optJSONObject(i).optBoolean("deletionPending")) out.add(sessions.optJSONObject(i));
+        return out;
+    }
+    JSONObject newChat(String title) throws IOException {
+        JSONObject chat = chats.create(title);
+        sessions.put(chat); active = chat; threadId = chat.optString("id"); serverThreadId = "";
+        return chat;
+    }
+    List<String> members(JSONObject chat) { return chats.members(chat); }
+    String access(JSONObject chat) { return chats.access(chat); }
+    /** What the app-wide settings before the choice per chat allow. */
+    String legacyAccess() { return permissionMode.equals("read-only") ? "read" : fullTeamAccess || approvalMode.equals("allow-all") ? "full" : "ask"; }
+    boolean working(String id) { return turns.running(id) != null || runningTurns.containsKey(id) || groupRunning(id); }
+    boolean speaking() { return !liveRemote.isBlank(); }
+    /** Whether the agent is signed in; null while that is not known yet. */
+    Boolean connected(String agent) {
+        if (agent.equals("codex")) return account.length() > 0 || accountProfiles.hasSavedLogin();
+        for (int i = 0; i < agentProviders.length(); i++) {
+            JSONObject provider = agentProviders.optJSONObject(i);
+            if (agent.equals(provider.optString("id").equals("agy") ? "gemini" : provider.optString("id")))
+                return provider.optString("auth").equals("signed_in") ? Boolean.TRUE : provider.optString("auth").equals("signed_out") ? Boolean.FALSE : null;
+        }
+        return null;
+    }
+    boolean codexConnected() { return account.length() > 0 || testTransport != null; }
+    /** When the used-up Codex limit starts over, or 0. */
+    long codexResetsAt() {
+        JSONObject limits = rateLimits.optJSONObject("rateLimits") == null ? rateLimits : rateLimits.optJSONObject("rateLimits"); long latest = 0;
+        for (String window : List.of("primary", "secondary")) {
+            JSONObject limit = limits.optJSONObject(window);
+            if (limit != null && limit.optDouble("usedPercent") >= 100) latest = Math.max(latest, limit.optLong("resetsAt") * 1000);
+        }
+        return latest;
+    }
+    void requireFolder(JSONObject chat) throws Exception { withWorkspace(chat.optString("workspaceKey"), () -> { documents.requireWorkspaceAvailable(); return null; }); }
+    /** The files a message brings along, as far as the screen needs to know them. */
+    JSONArray attached(JSONArray ids) throws Exception {
+        JSONArray files = new JSONArray(); Set<String> seen = new HashSet<>();
+        for (int i = 0; ids != null && i < ids.length(); i++) if (seen.add(ids.getString(i))) files.put(attachments.get(ids.getString(i)));
+        return Chats.attachments(files);
+    }
+    void resume(String id) throws Exception {
         if (!id.equals(threadId)) stopLive();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject session = sessions.getJSONObject(i);
@@ -3110,11 +3098,7 @@ public final class Engine {
         throw new IOException(t("Conversation not found."));
     }
     /** Like CodePet: fork display history, never reuse another CLI's native session. */
-    private void forkChat(JSONObject args)throws Exception{
-        ensureEngineIdle();
-        if(!args.has("expectedThreadId")||!args.has("workspaceKey"))throw new IOException(t("The conversation changed. Send again in the current conversation."));
-        requireChatScope(args);
-        String sourceId=args.getString("id"),until=args.optString("untilMessageId","");
+    private void forkChat(String sourceId,String until)throws Exception{
         JSONObject source=session(sourceId);
         if(source==null||source.optBoolean("deletionPending"))throw new IOException(t("Conversation to fork not found."));
         ensureSessionIdle(sourceId);
@@ -3131,7 +3115,7 @@ public final class Engine {
             if(Set.of("streaming","sending","pending","uncertain").contains(message.optString("status")))
                 message.put("status","interrupted");
             if("generating".equals(message.optString("imageStatus")))message.put("imageStatus","failed");
-            message.remove("invocationId");
+            message.remove("invocationId");message.remove("checkpoint");
             copied.put(message);
         }
         String id="local-"+UUID.randomUUID(),title=source.optString("title",t("Conversation"));
@@ -3139,7 +3123,7 @@ public final class Engine {
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
             "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
-            "forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
+            "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
         if(agents!=null)for(int i=0;i<agents.length();i++){
             JSONObject agent=agents.optJSONObject(i);if(agent==null)continue;
@@ -3174,7 +3158,7 @@ public final class Engine {
      * failed server calls leave the tombstone to retry on the next start/reconnect.
      */
     private boolean deleteSession(String id) throws Exception {
-        ensureSessionIdle(id);
+        turns.stop(id); ensureSessionIdle(id);
         boolean found = false;
         JSONArray marked = new JSONArray(sessions.toString());
         for (int i = 0; i < marked.length(); i++) {
@@ -3190,6 +3174,7 @@ public final class Engine {
         persistSessions(marked);
         replaceSessions(marked);
         if (id.equals(threadId)) clearActive();
+        turns.approvals.forget(id); rewind.drop(session(id));
         JSONObject markedSession = session(id);
         String remoteId = codexThreadId(markedSession);
         if (!remoteId.isBlank() && (!ready || !deleteRemote(remoteId, false))) return true;
@@ -3205,7 +3190,7 @@ public final class Engine {
             return true;
         }
     }
-    private JSONObject session(String id) {
+    JSONObject session(String id) {
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject session = sessions.optJSONObject(i);
             if (session != null && session.optString("id").equals(id)) return session;
@@ -3220,6 +3205,7 @@ public final class Engine {
             if (restored == null) clearActive();
             else active = restored;
         }
+        turns.rebind();
     }
     private JSONArray withoutPendingSession(String id) {
         JSONArray remaining = new JSONArray();
@@ -3344,32 +3330,14 @@ public final class Engine {
             if (method.equals("account/updated")) { readAccount(); readRateLimits(); checkRunningQuotaHandoff(); publish(); return; }
             if (method.equals("account/rateLimits/updated")) { rateLimits = p; observeCodexQuota(); checkRunningQuotaHandoff(); publish(); return; }
             if (method.equals("serverRequest/resolved")) {
-                Object id = p.opt("requestId");
-                requests.entrySet().removeIf(entry -> {
-                    if (String.valueOf(entry.getValue().id).equals(String.valueOf(id))) {
-                        PendingRequest request = entry.getValue();
-                        if (request.method.contains("requestApproval")) {
-                            try { JSONObject approvalSession = sessionByCodexThreadId(request.params.optString("threadId")); if (approvalSession != null) { approvalSession.put("approvalPending", false); persist(); } } catch (Exception ignored) {}
-                        }
-                        event("server.resolved", obj("key", entry.getKey())); return true;
-                    }
-                    return false;
-                });
-                return;
+                turns.codexSettled(p.opt("requestId")); return;
             }
             String remoteEventThreadId = p.optString("threadId");
             boolean implicitCurrentThread = remoteEventThreadId.isBlank();
             String eventThreadId = implicitCurrentThread ? threadId : localIdForCodexThread(remoteEventThreadId);
             JSONObject target = implicitCurrentThread ? active : (eventThreadId.isBlank() ? null : session(eventThreadId));
             boolean currentThread = implicitCurrentThread || eventThreadId.equals(threadId);
-            if (method.equals("item/agentMessage/delta") && target != null) {
-                String id = p.optString("itemId");
-                JSONObject previous = active;
-                try { active = target; JSONObject message = message(id); message.put("text", message.optString("text") + p.optString("delta")); }
-                finally { active = previous; }
-                if (currentThread) event("message.delta", obj("threadId", eventThreadId, "id", id, "delta", p.optString("delta")));
-                else publish();
-            } else if ((method.equals("item/completed") || method.equals("item/started")) && target != null) {
+            if (method.startsWith("item/") && target != null) {
                 JSONObject item = p.optJSONObject("item");
                 boolean completed = method.equals("item/completed");
                 trackLiveShell(remoteEventThreadId, p.optString("turnId"), item, completed);
@@ -3377,27 +3345,13 @@ public final class Engine {
                 if(quotaRun!=null&&quotaRun.codexRunning&&quotaRun.local.equals(eventThreadId)&&item!=null
                         &&!Set.of("agentMessage","reasoning","plan","userMessage").contains(item.optString("type")))
                     quotaRun.codexSideEffectsPossible=true;
-                boolean imageHandled = false, messageHandled = false;
-                JSONObject previous = active;
-                try {
-                    active = target;
-                    if (item != null) imageHandled = withWorkspace(target.optString("workspaceKey"), () -> recordImages(item, completed, p.optString("turnId", turnId)));
-                    if (!imageHandled && completed && item != null && "agentMessage".equals(item.optString("type"))) {
-                        String text = item.optString("text");
-                        message(item.getString("id")).put("text", text);
-                        String phase = item.optString("phase", "");
-                        if (!liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
-                                && !text.isBlank() && (phase.isBlank() || "final_answer".equals(phase))) liveTaskAnswer = text;
-                        messageHandled = true;
-                    }
-                } finally { active = previous; }
-                if (imageHandled || messageHandled) { persist(); publish(); }
-                else if (currentThread) event("agent.event", obj("threadId", eventThreadId, "method", method, "params", p));
-            } else if (method.equals("turn/diff/updated") && target != null) {
-                target.put("turnDiff", p.optString("diff")); persist(); publish();
+                if (completed && item != null && item.optString("type").equals("agentMessage") && !item.optString("text").isBlank()
+                        && !liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
+                        && Set.of("", "final_answer").contains(item.optString("phase"))) liveTaskAnswer = item.optString("text");
+                turns.item(eventThreadId, method, p);
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
-                if (!eventThreadId.isBlank() && !started.isBlank()) {
+                if (!eventThreadId.isBlank() && !started.isBlank() && !turns.owns(eventThreadId, started)) {
                     LiveShellStop pending = pendingLiveShellStop;
                     if (pending != null && pending.remote().equals(remoteEventThreadId) && !pending.turn().equals(started))
                         finishLiveShellStop(pending, false);
@@ -3426,8 +3380,9 @@ public final class Engine {
                 if (pendingConsultation != null && pendingConsultation.localThread.equals(eventThreadId))
                     finishConsultation(pendingConsultation, "cancelled", t("The Pro consultation was canceled because the original Codex task ended."), null);
                 consultGrants.remove(eventThreadId);
+                if (turns.owns(eventThreadId, completedId)) { turns.codexCompleted(eventThreadId, completedTurn); return; }
                 if (!eventThreadId.isBlank()) runningTurns.remove(eventThreadId);
-                if (target != null) target.put("approvalPending", false);
+                if (target != null) { target.put("approvalPending", false); turns.codexCompleted(eventThreadId, completedTurn); }
                 syncCurrentTurn();
                 JSONObject turn = p.optJSONObject("turn");
                 String completionStatus = turn == null ? "" : turn.optString("status");
@@ -3450,19 +3405,6 @@ public final class Engine {
                 if (!groupRunning(eventThreadId)) taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
                     interrupted ? t("Task stopped") : failed ? t("Task failed") : t("Reply complete"),
                     interrupted ? t("The Codex task was stopped.") : failed ? t("The Codex task failed.") : t("Codex finished the task."), eventThreadId, "");
-                if (currentThread && pendingApproval != null && pendingApproval != agentApproval) pendingApproval.decision.complete(false);
-                if (target != null) {
-                    JSONObject previous = active;
-                    try {
-                        active = target;
-                        JSONArray messages = active.getJSONArray("messages");
-                        for (int i = 0; i < messages.length(); i++) {
-                            JSONObject message = messages.getJSONObject(i);
-                            if (message.optString("imageStatus").equals("generating")) message.put("imageStatus", "failed")
-                                .put("imageError", interrupted ? t("Image generation did not finish because the task was stopped.") : t("Image generation did not finish. Please try again."));
-                        }
-                    } finally { active = previous; }
-                }
                 persist(); publish();
                 speakLinuxLiveResult(remoteEventThreadId, completedId, failed ? "failed" : completionStatus, error);
                 GroupRun run = group;
@@ -3474,10 +3416,10 @@ public final class Engine {
                 }
                 drainAgentConsents();
             } else if (method.equals("error")) {
+                // Codex tries again by itself, or ends the turn and says why.
+                if (p.optBoolean("willRetry") || turns.owns(eventThreadId, p.optString("turnId"))) return;
                 JSONObject error = p.optJSONObject("error");
                 error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Codex request error") : error.optString("message", t("Codex request error"))), new DiagnosticFailure.RpcFailure("", error));
-            } else {
-                event("agent.event", obj("method", method, "params", p));
             }
         } catch (Exception e) {
             String remoteFailedThread = p.optString("threadId");
@@ -3488,16 +3430,26 @@ public final class Engine {
             diagnosticOperation = previousOperation;
         }
     }
+    /** The stored picture behind an id of a picture or of an attachment. */
+    String picture(String id) throws Exception {
+        try { images.mime(id); return id; }
+        catch (IOException notAPicture) {
+            JSONObject image = attachments.get(id).optJSONObject("image");
+            if (image == null) throw notAPicture;
+            return image.getString("id");
+        }
+    }
     private JSONObject readImage(String path) throws Exception {
         return new GeneratedFiles(context,documents).image(GeneratedFiles.path(path),images);
     }
-    private boolean recordImages(JSONObject item, boolean completed, String group) throws Exception {
+    /** The pictures an item made or looked at, stored and described as an image part; null when it has none. */
+    JSONObject image(JSONObject item, boolean completed) throws Exception {
         String type = item.optString("type");
         // Observation screenshots are tool context, not generated artwork for the persistent gallery.
-        if (type.equals("dynamicToolCall") && (item.optString("tool").startsWith("mobile_phone_") || item.optString("name").startsWith("mobile_phone_"))) return false;
+        if (type.equals("dynamicToolCall") && (item.optString("tool").startsWith("mobile_phone_") || item.optString("name").startsWith("mobile_phone_"))) return null;
         boolean generation = type.equals("imageGeneration"), view = type.equals("imageView");
         // Temporary inspection renders are internal checks. Final links still open on demand.
-        if(view && (item.optString("path").startsWith("/tmp/") || item.optString("path").toLowerCase(Locale.ROOT).endsWith(".svg")))return true;
+        if(view && (item.optString("path").startsWith("/tmp/") || item.optString("path").toLowerCase(Locale.ROOT).endsWith(".svg")))return null;
         JSONArray outputs = null;
         if (type.equals("mcpToolCall") && item.optJSONObject("result") != null) outputs = item.getJSONObject("result").optJSONArray("content");
         if (type.equals("dynamicToolCall")) outputs = item.optJSONArray("contentItems");
@@ -3507,12 +3459,8 @@ public final class Engine {
             if (part.optString("type").equals("image")) encoded.put(part.optString("data"));
             else if (part.optString("type").equals("inputImage") && part.optString("imageUrl").startsWith("data:image/")) encoded.put(part.getString("imageUrl"));
         }
-        if (!generation && !view && encoded.length() == 0) return false;
-        JSONObject message = message(item.getString("id"));
-        if (!group.isEmpty()) message.put("imageGroup", group);
-        if (completed && message.optJSONArray("images") != null && message.getJSONArray("images").length() > 0) return true;
-        message.put("kind", "image").put("imageStatus", completed ? "completed" : "generating");
-        if (!completed) return true;
+        if (!generation && !view && encoded.length() == 0) return null;
+        if (!completed) return obj("images", new JSONArray(), "state", "generating");
         JSONArray attachments = new JSONArray();
         List<String> errors = new ArrayList<>();
         try {
@@ -3531,25 +3479,22 @@ public final class Engine {
             try { attachments.put(images.importBase64(encoded.getString(i), "")); }
             catch (Exception e) { errors.add(t("Image ") + (i + 1) + ": " + unwrap(e).getMessage()); }
         }
-        if (errors.isEmpty()) message.remove("imageError");
-        else message.put("imageStatus", "failed").put("imageError", String.join("\n", errors));
-        message.put("images", attachments);
-        return true;
+        return obj("images", attachments, "state", errors.isEmpty() ? "completed" : "failed", "error", String.join("\n", errors));
     }
-    private JSONObject message(String id) throws Exception {
-        JSONArray messages = active.getJSONArray("messages");
+    /** The answer with this id, which is new in the chat when Codex starts one by itself. */
+    JSONObject message(String local, String id) throws Exception {
+        JSONObject chat = session(local); JSONArray messages = chat.getJSONArray("messages");
         for (int i = messages.length() - 1; i >= 0; i--) {
             JSONObject m = messages.getJSONObject(i); if (m.optString("id").equals(id)) return m;
         }
         JSONObject m = obj("id", id, "role", "assistant", "text", "");
-        if(active.has("codexName"))m.put("agentName",active.optString("codexName","Codex"));
         GroupRun run = group;
-        CodexInvocation invocation=codexInvocations.get(active.optString("id"));
+        CodexInvocation invocation=codexInvocations.get(local);
         if(invocation!=null) {
             m.put("invocationId",invocation.id());
-            JSONObject record=invocationRecord(active,invocation.id());
+            JSONObject record=invocationRecord(chat,invocation.id());
             if(record!=null)m.put("callers",record.optJSONArray("callers"));
-        } else if (run != null && run.codexRunning && run.local.equals(active.optString("id"))) m.put("callers", run.codexCallers);
+        } else if (run != null && run.codexRunning && run.local.equals(local)) m.put("callers", run.codexCallers);
         messages.put(m); return m;
     }
     private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
@@ -3561,19 +3506,12 @@ public final class Engine {
                 if(remote.isBlank()||quotaRun.local.equals(localIdForCodexThread(remote)))quotaRun.codexSideEffectsPossible=true;
             }
             if (!method.equals("item/tool/call")) {
-                String key = UUID.randomUUID().toString();
-                requests.put(key, new PendingRequest(connection, id, method, p));
-                String remoteThread = p.optString("threadId");
-                String localThread = remoteThread.isBlank() ? threadId : localIdForCodexThread(remoteThread);
-                if (method.contains("requestApproval")) {
-                    String approvalThread = localThread;
-                    JSONObject approvalSession = session(approvalThread);
-                    if (approvalSession != null) { approvalSession.put("approvalPending", true); persist(); publish(); }
-                    taskNotification("approval", t("Approval required"), p.optString("reason", t("The Codex task requires approval.")), approvalThread, key);
-                }
-                JSONObject uiParams = new JSONObject(p.toString());
-                if (!localThread.isBlank()) uiParams.put("threadId", localThread);
-                event("server.request", obj("key", key, "method", method, "params", uiParams));
+                String asking = p.optString("threadId").isBlank() ? threadId : localIdForCodexThread(p.optString("threadId")); JSONObject about = p;
+                // A helper that Codex started itself has a conversation this app does not know. It asks for the turn that started it.
+                if (asking.isEmpty() && runningTurns.size() == 1) { asking = runningTurns.keySet().iterator().next(); about = copy(p); about.remove("turnId"); }
+                if (asking.isEmpty()) connection.respond(id, CodexRequests.answer(method, p, Approvals.Decision.CANCELLED));
+                else if (!turns.codexAsks(asking, id, method, about, answer -> { try { connection.respond(id, answer); } catch (IOException gone) { /* Codex ended meanwhile. */ } }))
+                    connection.reject(id, "This request is not supported.");
                 return;
             }
             String requestThreadId = localIdForCodexThread(p.optString("threadId"));
@@ -3581,11 +3519,14 @@ public final class Engine {
             if (requestSession == null) throw new IOException(t("Could not find the task for this conversation."));
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
             String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
+            if (turns.codexTool(requestThreadId, p, (result, error) -> {
+                try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : PhoneToolCatalog.NAMES.contains(tool) ? result : ToolCatalog.result(true, result.toString())); }
+                catch (IOException gone) { /* Codex ended meanwhile. */ }
+            })) return;
             if(requestSession.optBoolean("codexReviewSandbox")&&(ToolCatalog.WRITE.contains(tool)||tool.equals("mobile_phone_action")))
                 throw new IOException("Only the team lead can make changes during a shared request.");
             CodexInvocation currentCall = codexInvocations.get(requestThreadId);
             if (currentCall != null) recordTool(requestSession,currentCall.id(),tool);
-            event("tool", obj("threadId", requestThreadId, "name", tool, "path", args.optString("path", args.optString("query", ""))));
             if (tool.equals("mobile_consult_pro")) {
                 if (connection != rpc) throw new IOException(t("The Codex connection has changed."));
                 if (args.length() != 1 || !(args.opt("prompt") instanceof String)) throw new IOException(t("Invalid Pro consultation details."));
@@ -3604,67 +3545,35 @@ public final class Engine {
                         throw new IOException(t("Read-only mode permits screen inspection only. Change work permissions to control the device."));
                     connection.respond(id, PhoneUseService.execute(context, tool, args));
                 } else if (ToolCatalog.WRITE.contains(tool)) {
-                    mutate(tool, args, false, (result, error) -> {
-                        try { connection.respond(id, ToolCatalog.result(error == null, error == null ? result.toString() : error.getMessage())); }
-                        catch (IOException ignored) {}
-                    });
-                } else {
-                    JSONObject result = switch (tool) {
-                        case "mobile_list" -> documents.list(args.optString("path", ""));
-                        case "mobile_search" -> documents.search(args.getString("query"));
-                        case "mobile_grep" -> documents.grep(args);
-                        case "mobile_read" -> documents.read(args.getString("path"));
-                        default -> throw new IOException(t("Unknown file tool."));
-                    };
-                    connection.respond(id, ToolCatalog.result(true, result.toString()));
-                }
+                    connection.respond(id, ToolCatalog.result(true, mutate(tool, args).toString()));
+                } else connection.respond(id, ToolCatalog.result(true, look(tool, args).toString()));
                 return null;
             }); } finally { toolRequestThread = previousToolThread; }
         } catch (Exception e) {
             if (connection != null) try { connection.respond(id, ToolCatalog.result(false, unwrap(e).getMessage())); } catch (IOException ignored) {}
         }
     }
-    private void mutate(String operation, JSONObject args, boolean interactive, Reply reply) throws Exception {
+    private JSONObject mutate(String operation, JSONObject args) throws Exception {
         if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("Unsupported file operation."));
         if (permissionMode.equals("read-only")) throw new IOException(t("Currently in read-only mode. Change the permission setting."));
-        if (pendingApproval != null && !pendingApproval.decision.isDone()) throw new IOException(t("Another change is awaiting review. Request one at a time."));
-        DocumentStore.Mutation mutation = documents.prepare(operation, args);
-        if (!interactive) {
-            JSONObject result = documents.commit(mutation); filesChanged(result); reply.complete(result, null); return;
-        }
-        Approval approval = new Approval(mutation.title, mutation.preview);
-        String approvalWorkspaceKey = documents.key();
-        pendingApproval = approval;
-        String approvalThread = threadId;
-        JSONObject approvalSession = session(approvalThread);
-        if (approvalSession != null) { approvalSession.put("approvalPending", true); persist(); publish(); }
-        ScheduledFuture<?> timeout = approvalTimer.schedule(() -> approval.decision.complete(false), 10, TimeUnit.MINUTES);
-        approval.decision.whenCompleteAsync((approved, error) -> {
-            timeout.cancel(false);
-            if (pendingApproval == approval) pendingApproval = null;
-            try {
-                JSONObject finishedApprovalSession = session(approvalThread);
-                if (finishedApprovalSession != null) { finishedApprovalSession.put("approvalPending", false); persist(); publish(); }
-                if (error != null || !Boolean.TRUE.equals(approved)) throw new IOException(t("The user cancelled the change."));
-                if (!approvalWorkspaceKey.equals(documents.key())) throw new IOException(t("The project changed. Open it again."));
-                JSONObject result = documents.commit(mutation);
-                filesChanged(result); reply.complete(result, null);
-            } catch (Throwable e) { reply.complete(null, unwrap(e)); }
-            finally { drainAgentConsents(); }
-        }, io);
-        Ui current = ui;
-        taskNotification("approval", t("Approval required"), approval.title, threadId, approval.id);
-        if (current != null) current.approval(approval);
-        for (Ui observer : observers) if (observer != current) observer.approval(approval);
-        if (current == null && observers.isEmpty()) approval.decision.complete(false);
+        JSONObject result = documents.commit(documents.prepare(operation, args)); filesChanged(result);
+        return result;
+    }
+    /** The tools that only look at the project. */
+    JSONObject look(String tool, JSONObject args) throws Exception {
+        return switch (tool) {
+            case "mobile_list" -> documents.list(args.optString("path"));
+            case "mobile_search" -> documents.search(args.getString("query"));
+            case "mobile_grep" -> documents.grep(args);
+            case "mobile_read" -> documents.read(args.getString("path"));
+            default -> throw new IOException(t("Unknown file tool."));
+        };
     }
     public void stop() {
         stopTerminalProcess();
         if (agentBridge != null) agentBridge.stopAll();
         PhoneUseService.stopControl();
         linux.cancel();
-        // Closing approval first allows a pending action to resolve without changes.
-        Approval approval = pendingApproval; if (approval != null) approval.decision.complete(false);
         io.execute(() -> { autoRestorePaused = true; stopNow(); });
     }
     private void trackLiveShell(String remote, String turn, JSONObject item, boolean completed) {
@@ -3778,6 +3687,7 @@ public final class Engine {
         if(taskTimer!=null){taskTimer.cancel(false);taskTimer=null;}
         stopTerminalProcess();
         GroupRun run = group; if (run != null) cancelGroup(run);
+        turns.stopAll();
         if (agentBridge != null) { agentBridge.stopAll(); agentBridge.close(); }
         stopCodex();
     }
@@ -3790,7 +3700,6 @@ public final class Engine {
         consultGrants.clear(); consultMcpReady = false; consultMcpThread = ""; consultMcpError = ""; consultMcpThreads.clear();
         loginInProgress = false;
         PhoneUseService.stopControl(); disableDelegation();
-        if (pendingApproval != null) pendingApproval.decision.complete(false);
         Process old = process; widgetProcess = null; process = null;
         if (old != null) {
             old.destroyForcibly();
@@ -3803,8 +3712,6 @@ public final class Engine {
         }
         if (rpc != null) rpc.close(); rpc = null;
         if (consultMcp != null) consultMcp.close(); consultMcp = null;
-        requests.forEach((key, value) -> event("server.resolved", obj("key", key)));
-        requests.clear();
         clearRunningState();
         ready = false; serverThreadId = ""; status = t("Disconnected");
         persist(); publish();
@@ -3815,19 +3722,23 @@ public final class Engine {
         try { return config.isFile() && java.util.regex.Pattern.compile("(?m)^\\s*\\[?\\s*mcp_servers\\.\"?mobile_codex_pro\\b").matcher(dev.mobilecodex.app.core.Utf8Files.read(config.toPath())).find(); }
         catch (Exception e) { return false; }
     }
-    private File projectDirectory() { File dir = documents.directDirectory(); return dir == null ? workDir : dir; }
+    File projectDirectory() { File dir = documents.directDirectory(); return dir == null ? workDir : dir; }
     /**
      * DocumentStore intentionally has one selected tree. Background turns must
      * nevertheless use their own project without changing the visible project.
      * Engine work is serialized on io, so a scoped switch is safe as long as it
      * is restored in finally before any state is published.
      */
-    private <T> T withWorkspace(String workspaceKey, Callable<T> work) throws Exception {
+    <T> T withWorkspace(String workspaceKey, Callable<T> work) throws Exception {
         String previous = documents.key();
         boolean switched = !Objects.equals(previous, workspaceKey);
-        if (switched) documents.selectProject(workspaceKey == null ? "" : workspaceKey);
-        try { return work.call(); }
-        finally { if (switched) documents.selectProject(previous); }
+        if (!switched) return work.call();
+        borrowed++;
+        try { documents.selectProject(workspaceKey == null ? "" : workspaceKey); return work.call(); }
+        finally {
+            documents.selectProject(previous);
+            if (--borrowed == 0 && publishLater) { publishLater = false; publish(); }
+        }
     }
     private void filesChanged(JSONObject result) {
         try {
@@ -3900,20 +3811,26 @@ public final class Engine {
                         JSONObject lease=requireRoomLease(p);
                         String tool=p.getString("name");JSONObject arguments=p.optJSONObject("arguments");
                         if(arguments==null)arguments=obj();
-                        roomTool(lease,tool,arguments,reply);
+                        Turns.Turn turn=turns.turn(p.optString("runId"));
+                        if(turn!=null)turns.tool(turn,tool,arguments,callId(p),reply);else roomTool(lease,tool,arguments,reply);
                     }
-                    case "host.approve" -> { agentApprove(p, reply); return; }
+                    case "host.approve" -> {
+                        Turns.Turn turn=turns.turn(p.optString("runId"));
+                        if(turn==null){agentApprove(p,reply);return;}
+                        turns.permit(turn,p.getString("title"),parse(p.optString("detail","{}")),callId(p),decision->reply.complete(obj("allow",decision.allowed(),"note",decision.note()),null));
+                    }
                     case "host.disconnected" -> {
                         GroupRun run=group;
                         if(run!=null)for(AgentTurn turn:new ArrayList<>(run.active.values()))agentRunEvent(obj("runId",turn.runId,"kind","error","message",t("The agent connection ended.")));
                         if(roomCommand!=null)roomCommand.destroy();
-                        roomLeases.clear(); stopServiceIfIdle(); reply.complete(obj(),null);
+                        turns.roomsGone();roomLeases.clear(); stopServiceIfIdle(); reply.complete(obj(),null);
                     }
                     default -> throw new IOException("Unsupported room host operation");
                 }
             }catch(Exception e){reply.complete(null,unwrap(e));}
         });
     }
+    private static String callId(JSONObject p) { return p.optString("callId", UUID.randomUUID().toString()); }
     private JSONObject requireRoomLease(JSONObject p) throws IOException {
         JSONObject lease=roomLeases.get(p.optString("runId"));if(lease==null)throw new IOException(t("The speaking turn has ended."));
         if(!p.optString("roomId").equals(lease.optString("roomId")))throw new IOException("Room changed");
@@ -3933,6 +3850,20 @@ public final class Engine {
             out.put(mcp?obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")):tool);
         }
         return out;
+    }
+    /** The supervisor for one shell command of an agent; the command itself goes to its input. */
+    ProcessBuilder commandBuilder(File directory) throws Exception {
+        ProcessBuilder builder = new ProcessBuilder("python3", script("command-supervisor.py").getAbsolutePath()).directory(directory);
+        devTools.configure(builder, codexHome.root(), runtimeAliases());
+        builder.command().set(0, builder.environment().get("MC_PYTHON"));
+        linux.configureEnvironment(builder.environment());
+        return builder;
+    }
+    /** A helper program of the app, ready to run. */
+    private File script(String name) throws IOException {
+        File file = new File(context.getFilesDir(), name);
+        try (InputStream in = context.getAssets().open("rooms/" + name)) { Files.copy(in, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+        return file;
     }
     private void roomTool(JSONObject lease,String tool,JSONObject args,Reply reply) throws Exception {
         String mode=lease.optString("mode"),key=lease.optString("projectKey"),roomId=lease.optString("roomId");
@@ -3956,16 +3887,13 @@ public final class Engine {
             String command=args.getString("command");if(command.isBlank()||command.length()>8000)throw new IOException("Invalid command");
             withWorkspace(key,()->{
                 File cwd=documents.directDirectory();if(cwd==null)throw new IOException(t("Running commands requires a project folder this device can access directly."));
-                File supervisor=new File(context.getFilesDir(),"rooms/runtime/command-supervisor.py");
-                ProcessBuilder builder=new ProcessBuilder("python3",supervisor.getAbsolutePath()).directory(cwd).redirectErrorStream(true);devTools.configure(builder,codexHome.root(),runtimeAliases());
-                builder.command().set(0,builder.environment().get("MC_PYTHON"));
-                linux.configureEnvironment(builder.environment());Process child=builder.start();roomCommand=child;roomCommandRunId=lease.optString("runId");
+                Process child=commandBuilder(cwd).redirectErrorStream(true).start();roomCommand=child;roomCommandRunId=lease.optString("runId");
                 child.getOutputStream().write((obj("command",command).toString()+"\n").getBytes(StandardCharsets.UTF_8));child.getOutputStream().close();
                 Thread worker=new Thread(()->{
                     try{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=child.getInputStream().read(b))!=-1){if(out.size()+n>1024*1024){child.destroy();throw new IOException("Command output exceeded 1 MiB");}out.write(b,0,n);}int code=child.waitFor();reply.complete(obj("exitCode",code,"output",new String(out.toByteArray(),StandardCharsets.UTF_8)),null);}
                     catch(Exception e){child.destroy();try{child.waitFor(3,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}reply.complete(null,e);}finally{if(roomCommand==child&&!child.isAlive()){roomCommand=null;roomCommandRunId="";}if(!io.isShutdown())io.execute(()->{drainAgentConsents();publish();});}
                 },"room-command");worker.setDaemon(true);worker.start();
-                approvalTimer.schedule(()->{if(child.isAlive())child.destroy();},60,TimeUnit.SECONDS);
+                timer.schedule(()->{if(child.isAlive())child.destroy();},60,TimeUnit.SECONDS);
                 return null;
             });return;
         }
@@ -3973,7 +3901,7 @@ public final class Engine {
             documents.requireWorkspaceAvailable();
             if(ToolCatalog.WRITE.contains(tool))return documents.commit(documents.prepare(tool,args));
             if(PhoneToolCatalog.NAMES.contains(tool))return PhoneUseService.execute(context,tool,args);
-            return switch(tool){case "mobile_read"->documents.read(args.getString("path"));case "mobile_list"->documents.list(args.optString("path"));case "mobile_search"->documents.search(args.getString("query"));case "mobile_grep"->documents.grep(args);default->throw new IOException("Unsupported mobile tool");};
+            return look(tool,args);
         });
         if(!read)event("files.changed",obj("roomId",roomId));reply.complete(result,null);
     }
@@ -4248,7 +4176,7 @@ public final class Engine {
         JSONArray messages=owner.optJSONArray("messages");StringBuilder out=new StringBuilder();
         if(messages!=null)for(int i=Math.max(0,run.codexFrom+1);i<messages.length();i++){
             JSONObject m=messages.optJSONObject(i);
-            if(m!=null&&"assistant".equals(m.optString("role"))&&m.optString("agent").isBlank()){
+            if(m!=null&&"assistant".equals(m.optString("role"))&&AgentGroup.codex(m)){
                 out.append(m.optString("text")).append('\n');if(out.length()>4000)out.delete(0,out.length()-4000);
             }
         }
@@ -4277,7 +4205,7 @@ public final class Engine {
      * event can launch its replacement. Don't cancel work after tool activity. */
     private void checkRunningQuotaHandoff(){
         GroupRun run=group;if(run==null||run.plan.exhausted()||!run.quotaEnabled||run.delegationUsed||run.pendingHandoff!=null||run.initialDispatch)return;
-        JSONObject owner=session(run.local);if(!quotaScopeValid(run,owner)||pendingApproval!=null||owner.optBoolean("approvalPending"))return;
+        JSONObject owner=session(run.local);if(!quotaScopeValid(run,owner)||turns.approvals.waiting(run.local))return;
         if(run.codexRunning&&!run.codexSideEffectsPossible){
             String id=runningTurns.getOrDefault(run.local,"");
             QuotaDelegation.Peer next=chooseHandoff(run,owner,AgentGroup.CODEX,false,Set.of());
@@ -4325,7 +4253,7 @@ public final class Engine {
                 StringBuilder reply = new StringBuilder();
                 for (int i = Math.max(0, run.codexFrom + 1); i < messages.length(); i++) {
                     JSONObject m = messages.getJSONObject(i);
-                    if ("assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) {
+                    if ("assistant".equals(m.optString("role")) && AgentGroup.codex(m)) {
                         reply.append(m.optString("text")).append('\n');
                         if(m.optString("kind").isBlank())run.plan.answer("codex",m.optString("text"),m.optString("id"));
                     }
@@ -4461,11 +4389,11 @@ public final class Engine {
         JSONObject last = messages == null || messages.length() == 0 ? null : messages.optJSONObject(messages.length() - 1);
         return last == null ? "" : last.optString("id");
     }
-    private void agentRequest(String action, JSONObject args, Reply reply) throws Exception {
+    void agentRequest(String action, JSONObject args, Reply reply) throws Exception {
         if (testAgentTransport != null) testAgentTransport.handle(action, args, reply);
         else agentBridge().handle(action, args, reply);
     }
-    private void stopAgent(String runId) {
+    void stopAgent(String runId) {
         if (testAgentTransport != null) testAgentTransport.handle("agents.stop", obj("runId", runId), (r, e) -> {});
         else if (agentBridge != null) agentBridge.stop(runId);
     }
@@ -4524,6 +4452,7 @@ public final class Engine {
         messages.put(turn.message); return true;
     }
     private void agentRunEvent(JSONObject data) {
+        if (turns.event(data)) return;
         GroupRun run = group;
         AgentTurn turn = run == null ? null : run.active.get(data.optString("runId"));
         if (turn == null || run.cancelled) return;
@@ -4572,7 +4501,7 @@ public final class Engine {
         roomLeases.remove(turn.runId); run.active.remove(turn.runId);
         if (run.writer.equals(turn.runId)) run.writer = "";
         if (roomCommand != null && turn.runId.equals(roomCommandRunId)) roomCommand.destroy();
-        if (activeAgentConsent != null && activeAgentConsent.turn == turn && agentApproval != null) agentApproval.decision.complete(false);
+        turns.approvals.cancel(turn.runId);
         updateGroupCurrent(run); drainAgentConsents();
     }
     private void finishGroup(GroupRun run) {
@@ -4647,7 +4576,7 @@ public final class Engine {
         request.reply.complete(obj("allow", grant), null);
     }
     private void drainAgentConsents() {
-        if (pendingApproval != null && !pendingApproval.decision.isDone()) return;
+        if (activeAgentConsent != null) return;
         Iterator<AgentConsent> it = agentConsents.iterator();
         while (it.hasNext()) {
             AgentConsent request = it.next();
@@ -4660,24 +4589,12 @@ public final class Engine {
                 grantConsent(request, true); continue;
             }
             String detail = request.params.optString("detail");
-            Approval approval = new Approval(AgentGroup.name(request.turn.id) + " · " + request.params.optString("title"),
-                detail.length() > 12000 ? detail.substring(0, 12000) + "\n…" : detail);
-            pendingApproval = approval; agentApproval = approval; activeAgentConsent = request; request.turn.setStatus("approval");
-            try { JSONObject owner = session(request.group.local); if (owner != null) owner.put("approvalPending", true); } catch (Exception ignored) {}
-            ScheduledFuture<?> timeout = approvalTimer.schedule(() -> approval.decision.complete(false), 3, TimeUnit.MINUTES);
-            approval.decision.whenCompleteAsync((approved, error) -> {
-                timeout.cancel(false);
-                if (pendingApproval == approval) pendingApproval = null;
-                if (agentApproval == approval) { agentApproval = null; activeAgentConsent = null; }
-                try { JSONObject owner = session(request.group.local); if (owner != null) owner.put("approvalPending", false); } catch (Exception ignored) {}
-                grantConsent(request, error == null && Boolean.TRUE.equals(approved));
-                drainAgentConsents(); persist(); publish();
-            }, io);
-            Ui current = ui;
-            taskNotification("approval", t("Approval required"), approval.title, request.group.local, approval.id);
-            if (current != null) current.approval(approval);
-            for (Ui observer : observers) if (observer != current) observer.approval(approval);
-            if (current == null && observers.isEmpty()) approval.decision.complete(false);
+            JSONObject step = ToolSteps.tool(request.params.optString("title"), parse(detail));
+            activeAgentConsent = request; request.turn.setStatus("approval");
+            String id = turns.approvals.add(obj("threadId", request.group.local, "agent", request.turn.id, "kind", step.optString("kind").equals("command") ? "command" : "tool",
+                "title", step.optString("title"), "command", step.optString("kind").equals("command") ? step.optString("title") : "", "detail", detail.length() > 12000 ? detail.substring(0, 12000) + "\n…" : detail),
+                request.turn.runId, "", decision -> { activeAgentConsent = null; grantConsent(request, decision.allowed()); later(() -> { drainAgentConsents(); persist(); publish(); }); });
+            taskNotification("approval", t("Approval required"), AgentGroup.name(request.turn.id) + " · " + step.optString("title"), request.group.local, id);
             persist(); publish(); return;
         }
     }
@@ -4697,11 +4614,7 @@ public final class Engine {
             linux.configureEnvironment(builder.environment());
         }
         builder.redirectErrorStream(true);
-        File helper = new File(context.getFilesDir(), "terminal_io.py");
-        try (InputStream in = context.getAssets().open("rooms/terminal_io.py")) {
-            Files.copy(in, helper.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
-        devTools.attachTerminal(builder, helper);
+        devTools.attachTerminal(builder, script("terminal_io.py"));
         context.startForegroundService(new Intent(context, EngineService.class));
         try { return terminal.start(builder); }
         catch (Exception error) { stopServiceIfIdle(); throw error; }

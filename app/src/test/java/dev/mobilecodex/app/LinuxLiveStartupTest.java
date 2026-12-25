@@ -90,7 +90,7 @@ public class LinuxLiveStartupTest {
         try { call("runtime.stop", obj()); }
         finally {
             engine.io.shutdownNow();
-            ((ScheduledExecutorService) field(Engine.class, "approvalTimer").get(engine)).shutdownNow();
+            ((ScheduledExecutorService) field(Engine.class, "timer").get(engine)).shutdownNow();
             ((LinuxRuntime) field(Engine.class, "linux").get(engine)).close();
         }
     }

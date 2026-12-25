@@ -36,7 +36,7 @@ public class AgentEngineTest {
         reload.setAccessible(true);reload.invoke(engine);
         JSONObject view=call("chat.agents.set",obj("agents",array(obj("id","claude","mode","chat"),obj("id","gemini","mode","read"))));
         assertTrue(view.getBoolean("fullTeamAccess"));
-        assertEquals("danger-full-access",view.getString("permissions"));
+        assertEquals("danger-full-access",value("permissionMode"));
         assertEquals("allow-all",view.getString("approvalMode"));
         for(int i=0;i<2;i++){
             assertEquals("write",view.getJSONArray("agents").getJSONObject(i).getString("mode"));
@@ -44,7 +44,7 @@ public class AgentEngineTest {
         }
         view=call("team.access.set",obj("enabled",false));
         assertFalse(view.getBoolean("fullTeamAccess"));
-        assertEquals("workspace-write",view.getString("permissions"));
+        assertEquals("workspace-write",value("permissionMode"));
         assertEquals("ask",view.getString("approvalMode"));
         assertEquals("chat",view.getJSONArray("agents").getJSONObject(0).getString("mode"));
         assertEquals("read",view.getJSONArray("agents").getJSONObject(1).getString("mode"));
@@ -62,7 +62,7 @@ public class AgentEngineTest {
         fails(()->call("team.access.set",obj("enabled",false)));
     }
     @After public void teardown() throws Exception {
-        engine.io.shutdownNow();Field f=Engine.class.getDeclaredField("approvalTimer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
+        engine.io.shutdownNow();Field f=Engine.class.getDeclaredField("timer");f.setAccessible(true);((ScheduledExecutorService)f.get(engine)).shutdownNow();
         new File(context.getFilesDir(),"sessions.json").delete();
     }
     JSONObject host(String method,JSONObject args)throws Exception{
@@ -72,6 +72,7 @@ public class AgentEngineTest {
     JSONObject call(String action,JSONObject args)throws Exception{CompletableFuture<JSONObject> f=new CompletableFuture<>();engine.handle(action,args,(r,e)->{if(e==null)f.complete(r);else f.completeExceptionally(e);});return f.get(5,TimeUnit.SECONDS);}
     void fails(Callable<?> action)throws Exception{try{action.call();fail("Operation should fail closed");}catch(ExecutionException expected){assertNotNull(expected.getCause());}}
     void field(String name,Object value)throws Exception{Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);f.set(engine,value);}
+    Object value(String name)throws Exception{Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);return f.get(engine);}
     @SuppressWarnings("unchecked") Map<String,JSONObject> leases()throws Exception{Field f=Engine.class.getDeclaredField("roomLeases");f.setAccessible(true);return (Map<String,JSONObject>)f.get(engine);}
     void notify(String method,JSONObject params)throws Exception{
         Method m=Engine.class.getDeclaredMethod("onNotification",String.class,JSONObject.class);m.setAccessible(true);
@@ -91,7 +92,7 @@ public class AgentEngineTest {
     }
     List<JSONObject> turns(){synchronized(calls){List<JSONObject> out=new ArrayList<>();for(JSONObject c:calls)if(c.optString("method").equals("turn/start"))out.add(c.optJSONObject("params"));return out;}}
     JSONObject waitFor(Callable<Boolean> done)throws Exception{for(int i=0;i<200;i++){JSONObject state=call("state",obj());if(done.call())return state;Thread.sleep(25);}fail("Condition was not reached");return null;}
-    static JSONObject agentMessage(JSONObject state,String agent){JSONArray messages=state.optJSONArray("messages");for(int i=messages.length()-1;i>=0;i--)if(agent.equals(messages.optJSONObject(i).optString("agent")))return messages.optJSONObject(i);return null;}
+    static JSONObject agentMessage(JSONObject state,String agent){JSONArray messages=state.optJSONObject("thread").optJSONArray("messages");for(int i=messages.length()-1;i>=0;i--)if(agent.equals(messages.optJSONObject(i).optString("agent")))return messages.optJSONObject(i);return null;}
 
     @Test public void chatAgentHasNoToolsAndCannotEscalateItsLease()throws Exception{
         leases().put("one",obj("runId","one","roomId","one","mode","chat","projectKey",""));
@@ -145,7 +146,7 @@ public class AgentEngineTest {
         assertTrue(input.getJSONObject(0).getString("text").startsWith("[Group chat]"));
         assertTrue(input.getJSONObject(0).getString("text").contains("@claude (Claude)"));
         assertEquals("Hello",input.getJSONObject(1).getString("text"));
-        assertEquals("Hello",sent.getJSONArray("messages").getJSONObject(0).getString("text"));
+        assertEquals("Hello",sent.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         assertTrue(sent.getBoolean("busy"));
         assertEquals("codex",sent.getJSONObject("agentRun").getString("current"));
         assertEquals(0,sent.getJSONObject("agentRun").getJSONArray("queue").length());
@@ -160,7 +161,7 @@ public class AgentEngineTest {
         JSONObject[] last=new JSONObject[1];
         JSONObject done=waitFor(()->{JSONObject s=call("state",obj());JSONObject m=agentMessage(s,"claude");last[0]=s;return m!=null&&"error".equals(m.optString("status"))&&!s.getBoolean("busy");});
         JSONObject claude=agentMessage(done,"claude");
-        assertEquals("Claude",claude.getString("agentName"));
+        assertEquals("claude",claude.getString("agent"));
         assertFalse(claude.optString("error").isBlank());
         assertTrue(done.isNull("agentRun"));
         assertTrue(leases().isEmpty());
@@ -451,10 +452,10 @@ public class AgentEngineTest {
         call("chat.send",obj("text","later original question","model","gpt-test"));
         completeCodex("completed");
         JSONObject original=call("state",obj());String source=original.getString("threadId");int before=calls.size();
-        fails(()->call("chat.fork",obj("id",source,"untilMessageId","missing","expectedThreadId",source,"workspaceKey","")));
-        call("chat.fork",obj("id",source,"untilMessageId","fork-point","expectedThreadId",source,"workspaceKey",""));
+        fails(()->call("chat.fork",obj("id",source,"messageId","missing")));
+        call("chat.fork",obj("id",source,"messageId","fork-point"));
         JSONObject fork=call("state",obj());String branch=fork.getString("threadId");
-        assertNotEquals(source,branch);assertEquals(2,fork.getJSONArray("messages").length());
+        assertNotEquals(source,branch);assertEquals(2,fork.getJSONObject("thread").getJSONArray("messages").length());
         assertEquals(before,calls.size());
         assertEquals(0,fork.getJSONArray("queuedMessages").length());
         assertEquals(0,fork.getJSONArray("invocations").length());
@@ -474,7 +475,7 @@ public class AgentEngineTest {
         assertTrue(input.contains("first original answer"));assertTrue(input.contains("new fork question"));
         assertFalse(input.contains("later original question"));
         notify("turn/completed",obj("threadId","remote-fork","turn",obj("id","fork-turn","status","completed")));
-        call("chat.resume",obj("id",source));assertEquals(3,call("state",obj()).getJSONArray("messages").length());
+        call("chat.resume",obj("id",source));assertEquals(3,call("state",obj()).getJSONObject("thread").getJSONArray("messages").length());
     }
 
 
@@ -515,7 +516,7 @@ public class AgentEngineTest {
         agentEvent("claude","final",obj("text","first answer","sessionId","native-persisted"));
         call("chat.agents.set",obj("agents",array(obj("id","claude","approvalMode","auto-review"))));
         String local=call("state",obj()).getString("threadId");
-        engine.io.shutdownNow();Field timer=Engine.class.getDeclaredField("approvalTimer");timer.setAccessible(true);
+        engine.io.shutdownNow();Field timer=Engine.class.getDeclaredField("timer");timer.setAccessible(true);
         ((ScheduledExecutorService)timer.get(engine)).shutdownNow();
         engine=new Engine(context);field("account",obj("type","chatgpt"));codex();fakeAgents();
         call("chat.resume",obj("id",local));
@@ -530,7 +531,7 @@ public class AgentEngineTest {
     @Test public void streamsAppearInArrivalOrderAndNextRoundIncludesAllPeers()throws Exception{
         beginGroup("first question");
         assertEquals(2,launches().size());
-        assertEquals(1,call("state",obj()).getJSONArray("messages").length());
+        assertEquals(1,call("state",obj()).getJSONObject("thread").getJSONArray("messages").length());
         assertTrue(launch("claude").getString("prompt").contains("first question"));
         assertTrue(launch("gemini").getString("prompt").contains("first question"));
         assertFalse(launch("claude").getString("prompt").contains("[[icon:"));
@@ -540,7 +541,7 @@ public class AgentEngineTest {
         agentEvent("claude","final",obj("text","Claude answers later","sessionId","claude-native"));
         completeCodex("completed");
         agentEvent("gemini","final",obj("text","Gemini goes first","sessionId","gemini-native"));
-        JSONObject done=call("state",obj());JSONArray messages=done.getJSONArray("messages");
+        JSONObject done=call("state",obj());JSONArray messages=((JSONArray)value("sessions")).getJSONObject(0).getJSONArray("messages");
         assertEquals("gemini",messages.getJSONObject(1).getString("agent"));
         assertEquals("c1",messages.getJSONObject(2).getString("id"));
         assertEquals("claude",messages.getJSONObject(3).getString("agent"));
@@ -716,15 +717,10 @@ public class AgentEngineTest {
     }
     @Test public void manualApprovalIsDisplayedAndCanBeDeniedAndUnsupportedModesAreRejected()throws Exception{
         beginGroup("@claude @gemini task");writeLease("claude","ask");writeLease("gemini","auto-review");
-        final List<Engine.Approval> prompts=new ArrayList<>();
-        Engine.Ui observer=new Engine.Ui(){
-            public void event(String name,JSONObject data){}
-            public void approval(Engine.Approval approval){prompts.add(approval);}
-        };
-        engine.attach(observer);
         CompletableFuture<JSONObject> manual=requestHost("approve",consent("claude"));
-        assertEquals(1,prompts.size());assertFalse(manual.isDone());
-        prompts.get(0).decision.complete(false);
+        JSONArray prompts=call("state",obj()).getJSONArray("approvals");
+        assertEquals(1,prompts.length());assertFalse(manual.isDone());
+        call("approval.respond",obj("id",prompts.getJSONObject(0).getString("id"),"decision","deny"));
         assertFalse(manual.get(2,TimeUnit.SECONDS).getBoolean("allow"));
         // AGY cannot choose auto-review through the public settings boundary.
         call("chat.stop",obj());
@@ -750,7 +746,7 @@ public class AgentEngineTest {
         assertEquals(0,turns().size());
         agentEvent("gemini","final",obj("text","@codex continue","sessionId","g"));
         assertEquals(1,launches().size());assertEquals(0,turns().size());
-        JSONArray messages=call("state",obj()).getJSONArray("messages");
+        JSONArray messages=((JSONArray)value("sessions")).getJSONObject(0).getJSONArray("messages");
         boolean recorded=false;for(int i=0;i<messages.length();i++)if("quotaDelegation".equals(messages.getJSONObject(i).optString("kind")))recorded=true;
         assertTrue(recorded);
     }

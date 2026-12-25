@@ -124,16 +124,18 @@ final class AgentGroup {
         return ordered;
     }
 
+    /** Codex's answers name it only since every answer carries its agent. */
+    static boolean codex(JSONObject message) { return message.optString("agent").isBlank() || CODEX.equals(message.optString("agent")); }
     static String speaker(JSONObject message) {
         if ("user".equals(message.optString("role"))) return "User";
         String agent = message.optString("agent");
-        return agent.isBlank() ? "@codex ("+message.optString("agentName","Codex")+")" : "@" + agent + " (" + message.optString("agentName", name(agent)) + ")";
+        return codex(message) ? "@codex ("+message.optString("agentName","Codex")+")" : "@" + agent + " (" + message.optString("agentName", name(agent)) + ")";
     }
     private static boolean shareable(JSONObject message) {
         if (message == null) return false;
         String role = message.optString("role");
         if (!role.equals("user") && !role.equals("assistant")) return false;
-        if (!message.optString("agent").isBlank() && !"complete".equals(message.optString("status"))) return false;
+        if (!codex(message) && !"complete".equals(message.optString("status"))) return false;
         return !message.optString("text").isBlank() || message.optJSONArray("attachments") != null;
     }
     static JSONArray latestUserAttachments(JSONArray messages) {
@@ -184,7 +186,7 @@ final class AgentGroup {
         Set<String> known = new HashSet<>(skip);
         if (!session.optString("codexCursorId").isBlank()) for (int i = from; i < upTo; i++) {
             JSONObject m = messages.optJSONObject(i);
-            if (m != null && "assistant".equals(m.optString("role")) && m.optString("agent").isBlank()) known.add(m.optString("id"));
+            if (m != null && "assistant".equals(m.optString("role")) && codex(m)) known.add(m.optString("id"));
         }
         String body = transcript(messages, from, upTo, known, MAX_CONTEXT);
         StringBuilder out = new StringBuilder("[Group chat] Also here: ").append(roster(session, CODEX))

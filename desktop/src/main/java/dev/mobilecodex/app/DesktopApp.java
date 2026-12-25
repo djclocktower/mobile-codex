@@ -44,7 +44,6 @@ final class DesktopApp implements Engine.Ui {
         @Override public void broadcast(String name, JSONObject data) { }
         @Override public void send(String page, String name, JSONObject data) { }
     };
-    private final Map<String, Engine.Approval> approvals = new ConcurrentHashMap<>();
     private final Map<String, Download> downloads = new ConcurrentHashMap<>();
 
     DesktopApp(DesktopContext context, String version) {
@@ -53,18 +52,15 @@ final class DesktopApp implements Engine.Ui {
         // user, so a new installation starts with approvals instead of unrestricted access.
         android.content.SharedPreferences settings = context.getSharedPreferences("settings", 0);
         if (!settings.contains("fullTeamAccess")) settings.edit().putBoolean("fullTeamAccess", false).commit();
-        engine = new Engine(context);
+        engine = new Engine(context, "pc", version);
         context.onBroadcast(this::taskNotification);
     }
     Engine engine() { return engine; }
     void attach(Pages value) { pages = value; }
     JSONObject textSize() { return AppTextSize.snapshot(context); }
 
-    /** Every page has closed: nothing can answer an approval, so pending ones are declined. */
-    void pagesClosed() {
-        approvals.values().forEach(approval -> approval.decision.complete(false));
-        engine.detach(this);
-    }
+    /** Every page has closed. What waits for an answer goes on waiting: it is in the snapshot of the next page. */
+    void pagesClosed() { engine.detach(this); }
     void shutdown() { engine.stop(); }
 
     @Override public void event(String name, JSONObject data) {
@@ -73,15 +69,6 @@ final class DesktopApp implements Engine.Ui {
         if ("state".equals(name)) context.getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).apply();
         pages.broadcast(name, data);
     }
-    @Override public void approval(Engine.Approval approval) {
-        if (approval.decision.isDone() || approvals.putIfAbsent(approval.id, approval) != null) return;
-        pages.broadcast("desktop.approval", approvalView(approval));
-        approval.decision.whenComplete((result, error) -> {
-            approvals.remove(approval.id);
-            pages.broadcast("desktop.approval.closed", obj("id", approval.id));
-        });
-    }
-    private static JSONObject approvalView(Engine.Approval approval) { return obj("id", approval.id, "title", approval.title, "message", approval.message); }
     private void taskNotification(Intent intent) {
         if (!CodexNotificationReceiver.ACTION.equals(intent.getAction())) return;
         if (!context.getSharedPreferences("notifications", 0).getBoolean("enabled", true)) return;
@@ -108,13 +95,7 @@ final class DesktopApp implements Engine.Ui {
                 case "desktop.ready" -> {
                     engine.attach(this); engine.restoreAccount();
                     pages.send(page, "viewport", obj("keyboardVisible", false));
-                    for (Engine.Approval approval : approvals.values()) if (!approval.decision.isDone()) pages.send(page, "desktop.approval", approvalView(approval));
                     respond(page, id, obj("version", version, "home", System.getProperty("user.home")), null);
-                }
-                case "desktop.approval" -> {
-                    Engine.Approval approval = approvals.get(args.getString("id"));
-                    if (approval != null) approval.decision.complete(args.optBoolean("approved"));
-                    respond(page, id, obj("ok", true), null);
                 }
                 case "desktop.browse" -> respond(page, id, browse(args.optString("path")), null);
                 case "desktop.draft" -> respond(page, id, obj("draftKey", engine.io.submit(engine::currentDraft).get()), null);
@@ -202,8 +183,20 @@ final class DesktopApp implements Engine.Ui {
                         throw new IllegalArgumentException(t("Only an official provider sign-in address can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
-                case "files.pick" -> {
+                case "project.pick" -> {
                     // The page's folder picker supplies the path; an empty one means it was dismissed.
+                    if (args.optString("path").isEmpty()) respond(page, id, obj("cancelled", true), null); else open(page, id, tree(args.getString("path")));
+                }
+                case "project.create" -> {
+                    String name = args.getString("name").strip(); dev.mobilecodex.app.core.WorkspacePath.checkName(name);
+                    File documents = new File(System.getProperty("user.home"), "Documents");
+                    File parent = !args.optString("parent").isEmpty() ? new File(args.getString("parent")) : new File(documents.isDirectory() ? documents : documents.getParentFile(), "Ensemble");
+                    File folder = new File(parent, name);
+                    if (folder.exists()) throw new IOException("There already is a folder with this name in " + parent + ". Choose another name, or open that folder.");
+                    Files.createDirectories(folder.toPath());
+                    open(page, id, tree(folder.getPath()));
+                }
+                case "files.pick" -> {
                     String path = args.optString("path"), projectKey = args.optString("projectKey", "");
                     if (path.isEmpty()) { respond(page, id, obj("cancelled", true), null); return; }
                     Uri tree = tree(path);
@@ -234,6 +227,13 @@ final class DesktopApp implements Engine.Ui {
         }
     }
 
+    private void open(String page, String id, Uri tree) {
+        context.getContentResolver().takePersistableUriPermission(tree, 0);
+        engine.io.execute(() -> {
+            try { respond(page, id, engine.openFolder(tree), null); }
+            catch (Exception e) { respond(page, id, null, e); }
+        });
+    }
     private JSONObject notifications() {
         return obj("enabled", context.getSharedPreferences("notifications", 0).getBoolean("enabled", true), "vibration", false, "permission", true);
     }
@@ -290,6 +290,6 @@ final class DesktopApp implements Engine.Ui {
         String safe = name == null || name.isBlank() ? "attachment" : new File(name.replace('\\', '/')).getName();
         return engine.io.submit(() -> engine.attachments.store(body, safe, mime == null || mime.isBlank() ? "application/octet-stream" : mime)).get();
     }
-    InputStream image(String id) throws IOException { return engine.images.open(id); }
-    String imageMime(String id) throws IOException { return engine.images.mime(id); }
+    InputStream image(String id) throws Exception { return engine.images.open(engine.picture(id)); }
+    String imageMime(String id) throws Exception { return engine.images.mime(engine.picture(id)); }
 }

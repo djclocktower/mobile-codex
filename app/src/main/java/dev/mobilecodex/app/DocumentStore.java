@@ -70,6 +70,7 @@ public final class DocumentStore {
         try { activate(projects.selected()); } catch (Exception ignored) { tree = null; }
     }
     public synchronized JSONObject select(Uri uri) throws Exception { return select(uri, ""); }
+    String folderName(Uri uri) throws IOException { return query(documentUri(uri)).name; }
     /** Registers a new project or reconnects the stable project key to a replacement SAF URI. */
     public synchronized JSONObject select(Uri uri, String projectKey) throws Exception {
         if (!"content".equals(uri.getScheme()) || !DocumentsContract.isTreeUri(uri))
@@ -123,6 +124,19 @@ public final class DocumentStore {
         tree = null; label = projects.displayName(projects.selectedKey());
         return workspace();
     }
+    /** Makes a project with an empty folder of its own, inside the app's storage. */
+    synchronized void newProject(String name) throws IOException {
+        String clean = name.trim(), folder = clean.replaceAll("[^\\p{L}\\p{N}._ -]", "-").replaceFirst("^[. ]+", "");
+        if (clean.isEmpty() || clean.length() > 100) throw new IOException(t("Give the project a name of up to 100 characters."));
+        if (folder.isBlank()) folder = "Project";
+        File parent = new File(context.getFilesDir(), "projects"); String free = folder;
+        for (int i = 2; new File(parent, free).exists(); i++) free = folder + " " + i;
+        if (!new File(parent, free).mkdirs()) throw new IOException(t("Could not create the project's folder."));
+        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
+        staged.put(OWN + free, clean, "own_" + UUID.randomUUID());
+        commitProjects(staged);
+        tree = null; label = clean;
+    }
     public synchronized JSONObject mergeProjects(String sourceKey, String targetKey) throws IOException {
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
         String projectId = staged.merge(sourceKey, targetKey);
@@ -175,6 +189,7 @@ public final class DocumentStore {
         if (project == null) return true;
         if (project.uri.isBlank()) return false;
         try {
+            if (own(project)) return ownRoot(project).isDirectory();
             Uri uri = Uri.parse(project.uri);
             for (android.content.UriPermission permission : context.getContentResolver().getPersistedUriPermissions())
                 if (permission.isReadPermission() && permission.getUri().equals(uri)) return true;
@@ -182,7 +197,7 @@ public final class DocumentStore {
         return false;
     }
     private void activate(ProjectRegistry.Project project) throws Exception {
-        if (project == null || !available(project)) return;
+        if (own(project) || !available(project)) return;
         Uri uri = Uri.parse(project.uri); Node selected = query(documentUri(uri));
         if (!selected.directory()) throw new IOException(t("Not a folder."));
         tree = uri; label = project.name;
@@ -193,7 +208,7 @@ public final class DocumentStore {
             "hasLocalFolder", true, "available", generalAvailable(), "defaultWorkspace", true);
         return obj("selected", true, "name", projects.displayName(project.key),
             "key", project == null ? "" : project.key, "projectId", project == null ? "" : projects.projectId(project.key),
-            "hasLocalFolder", project != null && !project.uri.isBlank(), "available", project == null || (tree != null && available(project)));
+            "hasLocalFolder", project != null && !project.uri.isBlank(), "available", (own(project) || tree != null) && available(project));
     }
     public synchronized String key() { return projects.selectedKey(); }
     public synchronized void requireWorkspaceAvailable() throws IOException {
@@ -206,7 +221,7 @@ public final class DocumentStore {
         }
         if (project != null) {
             try {
-                if (tree == null || !available(project) || !query(documentUri(tree)).directory())
+                if (own(project) ? !available(project) : tree == null || !available(project) || !query(documentUri(tree)).directory())
                     throw new IOException(t("Cannot open the work folder."));
             } catch (Exception e) {
                 tree = null;
@@ -216,7 +231,7 @@ public final class DocumentStore {
     }
     /** Makes a project-relative mention reachable by Codex, copying SAF-only files into app storage. */
     synchronized JSONObject mention(String path, AttachmentStore attachments) throws Exception {
-        if (generalSelected()) {
+        if (ownSelected()) {
             File value = local(path);
             if (!value.isFile()) throw new IOException(value.isDirectory() ? t("Folders cannot be attached to conversations.") : t("Cannot read the file."));
             return obj("name", value.getName(), "path", value.getAbsolutePath());
@@ -237,7 +252,7 @@ public final class DocumentStore {
         }
     }
     synchronized JSONObject image(String path, ImageStore images) throws Exception {
-        if (generalSelected()) {
+        if (ownSelected()) {
             File value = local(path);
             if (!value.isFile()) throw new IOException(t("Choose an image file."));
             try (InputStream in = new FileInputStream(value)) { return images.store(in, value.getName()); }
@@ -252,11 +267,18 @@ public final class DocumentStore {
     /** Primary-storage document trees have a documented volume:relative-path ID. */
     public synchronized File directDirectory() {
         if (!workspace().optBoolean("available")) return null;
-        if (projects.selected() == null) {
-            try { return safeGeneralRoot(); }
+        if (ownSelected()) {
+            try { return ownRoot(projects.selected()); }
             catch (IOException ignored) { return null; }
         }
         return directTreeDirectory(tree);
+    }
+    /** The folder of any project, or null when the device does not open it directly. */
+    synchronized File directory(String key) {
+        ProjectRegistry.Project project = projects.get(key);
+        if (project == null ? !key.isBlank() : !available(project)) return null;
+        try { return own(project) ? ownRoot(project) : directTreeDirectory(Uri.parse(project.uri)); }
+        catch (IOException unsafe) { return null; }
     }
 
     /** Only registered and currently available project trees get a Linux filesystem path. */
@@ -269,7 +291,7 @@ public final class DocumentStore {
             for (int j = 0; j < bindings.length(); j++) {
                 JSONObject binding = bindings.optJSONObject(j);
                 if (!binding.optBoolean("available")) continue;
-                File dir = directTreeDirectory(Uri.parse(binding.optString("uri")));
+                File dir = directory(binding.optString("key"));
                 if (dir != null) dirs.add(dir);
             }
         }
@@ -303,7 +325,15 @@ public final class DocumentStore {
         if (tree == null) throw new IOException(t("Choose a work folder first."));
     }
 
-    private boolean generalSelected() { return projects.selected() == null; }
+    /** The app keeps the files of chats without a project and of projects that were created in it. Everything else is a folder the user gave access to. */
+    private static final String OWN = "app:";
+    private static boolean own(ProjectRegistry.Project project) { return project == null || project.uri.startsWith(OWN); }
+    private boolean ownSelected() { return own(projects.selected()); }
+    private File ownRoot(ProjectRegistry.Project project) throws IOException {
+        if (project == null) return safeGeneralRoot();
+        String folder = project.uri.substring(OWN.length()); WorkspacePath.checkName(folder);
+        return new File(context.getFilesDir().getCanonicalFile(), "projects/" + folder);
+    }
     private boolean generalAvailable() {
         try { return generalRoot.isDirectory() && generalRoot.canRead() && safeGeneralRoot().isDirectory(); }
         catch (IOException ignored) { return false; }
@@ -318,7 +348,7 @@ public final class DocumentStore {
     }
     private File local(String path) throws IOException {
         List<String> segments = WorkspacePath.segments(path);
-        File root = safeGeneralRoot();
+        File root = ownRoot(projects.selected());
         File unresolved = root;
         for (String segment : segments) {
             unresolved = new File(unresolved, segment);
@@ -393,11 +423,12 @@ public final class DocumentStore {
         }
         return n;
     }
-    private boolean exists(String path) throws IOException {
+    boolean exists(String path) throws IOException {
+        if (ownSelected()) return localExists(path);
         try { resolve(path); return true; } catch (FileNotFoundException e) { return false; }
     }
     public synchronized JSONObject list(String path) throws IOException {
-        if (generalSelected()) {
+        if (ownSelected()) {
             JSONArray entries = new JSONArray();
             File parent = local(path);
             for (File value : localChildren(parent)) {
@@ -414,7 +445,7 @@ public final class DocumentStore {
     }
     public synchronized JSONObject search(String text) throws IOException {
         if (text == null || text.isBlank()) throw new IllegalArgumentException(t("Enter a search term."));
-        if (generalSelected()) return searchLocal(text);
+        if (ownSelected()) return searchLocal(text);
         String needle = text.toLowerCase(Locale.ROOT);
         ArrayDeque<String> queue = new ArrayDeque<>();
         queue.add("");
@@ -479,7 +510,7 @@ public final class DocumentStore {
     synchronized InputStream artifact(String path)throws IOException{
         File direct=directDirectory();
         if(direct!=null)dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct,path);
-        if(generalSelected())return new FileInputStream(local(path));
+        if(ownSelected())return new FileInputStream(local(path));
         Node node=resolve(path);
         InputStream in=context.getContentResolver().openInputStream(node.uri);
         if(in==null)throw new FileNotFoundException(path);
@@ -489,7 +520,7 @@ public final class DocumentStore {
         requireWorkspaceAvailable();
         String path = dev.mobilecodex.app.core.LocalFileLink.relative(value,directDirectory());
         boolean directory;
-        if (generalSelected()) {
+        if (ownSelected()) {
             File file=local(path);
             if (!file.isDirectory()&&!file.isFile()) throw new FileNotFoundException(t("File not found."));
             directory=file.isDirectory();
@@ -503,7 +534,7 @@ public final class DocumentStore {
         return obj("path",path,"directory",directory);
     }
     public synchronized JSONObject read(String path) throws IOException {
-        if (generalSelected()) {
+        if (ownSelected()) {
             byte[] data = localBytes(local(path), TEXT_LIMIT);
             return obj("path", path, "content", decode(data), "sha256", WorkspacePath.hash(data));
         }
@@ -562,7 +593,7 @@ public final class DocumentStore {
                 "content", TextEdit.apply(args.getString("path"), now.getString("content"), args.getString("old_string"),
                     args.getString("new_string"), args.optBoolean("replace_all"))));
         }
-        if (generalSelected()) return prepareLocal(operation, args);
+        if (ownSelected()) return prepareLocal(operation, args);
         requireTree();
         String path = args.getString("path");
         WorkspacePath.segments(path);
@@ -619,7 +650,7 @@ public final class DocumentStore {
         return new Mutation(operation, parse(args.toString()), tree.toString(), n == null ? "" : n.id,
             n == null ? 0 : n.modified, before, title, preview);
     }
-    private String localScope() throws IOException { return "local:" + safeGeneralRoot().getPath(); }
+    private String localScope() throws IOException { return "local:" + ownRoot(projects.selected()).getPath(); }
     private boolean localExists(String path) throws IOException { return local(path).exists(); }
     private void requireMutableLocalPath(String path) throws IOException {
         for (String segment : WorkspacePath.segments(path)) if (segment.equals(".git"))
@@ -751,7 +782,7 @@ public final class DocumentStore {
     }
     private JSONObject commitLocal(Mutation m) throws Exception {
         requireWorkspaceAvailable();
-        if (!generalSelected() || !localScope().equals(m.tree)) throw new IOException(t("The work folder changed. Request cancelled."));
+        if (!ownSelected() || !localScope().equals(m.tree)) throw new IOException(t("The work folder changed. Request cancelled."));
         Mutation now = prepareLocal(m.operation, m.args);
         if (!now.documentId.equals(m.documentId) || now.modified != m.modified ||
                 (m.before != null && !Arrays.equals(now.before, m.before)))
@@ -822,7 +853,7 @@ public final class DocumentStore {
         File[] files = backups.listFiles((d, n) -> n.endsWith(".json"));
         if (files == null) return out;
         Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
-        String scope = generalSelected() ? localScope() : tree == null ? "" : tree.toString();
+        String scope = ownSelected() ? localScope() : tree == null ? "" : tree.toString();
         for (File f : files) {
             JSONObject meta = parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
             if (!scope.isEmpty() && meta.optString("tree").equals(scope)) {
@@ -836,7 +867,7 @@ public final class DocumentStore {
         requireWorkspaceAvailable();
         if (!id.matches("[a-f0-9-]{36}")) throw new IOException(t("Invalid recovery item."));
         JSONObject meta = parse(dev.mobilecodex.app.core.Utf8Files.read(new File(backups, id + ".json").toPath()));
-        String scope = generalSelected() ? localScope() : tree == null ? "" : tree.toString();
+        String scope = ownSelected() ? localScope() : tree == null ? "" : tree.toString();
         if (scope.isEmpty() || !scope.equals(meta.optString("tree"))) throw new IOException(t("This recovery item belongs to a different project."));
         return meta;
     }
