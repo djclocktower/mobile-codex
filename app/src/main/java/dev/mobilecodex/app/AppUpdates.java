@@ -4,9 +4,6 @@ import static dev.mobilecodex.app.core.Texts.t;
 import android.content.*;
 import android.content.pm.*;
 import android.os.Build;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import org.json.*;
 import java.io.*;
 import java.net.*;
@@ -26,7 +23,6 @@ final class AppUpdates {
     interface InstallResult { void complete(File apk, Exception error); }
     interface ReleaseSource { JSONArray read(String repository) throws Exception; }
     private static final String OFFICIAL_REPOSITORY="djclocktower/mobile-codex";
-    private static final long AUTO_INTERVAL=TimeUnit.HOURS.toMillis(6);
     private final Context context;
     private final SharedPreferences prefs;
     private final File directory;
@@ -36,7 +32,7 @@ final class AppUpdates {
     private final AtomicBoolean cancelled=new AtomicBoolean();
     private volatile HttpURLConnection connection;
     private JSONObject candidate;
-    private String status="idle", message=t("Official updates are checked when you open the app.");
+    private String status="idle", message=t("Check for updates.");
     private boolean busy, ready;
     private long received, revision;
     AppUpdates(Context context, Consumer<JSONObject> listener) {
@@ -74,47 +70,12 @@ final class AppUpdates {
     synchronized void configure(String repo,boolean prereleases)throws Exception{
         idle();repo=UpdateCatalog.repository(repo);
         if(repo.equals(repository()) && prereleases==prefs.getBoolean("prereleases",true))return;
-        prefs.edit().putString("repository",repo).putBoolean("prereleases",prereleases).remove("downloaded").remove("checkedCandidate").remove("autoCheckAt").remove("autoDownloadAt").apply();candidate=null;ready=false;status="idle";message=t("Distribution settings saved. Check for updates.");changed();
+        prefs.edit().putString("repository",repo).putBoolean("prereleases",prereleases).remove("downloaded").remove("checkedCandidate").apply();candidate=null;ready=false;status="idle";message=t("Distribution settings saved. Check for updates.");changed();
     }
     private synchronized void begin(String phase,String text)throws Exception{idle();cancelled.set(false);busy=true;status=phase;message=text;received=0;changed();}
     private synchronized void failed(Exception error){busy=false;status=cancelled.get()?"cancelled":"error";message=cancelled.get()?t("Update operation cancelled."):error.getMessage()==null?t("Update processing failed. Please try again."):error.getMessage();changed();}
     private void checkCancelled()throws IOException{if(cancelled.get())throw new IOException(t("Cancelled"));}
-    private static boolean due(long now,long last){return last<=0 || now<last || now-last>=AUTO_INTERVAL;}
-    private ConnectivityManager connectivity(){return context.getSystemService(ConnectivityManager.class);}
-    static boolean wifi(NetworkCapabilities c){return c!=null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);}
-    private Network wifiNetwork(){
-        ConnectivityManager cm=connectivity();if(cm==null)return null;
-        Network network=cm.getActiveNetwork();return network!=null && wifi(cm.getNetworkCapabilities(network))?network:null;
-    }
-    private void requireWifi(Network network)throws IOException{
-        if(network==null)return;
-        ConnectivityManager cm=connectivity();
-        if(cm==null || !wifi(cm.getNetworkCapabilities(network)))throw new IOException(t("Reconnect to Wi-Fi to download the update."));
-    }
-    synchronized void checkAutomatically(){
-        if(busy || ready || worker.isShutdown() || !OFFICIAL_REPOSITORY.equals(repository()))return;
-        long now=System.currentTimeMillis();
-        long last=prefs.getLong("autoCheckAt",0);
-        try{
-            // A cellular lookup can surface a release, but may not download its APK.
-            // If Wi-Fi is connected later, reuse the recent candidate.
-            if(!due(now,last)){
-                if(status.equals("available"))startAutomaticDownload(now);
-                return;
-            }
-            prefs.edit().putLong("autoCheckAt",now).apply();
-            check(true);
-        }catch(Exception error){failed(error);}
-    }
-    private boolean startAutomaticDownload(long now)throws Exception{
-        if(busy || ready || candidate==null || !OFFICIAL_REPOSITORY.equals(repository()) || !due(now,prefs.getLong("autoDownloadAt",0)))return false;
-        Network network=wifiNetwork();if(network==null)return false;
-        prefs.edit().putLong("autoDownloadAt",now).apply();
-        download(candidate.getString("sha256"),network);
-        return true;
-    }
-    synchronized void check()throws Exception{check(false);}
-    private synchronized void check(boolean automatic)throws Exception{
+    synchronized void check()throws Exception{
         idle();ready=false;candidate=null;
         begin("checking",t("Checking for a new version…"));
         final String repo=repository();final boolean pre=prefs.getBoolean("prereleases",true);
@@ -133,19 +94,17 @@ final class AppUpdates {
                 else if(UpdateCatalog.compare(found.getString("versionName"),installed().versionName)<=0){status="upToDate";message=t("The installed app is as new as or newer than the public release found.");}
                 else if(apk().isFile() && apk().length()==found.getLong("size")){ready=true;status="ready";message=t("A downloaded APK is available. It will be verified again before installation.");}
                 else{status="available";message=t("A new version is available to download.");}
-                if(automatic && status.equals("available") && startAutomaticDownload(System.currentTimeMillis()))return;
                 changed();
             }
         }catch(Exception error){failed(error);}finally{HttpURLConnection c=connection;if(c!=null)c.disconnect();connection=null;}});
     }
     private void requireCandidate(String sha256)throws IOException{if(candidate==null || !candidate.optString("sha256").equals(sha256))throw new IOException(t("Update information changed. Check again."));}
-    synchronized void download(String sha256)throws Exception{download(sha256,null);}
-    private synchronized void download(String sha256,Network network)throws Exception{
+    synchronized void download(String sha256)throws Exception{
         idle();requireCandidate(sha256);if(candidate==null || UpdateCatalog.compare(candidate.getString("versionName"),installed().versionName)<=0)throw new IOException(t("Check for a new version first."));
         final JSONObject selected=parse(candidate.toString());begin("downloading",t("Downloading update…"));ready=false;
         worker.execute(()->{File partial=new File(directory,UUID.randomUUID()+".part");try{
             directory.mkdirs();long size=selected.getLong("size");if(directory.getUsableSpace()<size+32L*1024*1024)throw new IOException(t("Not enough download space. Free up storage."));
-            HttpURLConnection request=open(selected.getString("url"),network);long announced=request.getContentLengthLong();if(announced>=0 && announced!=size)throw new IOException(t("APK size does not match the release metadata."));
+            HttpURLConnection request=open(selected.getString("url"));long announced=request.getContentLengthLong();if(announced>=0 && announced!=size)throw new IOException(t("APK size does not match the release metadata."));
             long count;long[] last={0};
             try(InputStream input=request.getInputStream();OutputStream output=new FileOutputStream(partial)){
                 count=VerifiedDownload.copy(input,output,size,selected.getString("sha256"),cancelled::get,bytes->{
@@ -153,12 +112,12 @@ final class AppUpdates {
                 });
             }finally{request.disconnect();connection=null;}
             synchronized(this){status="verifying";message=t("Checking APK version and signature…");received=count;changed();}
-            verify(partial,selected);checkCancelled();requireWifi(network);File destination=new File(directory,selected.getString("sha256")+".apk");Files.move(partial.toPath(),destination.toPath(),StandardCopyOption.REPLACE_EXISTING);
+            verify(partial,selected);checkCancelled();File destination=new File(directory,selected.getString("sha256")+".apk");Files.move(partial.toPath(),destination.toPath(),StandardCopyOption.REPLACE_EXISTING);
             prefs.edit().putString("downloaded",selected.toString()).apply();
             synchronized(this){busy=false;ready=true;status="ready";message=t("Verification complete. Tap Install to open Android's confirmation screen.");changed();}
         }catch(Exception error){failed(error);}finally{partial.delete();HttpURLConnection c=connection;if(c!=null)c.disconnect();connection=null;}});
     }
-    synchronized void cancel(){if(busy && !status.equals("installing")){prefs.edit().putLong("autoCheckAt",System.currentTimeMillis()).putLong("autoDownloadAt",System.currentTimeMillis()).apply();cancelled.set(true);HttpURLConnection c=connection;if(c!=null)c.disconnect();message=t("Cancelling…");changed();}}
+    synchronized void cancel(){if(busy && !status.equals("installing")){cancelled.set(true);HttpURLConnection c=connection;if(c!=null)c.disconnect();message=t("Cancelling…");changed();}}
     synchronized void prepareInstall(String sha256,InstallResult result)throws Exception{
         idle();requireCandidate(sha256);if(!ready||candidate==null)throw new IOException(t("Download the APK first."));
         final JSONObject selected=parse(candidate.toString());final File file=apk();begin("verifying",t("Verifying the APK again before installation…"));
@@ -184,13 +143,11 @@ final class AppUpdates {
             byte[] block=new byte[8192];int n;while((n=input.read(block))!=-1){checkCancelled();if(out.size()+n>2*1024*1024)throw new IOException(t("Release response is too large."));out.write(block,0,n);}return out.toByteArray();
         }finally{request.disconnect();connection=null;}
     }
-    private HttpURLConnection open(String raw)throws Exception{return open(raw,null);}
-    private HttpURLConnection open(String raw,Network network)throws Exception{
+    private HttpURLConnection open(String raw)throws Exception{
         URL url=new URL(raw);
         for(int redirect=0;redirect<6;redirect++){
-            checkCancelled();requireWifi(network);validateHost(url);
-            // A Wi-Fi-bound socket never silently moves this APK transfer onto mobile data.
-            HttpURLConnection request=(HttpURLConnection)(network==null?url.openConnection():network.openConnection(url));connection=request;request.setInstanceFollowRedirects(false);request.setConnectTimeout(15000);request.setReadTimeout(30000);request.setRequestProperty("User-Agent","Mobile-Codex-Android-Updater");request.setRequestProperty("Accept",url.getHost().equals("api.github.com")?"application/vnd.github+json":"application/octet-stream");
+            checkCancelled();validateHost(url);
+            HttpURLConnection request=(HttpURLConnection)url.openConnection();connection=request;request.setInstanceFollowRedirects(false);request.setConnectTimeout(15000);request.setReadTimeout(30000);request.setRequestProperty("User-Agent","Mobile-Codex-Android-Updater");request.setRequestProperty("Accept",url.getHost().equals("api.github.com")?"application/vnd.github+json":"application/octet-stream");
             int code=request.getResponseCode();
             if(code>=300&&code<400){String location=request.getHeaderField("Location");request.disconnect();if(location==null)throw new IOException(t("Invalid download redirect response."));url=new URL(url,location);continue;}
             if(code!=200){request.disconnect();throw new IOException(code==403||code==429?t("GitHub rate limit reached or access denied. Wait a while and try again."):code==404?t("Public repository or release asset not found."):t("Update server error (")+code+")");}
