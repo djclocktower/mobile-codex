@@ -203,18 +203,9 @@ final class Teams {
     private static Turns.Turn last(Live live) { Turns.Turn last = null; for (Member member : live.members.values()) last = member.turn; return last; }
     /** One undo for everything the team did, from the start of the run to now. */
     private void settle(Live live) {
-        Set<String> own = new HashSet<>(), others = new HashSet<>(); List<HostCommand> commands = new ArrayList<>(); String run = live.run.id, message = last(live).message.optString("id"); boolean plain = live.run.plain();
-        for (Member member : live.members.values()) { own.addAll(Turns.edited(member.turn)); commands.addAll(member.turn.commands.values()); }
-        for (Member member : live.members.values()) for (Turns.Turn other : member.turn.beside) if (other.member == null || other.member.live != live) others.addAll(Turns.edited(other));
-        others.removeAll(own);
-        live.watch.since.thenAccept(id -> engine.rewind.end(live.key, id, others, commands, checkpoint -> {
-            JSONObject chat = engine.session(live.local); int at = chat == null ? -1 : Handoff.indexOf(list(chat, "messages"), message);
-            JSONObject owner = plain ? at < 0 ? null : list(chat, "messages").optJSONObject(at) : saved(chat, run);
-            if (owner == null || checkpoint == null) return;
-            put(owner, "checkpoint", checkpoint);
-            engine.persist(); engine.publish(); engine.event("files.changed", obj("projectKey", live.key));
-            engine.rewind.refresh(chat);
-        }));
+        List<HostCommand> commands = new ArrayList<>(); String run = live.run.id, message = last(live).message.optString("id");
+        for (Member member : live.members.values()) commands.addAll(member.turn.commands.values());
+        live.watch.since.thenAccept(id -> engine.later(() -> engine.rewind.settle(live.local, id, run, message, commands)));
     }
     /** Writes the run into the chat. As long as only the lead has answered there is no team to show. */
     private void show(Live live) {

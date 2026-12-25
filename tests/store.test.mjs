@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 globalThis.window = {matchMedia: () => null};
 globalThis.localStorage = {getItem: () => null, setItem() {}};
 globalThis.document = {hidden: true, documentElement: {dataset: {}}};
-const {reconcile, patchPart} = await import('../app/src/main/assets/web/app/store.js');
-const {plural, duration, bytes} = await import('../app/src/main/assets/web/app/format.js');
+const {reconcile, patchPart, patchCheckpoint} = await import('../app/src/main/assets/web/app/store.js');
+const {plural, duration, bytes, few} = await import('../app/src/main/assets/web/app/format.js');
 
 const chat = () => [{id: 'a', role: 'user', text: 'Hi'}, {id: 'b', role: 'assistant', parts: [{id: 'p', type: 'text', text: 'He'}]}];
 test('an identical snapshot keeps every object, so nothing is drawn again', () => {
@@ -38,8 +38,15 @@ test('a part that is not known yet is created at the end', () => {
 test('text for a message that is not on screen is ignored', () => {
   const before = chat(); assert.equal(patchPart(before, {id: 'gone', partId: 'p', delta: 'x'}, 'text'), before);
 });
+test('undoing an older turn shows on its message too', () => {
+  const before = [{id: 'a', checkpoint: {id: 'c1', undone: false, files: []}}, {id: 'b', checkpoint: {id: 'c2', undone: false, files: []}}, {id: 'c'}];
+  const next = patchCheckpoint(before, {id: 'c1', undone: true, files: []});
+  assert.equal(next[0].checkpoint.undone, true); assert.equal(next[0].checkpoint.files, before[0].checkpoint.files); assert.equal(next[1], before[1]);
+  assert.equal(patchCheckpoint(before, {id: 'gone', undone: true}), before);
+});
 test('numbers read naturally', () => {
   assert.equal(plural(1, 'file'), '1 file'); assert.equal(plural(3, 'file'), '3 files');
+  assert.equal(few(['a']), 'a'); assert.equal(few(['a', 'b', 'c', 'd']), 'a, b, c and d'); assert.equal(few(['a', 'b', 'c', 'd', 'e']), 'a, b, c and 2 more');
   assert.match(duration(4200), /4/); assert.match(bytes(2048), /2/);
 });
 

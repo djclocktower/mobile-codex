@@ -117,11 +117,24 @@ test('a page can be reloaded and the app restarted at any moment',async()=>{
   await fresh({members:['claude'],access:'ask'});const id=await send('say Before\nrun echo hi\nsay After');const row=await approval();
   app.leave();Object.assign(app,await open(app.entry));let s=await app.state();
   assert.deepEqual(s.approvals.map(a=>a.id),[row.id]);assert.equal(s.thread.id,id);await answer('once');s=await done();assert.match(last(s).text,/After/);
-  await send('say Going\nrun sleep 30');await approval();await send('memory');
+  await send('say Going\nwrite cut.txt 1\nrun sleep 30');await answer('once');await approval();await send('memory');
   await app.close('SIGKILL');app=await launch({data,env});await app.call('chat.open',{id});s=await app.state();
   assert.equal(last(s).status,'interrupted');assert.equal(s.thread.working,false);assert.equal(s.approvals.length,0);assert.deepEqual(s.thread.queued.map(q=>q.text),['memory']);
+  const cut=last(await app.until('the checkpoint of the interrupted turn',x=>last(x).checkpoint)).checkpoint;assert.deepEqual(cut.files.map(f=>f.path),['cut.txt']);await app.call('checkpoint.undo',{id:cut.id,all:true});assert.equal(fs.existsSync(file('cut.txt')),false);
   await app.call('chat.unqueue',{id:s.thread.queued[0].id});await send('memory');s=await done();assert.match(last(s).text,/Before \/ Going \/ memory/,'the conversation goes on where it was');
   assert.ok(s.threads.length>10);
+});
+test('undo leaves alone what the user and another chat did meanwhile, and what has no saved copy',async()=>{
+  const names=['mine.txt','other.txt','own.txt','flag','private.txt'];for(const name of names)fs.rmSync(file(name),{force:true});
+  fs.writeFileSync(file('secret.txt'),'SECRET=1');const old=new Date(Date.now()-60e3);fs.utimesSync(file('secret.txt'),old,old);await sleep(2500);
+  await fresh({members:['claude'],access:'full'});const first=await send(`write own.txt 1\nwrite .gitignore flag\nrun echo 2 >> own.txt\nwait 3\nwait ${file('flag')}\nsay First`);
+  await app.until('the command ran',s=>steps(last(s)).some(p=>p.kind==='command'&&p.state==='done'));await sleep(1500);fs.writeFileSync(file('mine.txt'),'my work');await sleep(1500);
+  await fresh({members:['gemini'],access:'full'});await send('run echo b > other.txt\nsay Second');await done();await sleep(1200);fs.writeFileSync(file('flag'),'');
+  await app.call('chat.open',{id:first});await done();const c=last(await app.until('the checkpoint',s=>last(s).checkpoint)).checkpoint;
+  assert.deepEqual(c.files.map(f=>[f.path,!!f.unsure]).sort(),[['.gitignore',false],['mine.txt',true],['own.txt',false]]);
+  await app.call('checkpoint.undo',{id:c.id});assert.equal(read('mine.txt'),'my work');assert.equal(read('other.txt'),'b\n');assert.equal(read('secret.txt'),'SECRET=1');assert.equal(fs.existsSync(file('own.txt')),false);assert.equal(read('.gitignore'),'secret.txt\n');
+  await app.call('checkpoint.redo',{id:c.id});await app.call('checkpoint.undo',{id:c.id,all:true});assert.equal(fs.existsSync(file('mine.txt')),false);assert.equal(read('other.txt'),'b\n');
+  for(const name of names)fs.rmSync(file(name),{force:true});
 });
 test('pictures reach the agent and the page',async()=>{
   await fresh({members:['claude'],access:'ask'});

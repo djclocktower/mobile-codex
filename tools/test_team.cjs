@@ -141,6 +141,7 @@ test('after a crash the team shows as stopped, and its tasks can be tried again'
   let s=await app.until('a file is there',x=>x.thread&&fs.existsSync(file('half.txt'))&&run(x)?.tasks[0]?.files.length);const id=s.threadId;
   await sleep(11000);await app.close('SIGKILL');app=await launch({data,env});await app.until('connected again',x=>Object.values(x.agents).every(a=>a.state==='connected'));await app.call('chat.open',{id});
   s=await app.state();assert.equal(run(s).status,'stopped');assert.equal(run(s).note,'The app closed while the team was working.');assert.equal(s.thread.working,false);assert.ok(s.thread.messages.every(m=>m.status!=='streaming'));
+  const cut=run(await app.until('the checkpoint of the interrupted team',x=>run(x).checkpoint)).checkpoint;assert.deepEqual(cut.files.map(f=>[f.path,!!f.unsure]),[['half.txt',false]]);
   await app.call('team.retryTask',{runId:run(s).id,taskId:task(s,'Half').id});s=await over('tried again after the restart');
   assert.equal(task(s,'Half').status,'done');assert.equal(read('half.txt'),'2\n');assert.equal(run(s).status,'done');
 });

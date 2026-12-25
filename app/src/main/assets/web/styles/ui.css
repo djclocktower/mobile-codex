@@ -103,6 +103,7 @@ button.chip:hover { background: var(--hover); color: var(--text); } .chip[aria-e
 .dialog:focus-visible, .menu:focus-visible { outline: none; }
 .dialog-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s4) var(--s3) var(--s2) var(--s5); }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: var(--t-lg); }
+.ask-check { display: flex; gap: var(--s2); margin-top: var(--s3); padding-block: var(--s2); overflow-wrap: anywhere; cursor: pointer; } .ask-check input { flex: none; width: 1.125rem; height: 1.125rem; margin: .125rem 0 0; accent-color: var(--text); }
 .dialog-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s2) var(--s5) var(--s5); overscroll-behavior: contain; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5) var(--s4); border-top: 1px solid var(--line); }
 @media (max-width: 640px) {

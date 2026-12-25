@@ -68,10 +68,18 @@ final class Chats {
     private JSONObject thread(JSONObject chat) {
         JSONArray queued = new JSONArray(), waiting = list(chat, "queued"), messages = list(chat, "messages"); List<String> members = members(chat);
         for (int i = 0; i < waiting.length(); i++) { JSONObject row = copy(waiting.optJSONObject(i)); row.remove("createdAt"); queued.put(row); }
-        JSONObject page = page(messages, messages.length()), runs = obj("runs", chat.optJSONArray("runs"));
+        JSONObject page = page(messages, messages.length());
         return obj("id", chat.optString("id"), "title", chat.optString("title"), "projectKey", chat.optString("workspaceKey"), "members", new JSONArray(members), "lead", members.get(0),
             "access", access(chat), "working", engine.working(chat.optString("id")), "messages", page.remove("messages"), "history", page,
-            "runs", runs.isNull("runs") ? new JSONArray() : copy(runs).optJSONArray("runs"), "queued", queued);
+            "runs", runs(chat), "queued", queued);
+    }
+    private JSONArray runs(JSONObject chat) {
+        JSONArray out = new JSONArray(), saved = list(chat, "runs");
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject run = copy(saved.optJSONObject(i)); out.put(run);
+            if (run.optJSONObject("checkpoint") != null) put(run, "checkpoint", engine.rewind.view(run.optJSONObject("checkpoint")));
+        }
+        return out;
     }
     /** The messages before this position, as many as one page holds. */
     private JSONObject page(JSONArray messages, int end) {
@@ -182,7 +190,7 @@ final class Chats {
             case "team.retryTask" -> engine.turns.teams.retryTask(args.getString("runId"), args.getString("taskId"));
             case "approval.respond" -> { engine.turns.approvals.respond(args.getString("id"), args.getString("decision"), args.optJSONObject("answers"), args.optString("note")); engine.publish(); }
             case "checkpoint.diff" -> { engine.rewind.diff(args.getString("id"), args.getString("path"), reply); return true; }
-            case "checkpoint.undo", "checkpoint.redo" -> { engine.rewind.restore(args.getString("id"), action.endsWith("redo"), reply); return true; }
+            case "checkpoint.undo", "checkpoint.redo" -> { engine.rewind.restore(args.getString("id"), action.endsWith("redo"), args.optBoolean("all"), reply); return true; }
             case "project.open" -> { open(args.optString("key")); result = opened(); }
             case "project.create" -> { engine.documents.newProject(args.getString("name")); open(engine.documents.key()); result = opened(); }
             case "project.rename" -> { engine.documents.renameProject(args.getString("key"), args.getString("name")); engine.publish(); result = project(args.getString("key")); }

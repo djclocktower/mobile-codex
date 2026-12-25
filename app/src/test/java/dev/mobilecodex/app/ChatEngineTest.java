@@ -44,6 +44,8 @@ public class ChatEngineTest {
         engine.attach(new Engine.Ui() { @Override public void event(String name, JSONObject data) { events.add(obj("name", name, "data", copy(data))); } });
         idle();
     }
+    /** Once more, now that there is a Git to do it with. */
+    private void recover() throws Exception { engine.io.submit(engine.rewind::recover).get(10, TimeUnit.SECONDS); }
     private void stop() { engine.io.shutdownNow(); engine.timer.shutdownNow(); }
     private void codex() throws Exception {
         set("account", obj("type", "chatgpt"));
@@ -336,10 +338,30 @@ public class ChatEngineTest {
         agent("final", "text", "Done", "sessionId", "n"); until(() -> !message(0).isNull("checkpoint"));
         JSONObject checkpoint = message(0).getJSONObject("checkpoint"); assertEquals(2, checkpoint.getJSONArray("files").length()); assertTrue(checkpoint.getBoolean("canUndo")); assertFalse(checkpoint.has("others"));
         String id = checkpoint.getString("id"); assertTrue(act("checkpoint.diff", obj("id", id, "path", "a.txt")).getString("diff").contains("-one\n+two"));
-        act("checkpoint.undo", obj("id", id)); assertEquals("one\n", read("a.txt")); assertFalse(new File(project, "b.txt").exists()); assertTrue(message(0).getJSONObject("checkpoint").getBoolean("undone"));
+        events.clear(); act("checkpoint.undo", obj("id", id)); assertEquals("one\n", read("a.txt")); assertFalse(new File(project, "b.txt").exists()); assertTrue(message(0).getJSONObject("checkpoint").getBoolean("undone"));
+        JSONObject told = events.stream().filter(row -> row.optString("name").equals("checkpoint.changed")).findFirst().orElseThrow().getJSONObject("data"); assertEquals(thread().getString("id"), told.getString("threadId")); assertTrue(told.getJSONObject("checkpoint").getBoolean("undone"));
         act("checkpoint.redo", obj("id", id)); assertEquals("two\n", read("a.txt")); assertFalse(message(0).getJSONObject("checkpoint").getBoolean("undone"));
         write("a.txt", "mine\n"); assertTrue(refused("checkpoint.undo", obj("id", id)).contains("a.txt")); assertEquals("mine\n", read("a.txt")); until(() -> !message(0).getJSONObject("checkpoint").getBoolean("canUndo"));
         send("More"); launched(2); assertTrue(refused("checkpoint.undo", obj("id", id)).contains("working"));
+    }
+    @Test public void aTurnThatWasCutOffWithTheAppCanStillBeUndone() throws Exception {
+        act("chat.setup", obj("members", array("claude"), "access", "full")); write("a.txt", "0"); String id = send("Change it", "threadId", ""); launched(1);
+        agent("step", "step", obj("id", "s1", "kind", "edit", "title", "a.txt", "path", "a.txt", "state", "running")); write("a.txt", "1"); agent("step", "update", true, "step", obj("id", "s1", "state", "done"));
+        agent("step", "step", obj("id", "s2", "kind", "command", "title", "sleep 60", "state", "running")); call("persist", new Class<?>[0]); stop();
+        Thread.sleep(1500); write("mine.txt", "after the app was gone"); start(); recover(); act("chat.open", obj("id", id)); until(() -> !message(0).isNull("checkpoint"));
+        assertEquals("interrupted", message(0).getString("status")); assertFalse(saved().contains("\"snapshot\""));
+        JSONObject checkpoint = message(0).getJSONObject("checkpoint"); assertEquals(2, checkpoint.getJSONArray("files").length());
+        act("checkpoint.undo", obj("id", checkpoint.getString("id"))); assertEquals("0", read("a.txt")); assertEquals("after the app was gone", read("mine.txt"));
+        stop(); start(); act("chat.open", obj("id", id)); act("checkpoint.redo", obj("id", checkpoint.getString("id"))); assertEquals("a chat's own checkpoints survive every start", "1", read("a.txt"));
+        act("chat.delete", obj("id", id)); File[] stores = new File(context.getFilesDir(), "checkpoints").listFiles(); assertEquals(1, stores.length);
+        until(() -> { String[] kept = new File(stores[0], "skipped").list(); return kept == null || kept.length == 0; });
+    }
+    @Test public void aTeamThatWasCutOffWithTheAppCanStillBeUndone() throws Exception {
+        act("chat.setup", obj("members", array("claude", "gemini"), "lead", "claude", "access", "full")); String id = send("Build it", "threadId", ""); launched(1);
+        tool("team_assign", obj("tasks", array(obj("title", "One", "brief", "Do it", "owner", "gemini"))), "t1").get(5, TimeUnit.SECONDS); launched(2);
+        tool("mobile_create", obj("path", "b.txt", "content", "1"), "w1").get(5, TimeUnit.SECONDS); idle(); call("persist", new Class<?>[0]); stop(); start(); recover(); act("chat.open", obj("id", id));
+        until(() -> !thread().getJSONArray("runs").getJSONObject(0).isNull("checkpoint")); JSONObject checkpoint = thread().getJSONArray("runs").getJSONObject(0).getJSONObject("checkpoint");
+        assertTrue(message(0).isNull("checkpoint")); act("checkpoint.undo", obj("id", checkpoint.getString("id"))); assertFalse(new File(project, "b.txt").exists());
     }
     @Test public void mentionedAndAttachedFilesReachEveryAgent() throws Exception {
         codex(); write("src/my file.js", "x"); write("b.js", "y"); act("chat.setup", obj("members", array("claude")));

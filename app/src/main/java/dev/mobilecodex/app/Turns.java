@@ -41,8 +41,6 @@ final class Turns {
         final Map<String, HostCommand> commands = new HashMap<>();
         /** The files of the patches Codex announced, by item. */
         final Map<String, List<String>> patches = new HashMap<>();
-        /** Others that worked in the same project at the same time. */
-        final Set<Turn> beside = new HashSet<>();
         CompletableFuture<String> snapshot = CompletableFuture.completedFuture("");
         /** Called once when the turn is over. */
         Consumer<Turn> done = turn -> {};
@@ -156,18 +154,24 @@ final class Turns {
         Turn turn = new Turn(UUID.randomUUID().toString(), local, agent, chat.optString("workspaceKey"), engine.access(chat), question, brief, false);
         turn.done = done; turn.member = member; answer(turn, chat);
         for (Iterator<String> names = labels.keys(); names.hasNext();) { String name = names.next(); put(turn.message, name, labels.opt(name)); }
-        for (Turn other : turns.values()) if (other.key.equals(turn.key)) { other.beside.add(turn); turn.beside.add(other); }
         turns.put(turn.id, turn);
         put(chat, "updatedAt", System.currentTimeMillis());
         // The members of a team share one snapshot, from before the first of them started.
         if (member != null) turn.snapshot = member.live.watch.since;
         else if (!turn.access.equals("read")) turn.snapshot = engine.rewind.begin(turn.key);
         engine.persist(); engine.publish();
-        turn.snapshot.thenRun(() -> engine.later(() -> launch(turn)));
+        turn.snapshot.thenAccept(id -> engine.later(() -> {
+            if (turn.ended) return;
+            // Saved before the agent starts: the turn can then be undone even if the app ends in the middle of it.
+            if (!id.isEmpty()) { put(turn.message, "snapshot", id); engine.persist(); }
+            launch(turn);
+        }));
         return turn;
     }
     private static void answer(Turn turn, JSONObject chat) {
+        Object snapshot = turn.message == null ? null : turn.message.opt("snapshot");
         turn.message = obj("id", UUID.randomUUID().toString(), "role", "assistant", "agent", turn.agent, "text", "", "status", "streaming", "error", "", "createdAt", System.currentTimeMillis(), "endedAt", 0);
+        if (snapshot != null) put(turn.message, "snapshot", snapshot);
         turn.activity = new Activity(turn.message);
         list(chat, "messages").put(turn.message);
     }
@@ -401,7 +405,8 @@ final class Turns {
             put(chat, "updatedAt", System.currentTimeMillis());
             if (turn.member == null) {
                 if (!turn.local.equals(engine.threadId) && !status.equals("interrupted")) put(chat, "news", status.equals("error") ? "error" : "unread");
-                settle(turn);
+                List<HostCommand> commands = List.copyOf(turn.commands.values()); String message = turn.message.optString("id");
+                turn.snapshot.thenAccept(id -> engine.later(() -> engine.rewind.settle(turn.local, id, "", message, commands)));
             }
         }
         engine.syncCurrentTurn();
@@ -411,27 +416,6 @@ final class Turns {
         engine.persist(); engine.publish(); engine.stopServiceIfIdle();
     }
     static String conclusion(Turn turn) { return turn.status().equals("error") ? turn.message.optString("error") : name(turn.agent) + " is done."; }
-    /** Notes which files the turn changed, once everything it started has ended. */
-    private void settle(Turn turn) {
-        Set<String> own = edited(turn), others = new HashSet<>();
-        for (Turn other : turn.beside) others.addAll(edited(other));
-        others.removeAll(own);
-        String message = turn.message.optString("id"); List<HostCommand> commands = new ArrayList<>(turn.commands.values());
-        turn.snapshot.thenAccept(id -> engine.rewind.end(turn.key, id, others, commands, checkpoint -> {
-            JSONObject chat = engine.session(turn.local); int at = chat == null ? -1 : Handoff.indexOf(list(chat, "messages"), message);
-            if (at < 0 || checkpoint == null) return;
-            put(list(chat, "messages").optJSONObject(at), "checkpoint", checkpoint);
-            engine.persist(); engine.publish(); engine.event("files.changed", obj("projectKey", turn.key));
-            // This turn may have changed files that an earlier one could still undo.
-            engine.rewind.refresh(chat);
-        }));
-    }
-    static Set<String> edited(Turn turn) {
-        Set<String> paths = new HashSet<>(); JSONArray parts = turn.message.optJSONArray("parts");
-        for (int i = 0; parts != null && i < parts.length(); i++) if (Set.of("edit", "create", "delete").contains(parts.optJSONObject(i).optString("kind"))) paths.add(parts.optJSONObject(i).optString("path"));
-        return paths;
-    }
-
     // ---- What an agent reports ------------------------------------------------------------------
 
     /** An event of Claude or Gemini. False when the run is not one of these turns. */
@@ -765,15 +749,17 @@ final class Turns {
         for (int i = 0; ids != null && i < ids.length(); i++) if (AGENTS.contains(ids.optString(i))) out.add(ids.optString(i));
         return new ArrayList<>(out);
     }
-    /** Closes what was still running when the app ended. */
-    static void recover(JSONObject chat) {
+    /** Closes what was still running when the app ended, which was not long after {@code saved}. */
+    static void recover(JSONObject chat, long saved) {
         JSONArray messages = chat == null ? null : chat.optJSONArray("messages");
         for (int i = 0; messages != null && i < messages.length(); i++) {
             JSONObject message = messages.optJSONObject(i);
             if (message == null) continue;
             if (message.optString("imageStatus").equals("generating")) put(message, "imageStatus", "failed");
             if (!message.optString("status").equals("streaming")) continue;
-            put(message, "status", "interrupted"); new Activity(message).close(false, t("Image generation did not finish. Please try again."));
+            JSONArray parts = list(message, "parts");
+            for (int j = 0; j < parts.length(); j++) if (parts.optJSONObject(j).optString("state").equals("running")) put(parts.optJSONObject(j), "ms", Math.max(1, saved - parts.optJSONObject(j).optLong("at")));
+            put(message, "status", "interrupted"); put(message, "endedAt", Math.max(saved, message.optLong("createdAt"))); new Activity(message).close(false, t("Image generation did not finish. Please try again."));
         }
         if (chat != null) Teams.recover(chat);
     }

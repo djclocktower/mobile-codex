@@ -22,8 +22,8 @@ public final class ToolSteps {
             case "mobile_create" -> obj("kind", "create", "title", path, "path", path);
             case "mobile_mkdir" -> obj("kind", "create", "title", path + "/", "path", path);
             case "mobile_delete" -> obj("kind", "delete", "title", path, "path", path);
-            case "mobile_rename" -> obj("kind", "edit", "title", path + " → " + args.optString("name"), "path", path);
-            case "mobile_move" -> obj("kind", "edit", "title", path + " → " + args.optString("destination") + "/", "path", path);
+            case "mobile_rename" -> obj("kind", "edit", "title", path + " → " + args.optString("name"), "path", path, "to", changes(name, args).get(1));
+            case "mobile_move" -> obj("kind", "edit", "title", path + " → " + args.optString("destination") + "/", "path", path, "to", changes(name, args).get(1));
             case "mobile_phone_action" -> obj("kind", "phone", "title", words(args.optString("action", "Use the phone")));
             case "mobile_phone_screen" -> obj("kind", "phone", "title", "Look at the screen");
             case "mobile_phone_apps" -> obj("kind", "phone", "title", "List the apps");

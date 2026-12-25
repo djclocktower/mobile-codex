@@ -166,7 +166,7 @@ button.step-line:hover { background: var(--hover); color: var(--text); }
 .changed li button { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--row); padding: 0 .5rem; border-radius: var(--r-sm); } .changed li button:hover { background: var(--hover); }
 .changed li .step-path { flex: 1; } .changed.undone li .step-path { color: var(--text-2); }
 .file-status { flex: none; width: 1rem; text-align: center; font: 600 var(--t-xs)/1 var(--mono); color: var(--warn); } .file-status:is(.added, .untracked) { color: var(--ok); } .file-status.deleted { color: var(--bad); }
-.changed-note { padding: var(--s2) var(--s3); border-top: 1px solid var(--line); color: var(--text-2); }
+.changed-note { padding: var(--s2) var(--s3); border-top: 1px solid var(--line); color: var(--text-2); overflow-wrap: anywhere; } .changed-note.only { border-top: 0; }
 .ended { display: flex; gap: var(--s2); margin-top: var(--s3); font-size: var(--t-sm); color: var(--text-2); } .ended > .icon { margin-top: .1875em; }
 .ended p { text-wrap: pretty; } .ended.error p { color: var(--text); } .ended.error > .icon { color: var(--bad); }
 .ended-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }

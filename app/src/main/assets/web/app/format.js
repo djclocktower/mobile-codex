@@ -32,6 +32,8 @@ export function bytes(n) {
   if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
   return (n / 1048576).toFixed(1) + ' MB';
 }
+/** "a.js, b.js and 3 more". */
+export const few = (names, most = 3) => names.length > most + 1 ? `${names.slice(0, most).join(', ')} and ${names.length - most} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '';
 export const basename = path => String(path || '').split(/[\\/]/).filter(Boolean).pop() || '';
 export const dirname = path => { const at = Math.max(String(path || '').lastIndexOf('/'), String(path || '').lastIndexOf('\\')); return at > 0 ? path.slice(0, at) : ''; };
 /** "Claude", "Claude and Codex", "Claude, Codex and Gemini" */

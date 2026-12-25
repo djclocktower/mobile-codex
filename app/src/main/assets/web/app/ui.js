@@ -142,18 +142,19 @@ export function MenuItem({icon, mark, hint, checked, danger, children, ...rest})
 export const MenuLabel = ({children}) => html`<div class="menu-label">${children}</div>`;
 export const MenuSep = () => html`<div class="menu-sep" role="separator"/>`;
 
-/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed. */
+/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed, and with `check: 'Also …'` to `{checked}`. */
 let openAsk = null;
 export const ask = options => new Promise(resolve => openAsk ? openAsk({...options, resolve}) : resolve(null));
 export function AskHost() {
-  const [request, setRequest] = useState(null), [value, setValue] = useState('');
-  useEffect(() => { openAsk = next => { setValue(next.value || ''); setRequest(next); }; return () => { openAsk = null; }; }, []);
+  const [request, setRequest] = useState(null), [value, setValue] = useState(''), [checked, setChecked] = useState(false);
+  useEffect(() => { openAsk = next => { setValue(next.value || ''); setChecked(false); setRequest(next); }; return () => { openAsk = null; }; }, []);
   if (!request) return null;
   const done = result => { setRequest(null); request.resolve(result); };
   const input = request.input != null, ok = !input || value.trim();
   return html`<${Dialog} title=${request.title} width="24rem" onClose=${() => done(null)} foot=${html`<${Button} kind="ghost" onClick=${() => done(null)}>Cancel<//>
-      <${Button} kind=${request.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => done(input ? value.trim() : true)} data-autofocus=${!input}>${request.confirm || 'OK'}<//>`}>
+      <${Button} kind=${request.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => done(input ? value.trim() : request.check ? {checked} : true)} data-autofocus=${!input}>${request.confirm || 'OK'}<//>`}>
     ${request.message && html`<p class="muted">${request.message}</p>`}
+    ${request.check && html`<label class="ask-check"><input type="checkbox" checked=${checked} onChange=${e => setChecked(e.target.checked)}/><span>${request.check}</span></label>`}
     ${input && html`<input class="input" autofocus value=${value} placeholder=${request.input} aria-label=${request.input || request.title} onInput=${e => setValue(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && ok) { e.preventDefault(); done(value.trim()); } }}/>`}<//>`;
 }
 

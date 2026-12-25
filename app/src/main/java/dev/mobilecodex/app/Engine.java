@@ -226,10 +226,12 @@ public final class Engine {
         workDir = new File(context.getFilesDir(), "workspace"); workDir.mkdirs();
         stateFile = new File(context.getFilesDir(), "sessions.json");
         sessionStore = new SessionStore(stateFile);
+        long saved = stateFile.lastModified();
         try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
         if (!sessionStore.recoveryRequired()) {
             restoreSessionProjects();
-            for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i));
+            for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i), saved);
+            rewind.recover();
         }
         // The installed debuggable flag is exactly what makes run-as possible; release builds get no mailbox.
         DelegationMailbox mailbox = null;
@@ -2447,7 +2449,7 @@ public final class Engine {
             if(Set.of("streaming","sending","pending","uncertain").contains(message.optString("status")))
                 message.put("status","interrupted");
             if("generating".equals(message.optString("imageStatus")))message.put("imageStatus","failed");
-            message.remove("checkpoint");
+            message.remove("checkpoint");message.remove("snapshot");
             copied.put(message);
         }
         JSONArray runs=new JSONArray(),before=source.optJSONArray("runs");

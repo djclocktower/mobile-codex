@@ -42,6 +42,7 @@ explain, it does not belong on the main screen.
 | Event | Data |
 | --- | --- |
 | `state` | The full snapshot below. Sent whenever anything but streaming text changes. |
+| `checkpoint.changed` | `{threadId, checkpoint}`: also for messages older than those in `state`. |
 | `message.delta` | `{threadId, id, partId, delta}`: append to one text part. A part that does not exist yet is created at the end. |
 | `step.delta` | `{threadId, id, partId, delta}`: append to one step's `output`. |
 | `notice` | `{message, tone}`: a toast. `tone`: `info`, `success`, `error`. |
@@ -114,9 +115,12 @@ Part = {id, type: 'text', text}
         title,                      // the command, path or query itself: "npm test", "src/app.js"
         state: 'running'|'done'|'failed'|'denied', at, ms,
         output, exitCode,           // output is capped at 16 KB, tail kept
-        path, additions, deletions, diff}       // unified diff for edits, capped at 64 KB
-Checkpoint = {id, files: [{path, status: 'added'|'modified'|'deleted', additions, deletions}],
-              additions, deletions, undone: bool, canUndo: bool}
+        path, to, additions, deletions, diff}       // unified diff for edits, capped at 64 KB
+Checkpoint = {id, files: [{path, status: 'added'|'modified'|'deleted', additions, deletions,
+                      unsure: bool}],        // no step of the turn explains this change: undone only with `all`
+              additions, deletions, undone: bool, canUndo: bool,
+              all: bool,                      // whether the undo took the unsure files along
+              left: [path]}                   // changed too, but never touched by an undo
 ```
 
 ```js
@@ -165,7 +169,7 @@ Approval = {
 | `team.note` | `runId, to, text` | The user talks to the team while it works. |
 | `approval.respond` | `id, decision: 'once'|'always'|'deny', answers: {questionId: [value]}, note` | |
 | `checkpoint.diff` | `id, path` | `{diff}` |
-| `checkpoint.undo`, `checkpoint.redo` | `id` | Restores the files as they were before / after the turn. |
+| `checkpoint.undo`, `checkpoint.redo` | `id, all / id` | Restores the files as they were before / after the turn. Files that are `unsure` only with `all: true`. |
 | `project.pick`, `project.create`, `project.open`, `project.rename`, `project.remove` | | |
 | `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}]}` |
 | `git.diff` | `path` | `{diff}` |
@@ -244,6 +248,17 @@ storage, with the project as its work tree. A snapshot before and after each tur
 gives an exact diff and undo, whoever changed the files and however, in projects
 with or without Git. The user's own repository, index and history are never
 touched. The method follows T3 Code's hidden-ref checkpoints.
+
+An undo never deletes or replaces content that it cannot give back, and never takes away someone else's work silently:
+
+- Files Git ignores, files over 4 MB, unreadable files and repositories inside the project are not in a snapshot. Each
+  snapshot keeps a list of them, so that a file which only came in sight (or shrank) is not taken for a new one. When the
+  turn changed such a file it is named in `left`. Files the project's own repository tracks are always in the snapshot,
+  also in folders such as `build/`.
+- `Footprint` compares when a file was last written with the steps of the turn and of everyone else in the project. A file
+  only others changed is left out, and one that nothing explains is `unsure`.
+- A message carries the checkpoint's id as `snapshot` until its turn is settled. After the app was killed in the middle of
+  a turn, the next start finishes the checkpoint. Checkpoints that no chat shows any more are removed then.
 
 ## Screen
 

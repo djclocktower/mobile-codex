@@ -90,12 +90,12 @@ public final class CodexItems {
     public static JSONObject edit(JSONObject change, String root) {
         JSONObject kind = change.optJSONObject("kind");
         String type = kind == null ? change.optString("kind") : kind.optString("type"), diff = text(change, "diff");
-        String path = ToolSteps.relative(root, change.optString("path")), title = path;
-        if (kind != null && !text(kind, "move_path").isBlank()) title += " → " + ToolSteps.relative(root, kind.optString("move_path"));
+        String path = ToolSteps.relative(root, change.optString("path")), title = path, to = kind == null || text(kind, "move_path").isBlank() ? null : ToolSteps.relative(root, kind.optString("move_path"));
+        if (to != null) title += " → " + to;
         if (type.equals("add")) diff = UnifiedDiff.of(path, null, diff);
         else if (type.equals("delete")) diff = UnifiedDiff.of(path, diff, null);
         else if (!diff.startsWith("---") && !diff.isBlank()) diff = "--- a/" + path + "\n+++ b/" + path + "\n" + diff;
-        return obj("kind", type.equals("add") ? "create" : type.equals("delete") ? "delete" : "edit", "title", title, "path", path, "diff", diff);
+        return obj("kind", type.equals("add") ? "create" : type.equals("delete") ? "delete" : "edit", "title", title, "path", path, "to", to, "diff", diff);
     }
     /** Every file a patch touches, also the new name of a moved one. */
     public static List<String> paths(JSONObject item, String root) {
