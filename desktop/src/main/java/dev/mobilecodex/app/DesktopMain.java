@@ -51,8 +51,9 @@ public final class DesktopMain {
         if (instance == null) {
             String running = address.isFile() ? Files.readString(address.toPath(), StandardCharsets.UTF_8).strip() : "";
             if (running.isEmpty()) { System.err.println("Ensemble is already starting with this data folder."); System.exit(1); }
-            System.out.println("Ensemble is already running: " + running);
-            if (window) open(running, data, tab);
+            System.out.println("Ensemble is already running" + (window ? "." : ": " + running));
+            if (window) try { open(link(running), data, tab); }
+            catch (IOException silent) { System.err.println("It does not answer. End it and start Ensemble again."); System.exit(1); }
             return;
         }
 
@@ -66,11 +67,10 @@ public final class DesktopMain {
             server = new DesktopServer(app, 0);
         }
         server.start();
-        String entry = server.entry();
-        writePrivate(address, entry);
+        writePrivate(address, server.entry());
         DesktopServer running = server;
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            address.delete();
+            address.delete(); if (launcher != null) launcher.delete();
             app.shutdown();
             try { app.engine().io.submit(() -> { }).get(3, TimeUnit.SECONDS); } catch (Exception ignored) { }
             running.stop();
@@ -78,10 +78,10 @@ public final class DesktopMain {
             ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
         }, "desktop-shutdown"));
         System.out.println("Ensemble " + version() + " is running.");
-        System.out.println("Open: " + entry);
+        System.out.println(window ? "If no window opens, start Ensemble with --no-window and open the address it prints." : "Open: " + server.entry());
         System.out.println("Data: " + data);
         if (!window) { new java.util.concurrent.CountDownLatch(1).await(); return; } // Serve until interrupted.
-        open(entry, data, tab);
+        open(server.link(), data, tab);
 
         // Closing the window ends the app, but never in the middle of a task: the engine
         // finishes its turn first, and launching again reopens the same running instance.
@@ -95,11 +95,28 @@ public final class DesktopMain {
         }
     }
 
-    private static void open(String entry, File data, boolean tab) {
-        if (!tab && Browser.window(entry, new File(data, "window")) != null) return;
-        try { Browser.open(entry); }
-        catch (IOException failed) { System.err.println("No browser could be started. Open the address above in a browser on this computer."); }
+    /** Asks the running app for an address that works once. */
+    private static String link(String running) throws IOException {
+        java.net.URLConnection request = java.net.URI.create(running.replace("/?", "/link?")).toURL().openConnection(java.net.Proxy.NO_PROXY);
+        request.setConnectTimeout(5_000); request.setReadTimeout(5_000);
+        try (InputStream in = request.getInputStream()) { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
     }
+    /**
+     * Every user of a computer can see what a program was started with. So the browser gets the path of a page
+     * that only this user can read, and that page leads to the address.
+     */
+    private static void open(String link, File data, boolean tab) {
+        try {
+            File page = new File(data, "open.html");
+            if (!tab && Browser.chromium() != null) {
+                writePrivate(launcher = page, Browser.leadTo(link));
+                if (Browser.window(page.toPath().toUri().toASCIIString(), new File(data, "window")) != null) return;
+            }
+            writePrivate(launcher = Browser.readable(page), Browser.leadTo(link));
+            Browser.open(launcher.toPath().toUri().toASCIIString());
+        } catch (IOException failed) { System.err.println("No browser could be started. Start Ensemble with --no-window and open the address it prints."); }
+    }
+    private static volatile File launcher;
     /** The address signs a browser in, so only this user may read the file. */
     private static void writePrivate(File file, String text) throws IOException {
         Files.deleteIfExists(file.toPath());

@@ -37,6 +37,10 @@ final class DesktopServer implements DesktopApp.Pages {
     /** A reloading page reconnects within this window and keeps its queued events. */
     private static final long PAGE_LINGER_MS = 30_000;
     private static final String CLOSE = new String("close");
+    /** Long enough for a browser that starts cold. */
+    private static final long LINK_MS = 120_000;
+
+    private static final String SIGNED_IN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Ensemble</title><script>location.replace('/index.html');</script>";
 
     private static final class Page {
         final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
@@ -46,7 +50,9 @@ final class DesktopServer implements DesktopApp.Pages {
 
     private final DesktopApp app;
     private final HttpServer server;
-    private final String secret;
+    /** What the browser presents, and what this user's own programs present to get a browser in. */
+    private final String secret = random(), key = random();
+    private final Map<String, Long> links = new ConcurrentHashMap<>();
     private final Map<String, Page> pages = new ConcurrentHashMap<>();
     private final AtomicInteger streams = new AtomicInteger();
     private volatile long lastStreamClosed = System.currentTimeMillis();
@@ -55,9 +61,6 @@ final class DesktopServer implements DesktopApp.Pages {
 
     DesktopServer(DesktopApp app, int port) throws IOException {
         this.app = app;
-        byte[] random = new byte[32]; new SecureRandom().nextBytes(random);
-        StringBuilder hex = new StringBuilder(); for (byte b : random) hex.append(String.format("%02x", b & 255));
-        secret = hex.toString();
         index = page();
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64);
         server.setExecutor(Executors.newCachedThreadPool(runnable -> { Thread thread = new Thread(runnable, "desktop-http"); thread.setDaemon(true); return thread; }));
@@ -68,8 +71,19 @@ final class DesktopServer implements DesktopApp.Pages {
     void stop() { pages.values().forEach(page -> page.queue.offer(CLOSE)); server.stop(0); }
     int port() { return server.getAddress().getPort(); }
     String origin() { return "http://127.0.0.1:" + port(); }
-    /** The address that signs a browser in. It carries the session secret, so it stays on this computer. */
-    String entry() { return origin() + "/?session=" + secret; }
+    /** The address that signs a browser in as long as the app runs. Only for the user's own eyes and files. */
+    String entry() { return origin() + "/?key=" + key; }
+    /** An address that signs one browser in, once and soon. */
+    String link() {
+        long now = System.currentTimeMillis(); links.values().removeIf(until -> until < now);
+        String code = random(); links.put(code, now + LINK_MS);
+        return origin() + "/?code=" + code;
+    }
+    private static String random() {
+        byte[] random = new byte[32]; new SecureRandom().nextBytes(random);
+        StringBuilder hex = new StringBuilder(); for (byte b : random) hex.append(String.format("%02x", b & 255));
+        return hex.toString();
+    }
     int openPages() { return streams.get(); }
     boolean everConnected() { return everConnected; }
     long idleMillis() { return streams.get() > 0 ? 0 : System.currentTimeMillis() - lastStreamClosed; }
@@ -114,14 +128,16 @@ final class DesktopServer implements DesktopApp.Pages {
         // A rebound DNS name reaches this socket with a foreign Host header.
         if (host == null || !(host.equals("127.0.0.1:" + port()) || host.equals("localhost:" + port()))) throw new SecurityException();
         Map<String, String> query = query(exchange.getRequestURI().getRawQuery());
-        if (method.equals("GET") && path.equals("/") && query.containsKey("session")) {
-            if (!same(query.get("session"))) throw new SecurityException();
+        boolean known = same(key, query.get("key"));
+        if (method.equals("GET") && path.equals("/link") && known) { text(exchange, 200, link()); return; }
+        if (method.equals("GET") && path.equals("/") && (query.containsKey("code") || query.containsKey("key"))) {
+            Long until = query.containsKey("code") ? links.remove(query.get("code")) : null;
+            if (!known && (until == null || until < System.currentTimeMillis())) { text(exchange, 403, "This link was used already or is too old. Start Ensemble again to open it."); return; }
             exchange.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + secret + "; Path=/; HttpOnly; SameSite=Strict");
-            exchange.getResponseHeaders().add("Location", "/index.html");
-            exchange.getResponseHeaders().add("Cache-Control", "no-store");
-            exchange.sendResponseHeaders(302, -1); return;
+            // A redirect would still count as coming from the file that led here, and the browser would keep the cookie back.
+            bytes(exchange, "text/html; charset=utf-8", SIGNED_IN.getBytes(StandardCharsets.UTF_8), "no-store"); return;
         }
-        if (!same(cookie(exchange))) {
+        if (!same(secret, cookie(exchange))) {
             text(exchange, 403, "This page belongs to a running Ensemble. Open the app from its launcher to sign this browser in.");
             return;
         }
@@ -208,7 +224,7 @@ final class DesktopServer implements DesktopApp.Pages {
         try (InputStream in = download.source().open()) { stream(exchange, "application/octet-stream", in, "no-store"); }
     }
 
-    private boolean same(String presented) {
+    private static boolean same(String secret, String presented) {
         return presented != null && MessageDigest.isEqual(presented.getBytes(StandardCharsets.UTF_8), secret.getBytes(StandardCharsets.UTF_8));
     }
     private static String cookie(HttpExchange exchange) {

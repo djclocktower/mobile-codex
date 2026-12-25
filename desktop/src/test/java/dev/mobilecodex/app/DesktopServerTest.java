@@ -25,13 +25,7 @@ public class DesktopServerTest {
         app = new DesktopApp(new DesktopContext(temporary.newFolder("data")), "test");
         server = new DesktopServer(app, 0);
         server.start();
-        HttpURLConnection entry = open("GET", server.entry().substring(server.origin().length()), null);
-        entry.setInstanceFollowRedirects(false);
-        assertEquals(302, entry.getResponseCode());
-        assertEquals("/index.html", entry.getHeaderField("Location"));
-        String issued = entry.getHeaderField("Set-Cookie");
-        assertTrue(issued.contains("HttpOnly") && issued.contains("SameSite=Strict"));
-        cookie = issued.substring(0, issued.indexOf(';'));
+        cookie = signIn(server.entry());
     }
     @After public void stop() { server.stop(); app.shutdown(); }
 
@@ -41,6 +35,14 @@ public class DesktopServerTest {
         if (session != null) connection.setRequestProperty("Cookie", session);
         return connection;
     }
+    private String signIn(String address) throws Exception {
+        HttpURLConnection entry = open("GET", address.substring(server.origin().length()), null);
+        assertEquals(200, entry.getResponseCode());
+        assertTrue(body(entry).contains("location.replace('/index.html')"));
+        String issued = entry.getHeaderField("Set-Cookie");
+        assertTrue(issued.contains("HttpOnly") && issued.contains("SameSite=Strict"));
+        return issued.substring(0, issued.indexOf(';'));
+    }
     private static String body(HttpURLConnection connection) throws Exception {
         return new String(connection.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     }
@@ -48,7 +50,7 @@ public class DesktopServerTest {
     @Test public void pageIsServedOnlyToTheSignedInBrowser() throws Exception {
         assertEquals(403, open("GET", "/index.html", null).getResponseCode());
         assertEquals(403, open("GET", "/index.html", "mobile_codex_session=" + "0".repeat(64)).getResponseCode());
-        assertEquals(403, open("GET", "/?session=" + "0".repeat(64), null).getResponseCode());
+        for (String wrong : new String[] {"/?key=", "/?code=", "/link?key="}) assertEquals(wrong, 403, open("GET", wrong + "0".repeat(64), null).getResponseCode());
         HttpURLConnection page = open("GET", "/index.html", cookie);
         assertEquals(200, page.getResponseCode());
         String html = body(page);
@@ -57,6 +59,15 @@ public class DesktopServerTest {
         // The bridge must be defined before the app's own scripts run.
         assertTrue(html.contains("<title>Ensemble</title>"));
         assertTrue(html.indexOf("desktop/shim.js") > 0 && html.indexOf("desktop/shim.js") < html.indexOf("app/main.js"));
+    }
+
+    @Test public void aLinkForTheBrowserWorksOnceAndGivesNothingElseAway() throws Exception {
+        String link = body(open("GET", server.entry().substring(server.origin().length()).replace("/?", "/link?"), null)), path = link.substring(server.origin().length());
+        assertTrue(path, path.startsWith("/?code=")); assertNotEquals(link, server.link());
+        String signed = signIn(link); assertEquals(200, open("GET", "/index.html", signed).getResponseCode());
+        assertEquals("used", 403, open("GET", path, null).getResponseCode());
+        String code = path.substring(path.indexOf('=') + 1); assertFalse("the link is not the cookie", signed.contains(code) || server.entry().contains(code) || server.entry().contains(signed.substring(signed.indexOf('=') + 1)));
+        assertEquals(403, open("GET", "/link?key=" + code, null).getResponseCode()); assertEquals("a signed-in page cannot make links", 403, open("GET", "/link?key=" + signed.substring(signed.indexOf('=') + 1), null).getResponseCode());
     }
 
     @Test public void foreignHostAndCrossSiteWritesAreRefused() throws Exception {

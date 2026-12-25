@@ -34,7 +34,7 @@ async function launch({data,agents=['claude','codex','gemini'],env={}}) {
 }
 /** One page of the app: like a browser tab, with its own events. */
 async function open(entry) {
-  const cookie=(await fetch(entry,{redirect:'manual'})).headers.get('set-cookie').split(';')[0],page='fake-page-'+Math.random().toString(36).slice(2,12);
+  const cookie=(await fetch(entry)).headers.get('set-cookie').split(';')[0],page='fake-page-'+Math.random().toString(36).slice(2,12);
   const events=[],leave=new AbortController(),stream=await fetch(new URL('/events?page='+page,entry),{headers:{cookie},signal:leave.signal});
   (async()=>{let text='';const decoder=new TextDecoder();for await(const part of stream.body){text+=decoder.decode(part,{stream:true});const rows=text.split('\n');text=rows.pop();for(const row of rows)if(row.startsWith('data: '))events.push(JSON.parse(row.slice(6)));}})().catch(()=>{});
   let sequence=0;

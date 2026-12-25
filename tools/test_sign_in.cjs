@@ -25,7 +25,7 @@ async function launch(data,extra={}) {
     env:{...env,PATH:tools+path.delimiter+env.PATH,ENSEMBLE_CLI:path.join(tools,'codex'),FAKE_BROWSER_LOG:log,...extra}});
   running.add(child);child.once('exit',()=>running.delete(child));
   const entry=await new Promise((resolve,reject)=>{let text='';child.stdout.on('data',part=>{text+=part;const found=/Open: (\S+)/.exec(text);if(found)resolve(new URL(found[1]));});child.once('exit',code=>reject(new Error('The app ended: '+code+' '+text)));});
-  const cookie=(await fetch(entry,{redirect:'manual'})).headers.get('set-cookie').split(';')[0],page='sign-in-page-0001';
+  const cookie=(await fetch(entry)).headers.get('set-cookie').split(';')[0],page='sign-in-page-0001';
   const events=[],stream=await fetch(new URL('/events?page='+page,entry),{headers:{cookie}});
   (async()=>{let text='';for await(const part of stream.body){text+=Buffer.from(part).toString();const rows=text.split('\n');text=rows.pop();for(const row of rows)if(row.startsWith('data: '))events.push(JSON.parse(row.slice(6)));}})().catch(()=>{});
   let sequence=0;

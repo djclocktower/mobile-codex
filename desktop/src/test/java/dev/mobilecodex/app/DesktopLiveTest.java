@@ -82,8 +82,7 @@ public class DesktopLiveTest {
         server.start();
         try {
             HttpURLConnection entry = open("GET", server.entry().substring(server.origin().length()));
-            entry.setInstanceFollowRedirects(false);
-            assertEquals(302, entry.getResponseCode());
+            assertEquals(200, entry.getResponseCode());
             String issued = entry.getHeaderField("Set-Cookie");
             cookie = issued.substring(0, issued.indexOf(';'));
             HttpURLConnection stream = open("GET", "/events?page=" + page);
