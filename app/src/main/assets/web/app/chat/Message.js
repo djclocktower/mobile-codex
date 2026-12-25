@@ -10,8 +10,16 @@ import {Markdown} from './Markdown.js';
 import {Attachments, Drawing} from './Media.js';
 import {Elapsed, Steps, shortPath} from './Steps.js';
 import {answerText, segments} from './rows.js';
+import {setDraft} from './drafts.js';
 
 const When = ({message}) => { const at = message.endedAt || message.createdAt, took = message.role === 'assistant' && message.endedAt && duration(message.endedAt - message.createdAt); return at ? html`<time class="tnum" datetime=${new Date(at).toISOString()} title=${new Date(at).toLocaleString()}>${clock(at)}${took && ' · ' + took}</time>` : null; };
+
+/** Ask again with other words. The conversation up to here continues in a new chat; this one stays as it is. */
+async function editMessage(message) {
+  const {thread} = get().engine, at = thread.messages.findIndex(m => m.id === message.id), before = thread.messages[at - 1];
+  const made = before ? await act('chat.fork', {id: thread.id, messageId: before.id}) : await act('chat.new', {projectKey: thread.projectKey});
+  if (made) setDraft(before ? 'chat:' + made.id : 'new:' + (thread.projectKey || ''), {text: message.text, files: message.attachments || []});
+}
 
 export const UserMessage = memo(function UserMessage({message, crowd}) {
   const text = message.text || '', ref = useRef(), [long, setLong] = useState(false), [open, setOpen] = useState(false);
@@ -22,7 +30,7 @@ export const UserMessage = memo(function UserMessage({message, crowd}) {
       ${crowd && message.to?.length > 0 && html`<div class="bubble-to">To ${list(message.to.map(id => NAMES[id]))}</div>`}
       <div ref=${ref} class=${cls('bubble-text', !open && 'clamped', long && !open && 'faded')}>${text}</div>
       ${long && html`<button type="button" class="bubble-more" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? 'Show less' : 'Show all'}</button>`}</div>`}
-    <div class="message-foot">${text && html`<${CopyButton} text=${text} label="Copy message"/>`}<${When} message=${message}/></div></div>`;
+    <div class="message-foot">${text && html`<${CopyButton} text=${text} label="Copy message"/><${IconButton} icon="edit" size="sm" label="Edit and ask again in a new chat" onClick=${() => editMessage(message)}/>`}<${When} message=${message}/></div></div>`;
 });
 
 /** The text, steps and pictures of an agent's message, without its name. */
