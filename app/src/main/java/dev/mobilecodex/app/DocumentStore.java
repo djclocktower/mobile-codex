@@ -408,8 +408,13 @@ public final class DocumentStore {
         result.sort(Comparator.comparing((Node n) -> !n.directory()).thenComparing(n -> n.name.toLowerCase(Locale.ROOT)));
         return result;
     }
-    private Node resolve(String path) throws IOException {
+    /** Finds an item. Links are not followed where the device opens the folder directly: they may lead out of the project. */
+    private Node resolve(String path) throws IOException { return resolve(path, false); }
+    /** With {@code link}, the item may be a link itself, but not lie behind one. */
+    private Node resolve(String path, boolean link) throws IOException {
         Node n = root();
+        File direct = directDirectory();
+        if (direct != null) dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct, link ? WorkspacePath.parent(path) : path);
         for (String segment : WorkspacePath.segments(path)) {
             Node found = null;
             for (Node child : children(n)) {
@@ -422,6 +427,10 @@ public final class DocumentStore {
             n = found;
         }
         return n;
+    }
+    private boolean linked(String path) {
+        File direct = directDirectory();
+        return direct != null && Files.isSymbolicLink(new File(direct, path).toPath());
     }
     boolean exists(String path) throws IOException {
         if (ownSelected()) return localExists(path);
@@ -440,7 +449,7 @@ public final class DocumentStore {
             return obj("path", path, "entries", entries);
         }
         JSONArray entries = new JSONArray();
-        for (Node n : children(resolve(path))) entries.put(n.json(path.isEmpty() ? n.name : path + "/" + n.name));
+        for (Node n : children(resolve(path))) if (!linked(child(path, n.name))) entries.put(n.json(child(path, n.name)));
         return obj("path", path, "entries", entries);
     }
     public synchronized JSONObject search(String text) throws IOException {
@@ -458,7 +467,8 @@ public final class DocumentStore {
             if (!seen.add(parent.id)) continue;
             for (Node n : children(parent)) {
                 if (++visited > 3000) break;
-                String childPath = path.isEmpty() ? n.name : path + "/" + n.name;
+                String childPath = child(path, n.name);
+                if (linked(childPath)) continue;
                 if (n.name.toLowerCase(Locale.ROOT).contains(needle)) results.put(n.json(childPath));
                 if (n.directory() && WorkspacePath.segments(childPath).size() < 32) queue.add(childPath);
                 if (results.length() >= 200) break;
@@ -585,6 +595,8 @@ public final class DocumentStore {
         search.add(path, text);
     }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
+        for (String name : List.of("path", "name", "destination")) for (String segment : WorkspacePath.segments(args.optString(name))) if (WorkspacePath.git(segment))
+            throw new IOException(t("Files inside .git cannot be changed with file tools."));
         if (operation.equals("mobile_edit")) {
             // The version of the text that was just read guards the write, so a change in between is refused.
             ToolArgs.check(ToolCatalog.find(operation), args);
@@ -607,7 +619,7 @@ public final class DocumentStore {
             if (!resolve(WorkspacePath.parent(path)).directory()) throw new IOException(t("The parent folder does not exist."));
             title = operation.equals("mobile_create") ? t("Create file") : t("Create folder");
         } else {
-            n = resolve(path);
+            n = resolve(path, operation.equals("mobile_delete"));
             title = switch (operation) {
                 case "mobile_write" -> t("Edit file");
                 case "mobile_delete" -> t("Delete file");
@@ -627,8 +639,9 @@ public final class DocumentStore {
                 throw new IOException(t("Text can be saved up to 1 MiB."));
         }
         if (operation.equals("mobile_delete")) {
-            if (!n.directory() && n.size <= BACKUP_LIMIT) before = bytes(n, BACKUP_LIMIT);
-            preview += n.directory() ? t("\n\nThis deletes the folder and its files. A recovery copy of the entire folder will not be created.") :
+            boolean link = linked(path);
+            if (!link && !n.directory() && n.size <= BACKUP_LIMIT) before = bytes(n, BACKUP_LIMIT);
+            preview += link ? t("\n\nThis removes the link only, not what it leads to.") : n.directory() ? t("\n\nThis deletes the folder and its files. A recovery copy of the entire folder will not be created.") :
                 before != null ? t("\n\nA recovery copy will be kept inside the app before deletion.") : t("\n\nThis large file will be deleted without a recovery copy.");
         }
         if (operation.equals("mobile_rename")) {
@@ -652,10 +665,6 @@ public final class DocumentStore {
     }
     private String localScope() throws IOException { return "local:" + ownRoot(projects.selected()).getPath(); }
     private boolean localExists(String path) throws IOException { return local(path).exists(); }
-    private void requireMutableLocalPath(String path) throws IOException {
-        for (String segment : WorkspacePath.segments(path)) if (segment.equals(".git"))
-            throw new IOException(t("Files inside .git cannot be changed with file tools."));
-    }
     /** Preflight recursive mutations so an ancestor cannot bypass .git or symlink protection. */
     private void requireSafeLocalTreeMutation(File root) throws IOException {
         ArrayDeque<File> pending = new ArrayDeque<>(); pending.add(root);
@@ -665,7 +674,7 @@ public final class DocumentStore {
             if (++visited > 10_000) throw new IOException(t("More than 10,000 items cannot be changed at once."));
             if (Files.isSymbolicLink(value.toPath()))
                 throw new IOException(t("Folders containing symbolic links cannot be changed with file tools."));
-            if (value.getName().equals(".git"))
+            if (WorkspacePath.git(value.getName()))
                 throw new IOException(t("Files inside .git cannot be changed with file tools."));
             if (!value.isDirectory()) continue;
             File[] children = value.listFiles();
@@ -675,7 +684,7 @@ public final class DocumentStore {
     }
     private Mutation prepareLocal(String operation, JSONObject args) throws Exception {
         requireWorkspaceAvailable();
-        String path = args.getString("path"); requireMutableLocalPath(path);
+        String path = args.getString("path");
         if (path.isEmpty()) throw new IOException(t("The work folder itself cannot be changed."));
         File value = local(path); byte[] before = null; String title; String preview = path;
         if (operation.equals("mobile_create") || operation.equals("mobile_mkdir")) {
@@ -712,14 +721,12 @@ public final class DocumentStore {
             requireSafeLocalTreeMutation(value);
             String name = args.getString("name"); WorkspacePath.checkName(name);
             String parent = WorkspacePath.parent(path), target = parent.isEmpty() ? name : parent + "/" + name;
-            requireMutableLocalPath(target);
             if (localExists(target)) throw new IOException(t("An item with this name already exists."));
             preview += "\n→ " + target;
         }
         if (operation.equals("mobile_move")) {
             requireSafeLocalTreeMutation(value);
             String destination = args.getString("destination"); WorkspacePath.segments(destination);
-            requireMutableLocalPath(destination);
             if (destination.equals(path) || destination.startsWith(path + "/")) throw new IOException(t("Cannot move a folder into itself."));
             if (!local(destination).isDirectory()) throw new IOException(t("The destination is not a folder."));
             String target = destination.isEmpty() ? value.getName() : destination + "/" + value.getName();
@@ -753,7 +760,7 @@ public final class DocumentStore {
             }
             case "mobile_write" -> write(resolve(path).uri, m.args.getString("content").getBytes(StandardCharsets.UTF_8));
             case "mobile_delete" -> {
-                if (!DocumentsContract.deleteDocument(context.getContentResolver(), resolve(path).uri)) throw new IOException(t("Could not delete the item."));
+                if (!DocumentsContract.deleteDocument(context.getContentResolver(), resolve(path, true).uri)) throw new IOException(t("Could not delete the item."));
             }
             case "mobile_rename" -> {
                 Uri renamed = DocumentsContract.renameDocument(context.getContentResolver(), resolve(path).uri, m.args.getString("name"));

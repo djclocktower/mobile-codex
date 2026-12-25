@@ -244,6 +244,10 @@ Git call the app makes by itself (`ProjectGit`) switches off what the project's 
 settings name: file watchers, filters, diff programs, hooks and fetching. Only a
 commit may run them, after the user said so. The user's own global settings stay.
 
+The app's file tools and the file panel stay inside the project folder: they follow no
+link in it (they can delete one) and change nothing in `.git`. The project folder
+itself may be reached through a link.
+
 ## Checkpoints
 
 `Checkpoints` keeps a private bare Git repository per project in the app's own

@@ -22,6 +22,10 @@ public final class WorkspacePath {
             name.contains("/") || name.contains("\\") || name.chars().anyMatch(c -> c < 32))
             throw new IllegalArgumentException(t("Enter a valid file or folder name."));
     }
+    /** A name some file system takes for ".git": in any case, with ignored characters, as a stream or as a short name. */
+    public static boolean git(String name) {
+        return name.replaceAll("\\p{Cf}", "").replaceAll(":.*|[. ]+$", "").matches("(?i)\\.git|git~\\d+");
+    }
     public static String parent(String path) {
         segments(path);
         int slash = path.lastIndexOf('/');
