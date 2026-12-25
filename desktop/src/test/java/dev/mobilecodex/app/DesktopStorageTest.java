@@ -119,6 +119,16 @@ public class DesktopStorageTest {
         for (String name : new String[] {".gitignore", ".github", "git", "x.git"}) store.commit(store.prepare("mobile_create", new JSONObject().put("path", name).put("content", "x")));
     }
 
+    @Test public void onlyThisUserEntersTheDataFolder() throws Exception {
+        assumeFalse("folders of a user are private there", HostPrograms.WINDOWS);
+        File data = temporary.newFolder("data"), fresh = new File(temporary.getRoot(), "a/b");
+        for (File folder : new File[] {data, fresh}) {
+            if (folder.exists()) Files.setPosixFilePermissions(folder.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+            new DesktopContext(folder);
+            assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(folder.toPath())));
+        }
+    }
+
     @Test public void urlSafeDigestsMatchAndroidEncoding() {
         byte[] bytes = {(byte) 0xfb, (byte) 0xff, 0x3e, 0x01};
         assertEquals("-_8-AQ", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING));
