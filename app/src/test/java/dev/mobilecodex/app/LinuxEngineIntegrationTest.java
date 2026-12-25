@@ -33,9 +33,8 @@ public class LinuxEngineIntegrationTest {
         try {
             JSONObject status = call(engine, "linux.status", obj());
             assertFalse(status.getBoolean("enabled"));
-            assertFalse(status.getBoolean("busy"));
+            assertFalse(status.getBoolean("busy")); assertFalse(status.getBoolean("installed"));
             JSONObject snapshot = call(engine, "state", obj());
-            assertFalse(snapshot.getJSONObject("linux").getBoolean("installed"));
             assertFalse(snapshot.getBoolean("ready"));
         } finally { engine.io.shutdownNow(); }
     }

@@ -47,6 +47,7 @@ public class EngineAccountRestoreTest {
         if (children != null) for (File child : children) delete(child);
         path.delete();
     }
+    private static boolean shown(List<JSONObject> states, String state) { return states.stream().anyMatch(s -> s.optJSONObject("agents").optJSONObject("codex").optString("state").equals(state)); }
     private void savedLogin() throws Exception {
         File home = new File(context.getFilesDir(), ".codex"); home.mkdirs();
         Files.write(new File(home, "auth.json").toPath(), obj("tokens", obj("access_token", "test-secret-not-for-ui")).toString().getBytes(StandardCharsets.UTF_8));
@@ -81,16 +82,16 @@ public class EngineAccountRestoreTest {
         savedLogin(); AtomicInteger reads = new AtomicInteger();
         create((method, args) -> { if ("account/read".equals(method)) reads.incrementAndGet(); return response(method, args); });
         JSONObject before = handle("state");
-        assertEquals("unknown", before.getString("authState"));
-        assertFalse(before.getBoolean("ready")); assertEquals(0, before.getJSONObject("account").length());
+        assertEquals("unknown", OnEngine.codex(before).getString("state"));
+        assertFalse(before.getBoolean("ready")); assertEquals("", OnEngine.codex(before).getString("account"));
         List<JSONObject> states = observeStates();
         engine.restoreAccount(); engine.restoreAccount(); engine.restoreAccount();
         JSONObject after = handle("state");
         assertEquals(1, reads.get()); assertTrue(after.getBoolean("ready"));
-        assertEquals("signed_in", after.getString("authState"));
-        assertEquals("saved@example.test", after.getJSONObject("account").getString("email"));
+        assertEquals("connected", OnEngine.codex(after).getString("state"));
+        assertEquals("saved@example.test", OnEngine.codex(after).getString("account"));
         assertFalse(after.toString().contains("test-secret-not-for-ui"));
-        assertFalse(states.stream().anyMatch(s -> "signed_out".equals(s.optString("authState"))));
+        assertFalse(shown(states, "disconnected"));
     }
     @Test public void accountPublishesBeforeQuotaFinishesWithoutBlockingTheUiThread() throws Exception {
         savedLogin(); CountDownLatch reading = new CountDownLatch(1), release = new CountDownLatch(1);
@@ -101,15 +102,15 @@ public class EngineAccountRestoreTest {
         List<JSONObject> states = observeStates();
         try {
             engine.restoreAccount(); assertTrue(reading.await(5, TimeUnit.SECONDS));
-            assertTrue(states.stream().anyMatch(s -> "signed_in".equals(s.optString("authState"))));
+            assertTrue(shown(states, "connected"));
         } finally { release.countDown(); }
-        assertEquals("signed_in", handle("state").getString("authState"));
+        assertEquals("connected", OnEngine.codex(handle("state")).getString("state"));
     }
     @Test public void firstInstallShowsLoginWithoutStartingAnEngine() throws Exception {
         create((method, args) -> { throw new AssertionError(method); });
         engine.restoreAccount();
         JSONObject state = handle("state");
-        assertEquals("signed_out", state.getString("authState")); assertFalse(state.getBoolean("ready"));
+        assertEquals("disconnected", OnEngine.codex(state).getString("state")); assertFalse(state.getBoolean("ready"));
     }
     @Test public void temporaryFailureStaysUnknownToLoginAndRetriesOnLaterForeground() throws Exception {
         savedLogin(); AtomicInteger reads = new AtomicInteger();
@@ -119,11 +120,11 @@ public class EngineAccountRestoreTest {
         });
         List<JSONObject> states = observeStates();
         engine.restoreAccount(); JSONObject failed = handle("state");
-        assertEquals("error", failed.getString("authState"));
-        assertFalse(states.stream().anyMatch(s -> "signed_out".equals(s.optString("authState"))));
+        assertEquals("error", OnEngine.codex(failed).getString("state"));
+        assertFalse(shown(states, "disconnected"));
         engine.restoreAccount(); handle("state"); assertEquals(1, reads.get());
         ShadowSystemClock.advanceBy(Duration.ofMillis(10_001)); engine.restoreAccount();
-        assertEquals("signed_in", handle("state").getString("authState")); assertEquals(2, reads.get());
+        assertEquals("connected", OnEngine.codex(handle("state")).getString("state")); assertEquals(2, reads.get());
     }
     @Test public void actualRevocationRequiresLoginButDoesNotStartLoginForTheUser() throws Exception {
         savedLogin();
@@ -132,9 +133,8 @@ public class EngineAccountRestoreTest {
             return response(method, args);
         });
         engine.restoreAccount(); JSONObject state = handle("state");
-        assertEquals("signed_out", state.getString("authState"));
-        assertEquals(0, state.getJSONObject("account").length());
-        assertTrue(state.getJSONArray("accounts").getJSONObject(0).getBoolean("needsLogin"));
+        assertEquals("", OnEngine.codex(state).getString("account"));
+        assertTrue(OnEngine.codex(state).getString("error"), OnEngine.codex(state).getString("error").contains("revoked"));
     }
     @Test public void revokedAccountCanReachDeviceLoginWithoutDestroyingItsSavedProfile() throws Exception {
         savedLogin(); File home = new File(context.getFilesDir(), ".codex");
@@ -149,7 +149,7 @@ public class EngineAccountRestoreTest {
             if ("account/rateLimits/read".equals(method)) throw new IOException("401 token_revoked");
             return response(method, args);
         });
-        engine.restoreAccount(); assertEquals("signed_out", handle("state").getString("authState"));
+        engine.restoreAccount(); assertEquals("error", OnEngine.codex(handle("state")).getString("state"));
         assertEquals("test-login", OnEngine.signIn(engine).getString("loginId")); assertEquals(1, logins.get());
         assertNotEquals(home, engine.processHomeForTest()); assertEquals(key, profiles.activeKey());
         assertArrayEquals(original, Files.readAllBytes(new File(home, "auth.json").toPath()));
@@ -164,8 +164,8 @@ public class EngineAccountRestoreTest {
         });
         engine.restoreAccount(); handle("state");
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount();
-        JSONObject state = handle("state"); assertEquals("error", state.getString("authState"));
-        assertEquals("saved@example.test", state.getJSONObject("account").getString("email"));
+        JSONObject state = handle("state"); assertEquals("connected", OnEngine.codex(state).getString("state"));
+        assertEquals("saved@example.test", OnEngine.codex(state).getString("account"));
     }
     @Test public void addedAccountIsPublishedOnlyAfterItsCredentialPromotionCommits() throws Exception {
         assertAddedAccountPublication(false);
@@ -207,13 +207,13 @@ public class EngineAccountRestoreTest {
         completed.get(5, TimeUnit.SECONDS);
         assertEquals(1, validation.get()); assertEquals(home, engine.processHomeForTest());
         JSONObject current = handle("state");
-        assertEquals(reject ? "saved@example.test" : "added@example.test", current.getJSONObject("account").getString("email"));
+        assertEquals(reject ? "saved@example.test" : "added@example.test", OnEngine.codex(current).getString("account"));
         for (JSONObject state : states) {
-            if (!"added@example.test".equals(state.getJSONObject("account").optString("email"))) continue;
+            if (!"added@example.test".equals(OnEngine.codex(state).getString("account"))) continue;
             assertFalse("rejected identity must not be published", reject);
             boolean active = false;
-            for (int i = 0; i < state.getJSONArray("accounts").length(); i++) {
-                JSONObject profile = state.getJSONArray("accounts").getJSONObject(i);
+            for (int i = 0; i < OnEngine.codex(state).getJSONArray("accounts").length(); i++) {
+                JSONObject profile = OnEngine.codex(state).getJSONArray("accounts").getJSONObject(i);
                 if (profile.optBoolean("active") && "added@example.test".equals(profile.optString("email"))) active = true;
             }
             assertTrue("published identity must match committed active profile", active);
@@ -240,7 +240,7 @@ public class EngineAccountRestoreTest {
         engine.restoreAccount(); handle("state"); OnEngine.signOut(engine); int count = reads.get();
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount();
         JSONObject state = handle("state");
-        assertEquals(count, reads.get()); assertEquals("signed_out", state.getString("authState"));
-        assertEquals(0, state.getJSONObject("account").length()); assertEquals(0, state.getJSONArray("accounts").length());
+        assertEquals(count, reads.get()); assertEquals("disconnected", OnEngine.codex(state).getString("state"));
+        assertEquals("", OnEngine.codex(state).getString("account")); assertEquals(0, OnEngine.codex(state).getJSONArray("accounts").length());
     }
 }

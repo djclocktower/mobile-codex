@@ -17,10 +17,10 @@ public final class LinuxRuntime {
     public JSONObject status() {
         String blocker = DevTools.providerBlocker();
         boolean ready = blocker.isEmpty();
-        return obj("native", true, "separateAgents", false, "supported", true, "installed", ready, "hasFiles", false, "enabled", ready,
+        return obj("native", true, "supported", true, "installed", ready, "hasFiles", false, "enabled", ready,
             "busy", false, "state", ready ? "ready" : "error",
             "downloadedBytes", 0, "totalBytes", 0, "downloadBytes", 0, "requiredFreeBytes", 0, "availableBytes", 0,
-            "label", "This computer", "error", ready ? "" : blocker);
+            "error", ready ? "" : blocker);
     }
     private static void requireReady() {
         String blocker = DevTools.providerBlocker();

@@ -293,7 +293,7 @@ public class EngineLoginConversationTest {
         assertEquals(home, engine.processHomeForTest()); assertFalse(pending.exists());
         assertTrue(dev.mobilecodex.app.core.Utf8Files.read(new File(home, "auth.json").toPath()).contains("new-test-secret"));
         assertNotEquals(originalKey, profiles.activeKey()); assertFalse(profiles.hasPendingAddLogin());
-        assertEquals("new@example.test", handle("state", obj()).getJSONObject("account").getString("email"));
+        assertEquals("new@example.test", OnEngine.codex(handle("state", obj())).getString("account"));
         assertEquals(missingRollout ? List.of("rollout not found") : List.of(), errors); assertConversationPreserved();
     }
     @Test public void normalEngineStartStillRestoresSavedChatAndRetriesTombstones() throws Exception {

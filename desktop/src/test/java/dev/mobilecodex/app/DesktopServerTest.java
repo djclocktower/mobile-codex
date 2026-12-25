@@ -108,8 +108,7 @@ public class DesktopServerTest {
         assertNotNull(response);
         assertEquals("7", response.getString("id"));
         JSONObject state = response.getJSONObject("result");
-        assertEquals("signed_out", state.getString("authState"));
-        assertTrue(state.getJSONObject("linux").getBoolean("native"));
+        assertEquals("disconnected", state.getJSONObject("agents").getJSONObject("codex").getString("state"));
         assertTrue(state.getJSONObject("workspace").getBoolean("available"));
         events.disconnect();
     }

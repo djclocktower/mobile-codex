@@ -102,7 +102,6 @@ public class DesktopLiveTest {
             call("rpc", new JSONObject().put("method", "skills/list"), 120);
             JSONObject state = call("state", new JSONObject(), 30);
             assertTrue("Codex did not start: " + state.optString("status"), state.optBoolean("ready"));
-            assertTrue(state.getJSONObject("linux").getBoolean("enabled"));
 
             // One press installs the CLI and gets as far as the user's part: a sign-in page that returns by itself.
             for (String id : new String[] {"claude", "gemini"}) {

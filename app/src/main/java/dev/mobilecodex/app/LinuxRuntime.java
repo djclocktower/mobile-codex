@@ -62,11 +62,11 @@ public final class LinuxRuntime implements AutoCloseable {
         long available = availableBytes();
         long archive = manifest == null ? 0 : manifest.optLong("compressedBytes");
         long required = manifest == null ? 0 : archive + manifest.optLong("maximumUncompressedBytes") + manifest.optLong("installationMarginBytes");
-        return obj("separateAgents", installedAt(agentRoot), "supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
+        return obj("supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
             "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
             "downloadedBytes", downloaded, "totalBytes", total == 0 ? archive : total,
             "downloadBytes", archive, "requiredFreeBytes", required, "availableBytes", available,
-            "label", manifest == null ? "Linux" : manifest.optString("distribution", "Linux"), "error", error);
+            "error", error);
     }
 
     /** Starts a fresh staged installation. This method is intentionally the only download entrypoint. */

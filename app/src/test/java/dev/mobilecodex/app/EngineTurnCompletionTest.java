@@ -136,7 +136,6 @@ public class EngineTurnCompletionTest {
         assertEquals("interrupted", lastTaskNotification().getStringExtra("kind"));
         assertTrue(state.getBoolean("busy"));
         assertEquals("Working", state.getString("status"));
-        assertEquals("turn-one", state.getString("turnId"));
         assertFalse(background.getBoolean("approvalPending"));
         assertTrue(session.getBoolean("approvalPending"));
         assertTrue(errors.isEmpty());

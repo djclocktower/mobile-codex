@@ -78,7 +78,6 @@ public final class TerminalSession {
         inputError = "input_closed";
         input.clear(); pendingBytes = 0; revision++;
         // The reader and stop path remain active, but this writer can no longer consume input.
-        events.event("terminal.inputError", obj("id", id, "revision", revision, "reason", inputError));
         events.event("terminal.state", snapshot());
     }
     public void stop(String expectedId) throws IOException {

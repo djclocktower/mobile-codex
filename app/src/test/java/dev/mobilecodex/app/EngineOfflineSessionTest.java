@@ -512,10 +512,13 @@ public class EngineOfflineSessionTest {
         }
         JSONObject state = handle(deleted, "state", new JSONObject());
         assertNotNull(session(state.getJSONArray("threads"), "s1"));
-        assertEquals(0, state.getInt("pendingDeletionCount"));
         assertEquals("s1", state.getString("threadId"));
         assertEquals("draft", state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         deleted.io.shutdownNow(); parentFile.delete();
+    }
+    private int pendingDeletions() throws Exception {
+        String saved = dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath());
+        return saved.split("\"deletionPending\":true", -1).length - 1;
     }
     @Test public void offlineDeletionIsHiddenAndRetriedBeforeNormalSessionResume() throws Exception {
         JSONArray initial = array(obj("id", "s1", "title", "Delete me", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
@@ -524,15 +527,15 @@ public class EngineOfflineSessionTest {
         JSONObject queued = handle(offline, "chat.delete", obj("id", "s1"));
         assertTrue(queued.getBoolean("deletionPending")); queued = handle(offline, "state", new JSONObject());
         assertEquals(0, queued.getJSONArray("threads").length());
-        assertEquals(1, queued.getInt("pendingDeletionCount"));
+        assertEquals(1, pendingDeletions());
         offline.io.shutdownNow();
 
         Engine failedRetry = new Engine(context);
         try { open(failedRetry, "s1"); fail("pending deletion must not be resumable"); }
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("Conversation not found")); }
         failedRetry.setTestTransport((method, params) -> { if (method.equals("thread/delete")) throw new java.io.IOException("network failed"); throw new AssertionError(method); });
-        OnEngine.start(failedRetry); JSONObject stillPending = handle(failedRetry, "state", obj());
-        assertEquals(1, stillPending.getInt("pendingDeletionCount"));
+        OnEngine.start(failedRetry); handle(failedRetry, "state", obj());
+        assertEquals(1, pendingDeletions());
         failedRetry.io.shutdownNow();
 
         Engine restarted = new Engine(context);
@@ -546,7 +549,7 @@ public class EngineOfflineSessionTest {
         JSONObject deletion = calls.stream().filter(c -> c.optString("method").equals("thread/delete")).findFirst().orElseThrow();
         assertEquals("s1", deletion.getJSONObject("params").getString("threadId"));
         assertEquals(0, afterRetry.getJSONArray("threads").length());
-        assertEquals(0, afterRetry.getInt("pendingDeletionCount"));
+        assertEquals(0, pendingDeletions());
         restarted.io.shutdownNow();
     }
     @Test public void connectedDeletionCallsThreadDeleteAndDoesNotRemainPending() throws Exception {
@@ -572,13 +575,10 @@ public class EngineOfflineSessionTest {
         dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
         Engine engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new java.io.IOException("cannot verify thread not found: s1"); });
-        OnEngine.start(engine); assertEquals(1, handle(engine, "state", obj()).getInt("pendingDeletionCount"));
+        OnEngine.start(engine); handle(engine, "state", obj()); assertEquals(1, pendingDeletions());
         engine.setTestTransport((method, params) -> { throw new java.io.IOException("thread not found: s1"); });
-        OnEngine.start(engine); assertEquals(0, handle(engine, "state", obj()).getInt("pendingDeletionCount"));
+        OnEngine.start(engine); handle(engine, "state", obj()); assertEquals(0, pendingDeletions());
         engine.io.shutdownNow();
-        Engine restarted = new Engine(context);
-        assertEquals(0, handle(restarted, "state", new JSONObject()).getInt("pendingDeletionCount"));
-        restarted.io.shutdownNow();
     }
     @Test public void snapshotIsBoundedAndHistoryPagesChronologicallyWithoutChangingStoredMessages() throws Exception {
         JSONArray messages = new JSONArray();

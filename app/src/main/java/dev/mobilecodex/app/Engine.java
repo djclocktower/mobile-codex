@@ -200,16 +200,9 @@ public final class Engine {
     }
     private JSONObject snapshot() {
         turns.flush();
-        JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status), "account", account, "sessionStorage", sessionStore.status(),
-            "authState", authState, "authError", t(authError),
-            "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
-            "threadId", threadId, "turnId", turnId,
-            "fastMode", active != null && active.optBoolean("fastMode"),
-            "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders),
-            "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
-            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
-            "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
-            "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
+        JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status), "sessionStorage", sessionStore.status(),
+            "workspace", documents.workspace(), "threadId", threadId, "agents", connections.snapshot(), "phone", PhoneUseService.status(context),
+            "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)));
         chats.addTo(view);
         return view;
     }
@@ -304,14 +297,6 @@ public final class Engine {
         catch (IOException e) { throw new IOException(t(sessionStore.recoveryRequired()
             ? "Chat history could not be loaded. The original is preserved. Restore it before continuing."
             : "Could not save conversation history."), e); }
-    }
-    private int pendingDeletionCount() {
-        int count = 0;
-        for (int i = 0; i < sessions.length(); i++) {
-            JSONObject session = sessions.optJSONObject(i);
-            if (session != null && session.optBoolean("deletionPending")) count++;
-        }
-        return count;
     }
     /** Test-only state-store seam for durable-write failure coverage. */
     void setStateFileForTest(File file) { stateFile = file; sessionStore = new SessionStore(file); }
@@ -607,7 +592,7 @@ public final class Engine {
     }
     private void linuxChanged() {
         if (io.isShutdown()) return;
-        io.execute(() -> { event("linux.changed", linux.status()); connections.linuxChanged(); stopServiceIfIdle(); });
+        io.execute(() -> { connections.linuxChanged(); stopServiceIfIdle(); });
     }
     void stopServiceIfIdle() {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
@@ -1155,7 +1140,7 @@ public final class Engine {
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"messages",copied,"runs",runs,"imageHistoryVersion",1,
             "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray next=new JSONArray(sessions.toString()).put(fork);
         persistSessions(next);replaceSessions(next);
@@ -1666,7 +1651,6 @@ public final class Engine {
         if (name.equals("agents.setup")) { io.execute(() -> connections.runnerEvent(data)); return; }
         if (name.equals("agents.error") || name.equals("agents.lifecycle")) io.execute(connections::runnerLost);
         if (name.equals("agents.providers")) io.execute(() -> { mergeAgentProviders(data.optJSONArray("providers")); publish(); });
-        event(name, data);
     }
     /** What Connections needs from the rest of the engine. */
     private final class ConnectionsHost implements Connections.Host {

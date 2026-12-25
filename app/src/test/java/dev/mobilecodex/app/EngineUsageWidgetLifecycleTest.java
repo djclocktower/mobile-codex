@@ -120,7 +120,7 @@ public class EngineUsageWidgetLifecycleTest {
         assertNotNull("widget takeover must start the foreground service", started);
         assertEquals(EngineService.class.getName(), started.getComponent().getClassName());
         assertNull("normal reuse must not restart the service", shadowOf(context).getNextStartedService());
-        assertEquals("widget-test-model", call("state").getJSONArray("models").getJSONObject(0).getString("model"));
+        assertEquals("widget-test-model", OnEngine.codex(call("state")).getJSONArray("models").getJSONObject(0).getString("id"));
     }
     @Test public void uiAttachingDuringWidgetQuotaReadPromotesTheSameProcessOnce() throws Exception {
         set("widgetProcess", child); set("ready", false);
