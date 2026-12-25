@@ -75,7 +75,7 @@ jobs:
           foreach ($attempt in 1..45) {
             Start-Sleep -Seconds 2
             try { $status = (Invoke-WebRequest http://127.0.0.1:47600/index.html -SkipHttpErrorCheck -TimeoutSec 5).StatusCode } catch { $status = 0 }
-            $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=http://127.0.0.1:47600*' } | Select-Object -First 1
+            $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=file:///*open.html*' } | Select-Object -First 1
             if ($status -and $window) { break }
           }
           Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'Ensemble.exe', 'msedge.exe', 'chrome.exe' } | ForEach-Object { "$($_.Name): $($_.CommandLine)" } | Select-Object -First 12
