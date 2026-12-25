@@ -36,6 +36,12 @@ check('the palette finds chats, projects, actions and settings from the keyboard
   await page.getByRole('combobox').fill('dark'); await page.getByRole('option', {name: 'Use the dark theme'}).click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await find(); await page.keyboard.type('text size'); await page.keyboard.press('Enter'); await page.getByRole('dialog', {name: 'Settings'}).getByRole('button', {name: 'Text size: Normal'}).waitFor();
 });
+check('what the user does shows at once, also when the machine is too busy to draw', {scene: 'solo'}, async ({page}) => {
+  await page.evaluate(() => { const frame = requestAnimationFrame; window.requestAnimationFrame = fn => setTimeout(() => frame(fn), 400); });
+  await page.keyboard.press('Control+k'); await page.getByRole('combobox').fill('dark'); await page.getByRole('option', {name: 'Use the dark theme'}).click();
+  await page.keyboard.press('Control+k'); assert.equal(await page.getByRole('combobox').inputValue(), '');
+  await page.keyboard.type('text size'); await page.keyboard.press('Enter'); await page.getByRole('dialog', {name: 'Settings'}).waitFor();
+});
 check('shortcuts, the list of them, and a sidebar that can go away or change width', {scene: 'team'}, async ({page, called, button}) => {
   const ui = key => page.evaluate(async key => (await import('/app/store.js')).get().ui[key], key);
   await page.keyboard.press('Control+/'); await page.getByRole('dialog', {name: 'Keyboard shortcuts'}).waitFor();

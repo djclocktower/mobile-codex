@@ -27,10 +27,10 @@ let state = {
 };
 const subscribers = new Set();
 let queued = false;
+const flush = () => { queued = false; for (const fn of [...subscribers]) fn(); };
 function changed() {
   if (queued) return;
   queued = true;
-  const flush = () => { queued = false; for (const fn of [...subscribers]) fn(); };
   // Streaming can outrun the screen: draw at most once per frame. A hidden window has no frames.
   if (document.hidden) setTimeout(flush, 0); else requestAnimationFrame(flush);
 }
@@ -39,7 +39,7 @@ export function setUi(patch) {
   state = {...state, ui: {...state.ui, ...patch}};
   for (const key of ['theme', 'sidebarHidden']) if (key in patch) persist(key, patch[key]);
   if ('theme' in patch) applyTheme();
-  changed();
+  flush(); // what the user does shows before their next key or click
 }
 function setEngine(engine) { state = {...state, loaded: true, engine}; changed(); }
 
