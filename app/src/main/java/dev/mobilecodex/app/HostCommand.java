@@ -12,25 +12,28 @@ final class HostCommand {
     static final int TIME_LIMIT = 600;
     private static final int KEPT = 64 * 1024;
     private final Process process;
+    private final OutputStream input;
     private final StringBuilder unsent = new StringBuilder(), all = new StringBuilder();
     private boolean scheduled, cut;
 
     /** @param builder runs the supervisor, which ends the command together with everything it started */
     HostCommand(ProcessBuilder builder, String command, ScheduledExecutorService timer, Consumer<String> output, Engine.Reply done) throws IOException {
         process = builder.redirectErrorStream(true).start();
-        try (OutputStream in = process.getOutputStream()) { in.write((obj("command", command, "timeout", TIME_LIMIT) + "\n").getBytes(StandardCharsets.UTF_8)); }
+        input = process.getOutputStream();
+        input.write((obj("command", command, "timeout", TIME_LIMIT, "watch", true) + "\n").getBytes(StandardCharsets.UTF_8)); input.flush();
         Thread reader = new Thread(() -> {
             try (Reader in = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
                 char[] block = new char[4096];
                 for (int n; (n = in.read(block)) != -1;) add(new String(block, 0, n), timer, output);
-                int code = process.waitFor();
+                int code = process.waitFor(); stop();
                 send(output);
                 done.complete(result(code), null);
-            } catch (Exception error) { process.destroy(); done.complete(null, error); }
+            } catch (Exception error) { stop(); done.complete(null, error); }
         }, "agent-command");
         reader.setDaemon(true); reader.start();
     }
-    void stop() { process.destroy(); }
+    /** The supervisor ends the command as soon as its input closes. */
+    void stop() { try { input.close(); } catch (IOException gone) { process.destroy(); } }
     void await(long seconds) throws InterruptedException { process.waitFor(seconds, TimeUnit.SECONDS); }
 
     private synchronized void add(String text, ScheduledExecutorService timer, Consumer<String> output) {

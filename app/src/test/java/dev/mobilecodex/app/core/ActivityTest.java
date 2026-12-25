@@ -108,4 +108,11 @@ public class ActivityTest {
             assertEquals(after.toString(), new String(Files.readAllBytes(new File(root, "f.txt").toPath()), StandardCharsets.UTF_8));
         }
     }
+    @Test public void aCopyOfTheMessageIsContinued() throws Exception {
+        activity.stream("text", "t", "One"); activity.step("s", obj("kind", "command", "title", "ls", "state", "running")); activity.flush();
+        JSONObject saved = new JSONObject(message.toString()); activity.rebind(saved);
+        activity.step("s", obj("state", "done")); activity.stream("text", "u", "Two"); activity.flush();
+        assertEquals("done", saved.getJSONArray("parts").getJSONObject(1).getString("state")); assertEquals("Two", saved.getJSONArray("parts").getJSONObject(2).getString("text"));
+        assertEquals("running", message.getJSONArray("parts").getJSONObject(1).getString("state"));
+    }
 }

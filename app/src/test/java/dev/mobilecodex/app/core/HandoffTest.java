@@ -40,4 +40,11 @@ public class HandoffTest {
         String told = Handoff.missed(many, "claude", "", false, 200);
         assertTrue(told.length() < 62_000); assertTrue(told.contains("Message 199")); assertFalse(told.contains("Message 1 ")); assertTrue(told.contains("oldest messages are left out")); assertTrue(told.contains("[…]"));
     }
+    @Test public void aLaterAgentSeesWhatOthersAnswered() {
+        assertEquals("", Handoff.replies(messages, 4)); String told = Handoff.replies(messages, 2);
+        assertTrue(told, told.contains("Codex: Tested.")); assertFalse(told.contains("Thanks"));
+    }
+    @Test public void filesAreNamedWithAnAt() {
+        assertEquals(java.util.List.of("src/a.js", "my file.md", "b.js"), Handoff.mentions("Compare @src/a.js, @\"my file.md\" and (@b.js) and @src/a.js. Not me@example.com or @ alone."));
+    }
 }

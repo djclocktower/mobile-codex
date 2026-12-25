@@ -37,6 +37,10 @@ public class ApprovalsTest {
         assertEquals(1, decisions.size()); assertFalse(decisions.get(0).allowed()); assertEquals("This was stopped.", decisions.get(0).refusal());
         assertTrue(approvals.resolved("run-2")); assertEquals(1, decisions.size()); assertEquals(0, approvals.view().length());
     }
+    @Test public void stoppingATurnAlsoRefusesWhatCodexAskedInIt() {
+        ask("a", "run-1/7", ""); ask("a", "run-10/7", "");
+        assertTrue(approvals.cancel("run-1")); assertEquals(1, approvals.view().length()); assertTrue(approvals.resolved("run-10/7"));
+    }
     @Test public void questionsNeedAnAnswerUnlessTheyAreSkipped() throws Exception {
         JSONObject view = obj("threadId", "a", "agent", "codex", "kind", "question", "questions", array(obj("id", "q1"), obj("id", "q2")));
         String id = approvals.add(view, "run", "", decisions::add);
