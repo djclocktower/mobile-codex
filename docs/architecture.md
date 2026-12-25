@@ -29,7 +29,7 @@ explain, it does not belong on the main screen.
 
 | Layer | Where | Job |
 | --- | --- | --- |
-| Screen | `assets/web` | Preact + htm ES modules, no build step. Draws `state`, sends actions. Holds no truth of its own except drafts and layout. |
+| Screen | `assets/web` | Preact + htm ES modules, no build step. Draws `state`, sends actions. Holds no truth of its own except drafts and layout. Android's WebView may be as old as version 88 (`UpdateWebViewActivity` asks for an update below that), so newer CSS only refines and `older.js` adds the few missing functions. |
 | Bridge | `window.Native.postMessage`, `window.mobileCodexEvent` | JSON messages. Android: a WebView interface. PC: `desktop/shim.js` over loopback HTTP. |
 | Engine | `Engine.java` and collaborators | Sessions, accounts, approvals, teams, checkpoints. The only source of truth. |
 | Runner | `assets/rooms` | Node service that owns the Claude and Gemini CLI processes and the MCP tools they get. |

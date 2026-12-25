@@ -61,7 +61,7 @@
 .board-progress { display: flex; gap: .1875rem; margin: var(--s3) var(--s4) 0; }
 .board-progress span { position: relative; flex: 1; height: .25rem; border-radius: 9px; background: var(--line-strong); overflow: hidden; transition: background var(--med); }
 .board-progress .done { background: var(--agent); }
-.board-progress :is(.working, .review, .changes) { background: color-mix(in srgb, var(--agent) 32%, var(--panel)); }
+.board-progress :is(.working, .review, .changes) { background: var(--agent-bg); background: color-mix(in srgb, var(--agent) 32%, var(--panel)); }
 .board-progress :is(.working, .review, .changes)::after { content: ''; position: absolute; inset: 0; width: 45%; border-radius: inherit; background: var(--agent); animation: progress 1.8s ease-in-out infinite alternate; }
 .board-progress .review::after, .board-progress .changes::after { animation: none; width: 78%; }
 .board-progress .failed { background: var(--bad); }
@@ -229,8 +229,8 @@
 .term-recent { display: block; }
 .term-output .bold { font-weight: 700; } .term-output .dim { opacity: .7; } .term-output .underline { text-decoration: underline; }
 /* The sixteen colours a program may ask for, readable on the panel in both themes. */
-.panel { --a-blue: oklch(.48 .15 255); --a-magenta: oklch(.5 .17 325); --a-cyan: oklch(.5 .09 210); }
-[data-theme='dark'] .panel { --a-blue: oklch(.76 .11 255); --a-magenta: oklch(.78 .13 325); --a-cyan: oklch(.8 .09 205); }
+.panel { --a-blue: #0e5caf; --a-magenta: #913797; --a-cyan: #00717f; }
+[data-theme='dark'] .panel { --a-blue: #81b4f6; --a-magenta: #e19ae5; --a-cyan: #71cfd9; }
 :is(.ansi-0, .ansi-8) { color: var(--text-3); } :is(.ansi-1, .ansi-9) { color: var(--bad); } :is(.ansi-2, .ansi-10) { color: var(--ok); } :is(.ansi-3, .ansi-11) { color: var(--warn); }
 :is(.ansi-4, .ansi-12) { color: var(--a-blue); } :is(.ansi-5, .ansi-13) { color: var(--a-magenta); } :is(.ansi-6, .ansi-14) { color: var(--a-cyan); } :is(.ansi-7, .ansi-15) { color: var(--text); }
 

@@ -1,12 +1,12 @@
 /* The conversation: timeline, messages, steps, code, diffs, team runs and the image viewer. */
 :root {
   /* Code: quiet tints, so the agents stay the only strong colours. */
-  --tok-keyword: oklch(.46 .11 305); --tok-string: oklch(.45 .075 150); --tok-number: oklch(.5 .09 60); --tok-title: oklch(.45 .09 250); --tok-type: oklch(.47 .07 205); --tok-attr: oklch(.46 .07 25);
-  --diff-add: oklch(.955 .035 152); --diff-del: oklch(.957 .024 26); --diff-add-word: oklch(.88 .08 152); --diff-del-word: oklch(.89 .06 26);
+  --tok-keyword: #674689; --tok-string: #34613f; --tok-number: #885629; --tok-title: #2a5885; --tok-type: #1d666d; --tok-attr: #7b4844;
+  --diff-add: #e0f7e5; --diff-del: #ffebe8; --diff-add-word: #b0e7be; --diff-del-word: #ffccc6;
 }
 :root[data-theme='dark'] {
-  --tok-keyword: oklch(.78 .09 305); --tok-string: oklch(.8 .075 150); --tok-number: oklch(.81 .08 70); --tok-title: oklch(.79 .08 250); --tok-type: oklch(.8 .06 205); --tok-attr: oklch(.8 .06 30);
-  --diff-add: oklch(.245 .035 152); --diff-del: oklch(.25 .04 24); --diff-add-word: oklch(.36 .07 152); --diff-del-word: oklch(.38 .085 24);
+  --tok-keyword: #c5a9e6; --tok-string: #9ccca4; --tok-number: #e3b888; --tok-title: #94bfed; --tok-type: #90c9d0; --tok-attr: #e2b0a7;
+  --diff-add: #132518; --diff-del: #321a18; --diff-add-word: #1c472a; --diff-del-word: #682e2b;
 }
 .timeline-wrap { position: relative; flex: 1; min-height: 0; }
 .timeline { height: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }

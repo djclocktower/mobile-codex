@@ -120,6 +120,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarContrastEnforced(false);
+        if (UpdateWebViewActivity.needed(this)) { startActivity(new Intent(this, UpdateWebViewActivity.class)); finish(); return; }
         engine = ((MobileCodexApp) getApplication()).engine();
         updates = ((MobileCodexApp) getApplication()).updates();
         if (savedInstanceState != null) { exportId = savedInstanceState.getString("exportId", ""); pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
@@ -161,6 +162,13 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 return packagedUiResponse(getAssets(), uri);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
+            /** Android ends the part that draws the page when memory is short. The app and its agents go on; only the screen starts again. */
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                boolean shown = loaded; loaded = false; root.removeView(view); engine.detach(MainActivity.this);
+                // One that ends before it shows anything gets some time, so that it does not end over and over.
+                root.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) recreate(); }, shown ? 0 : 3000);
+                return true;
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 if (url.equals("https://" + HOST + "/index.html")) {
                     loaded = true;
@@ -240,6 +248,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         out.putString("skillId", pendingSkillId); out.putString("exportId", exportId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
+        if (web == null) { super.onDestroy(); return; }
         if (dictation != null) dictation.cancel();
         if (!liveMicrophoneAllowed) interruptLiveAudio();
         // A started service owns the call across Activity/WebView recreation.
