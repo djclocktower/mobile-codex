@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Serves the packaged UI to this computer only. The page talks to the engine over two
  * requests: {@code POST /bridge} carries one message in, {@code GET /events} streams events out.
- * Every request must present the per-launch session secret, so other local programs and
- * web pages cannot drive the engine.
+ * Every request must present the per-launch session secret, and what drives the engine also the
+ * page's token, so other local programs and web pages cannot.
  */
 final class DesktopServer implements DesktopApp.Pages {
     private static final String COOKIE = "mobile_codex_session";
@@ -40,7 +40,8 @@ final class DesktopServer implements DesktopApp.Pages {
     /** Long enough for a browser that starts cold. */
     private static final long LINK_MS = 120_000;
 
-    private static final String SIGNED_IN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Ensemble</title><script>location.replace('/index.html');</script>";
+    /** The page keeps its token where only pages of this very address can read it, so other windows and a reload find it too. */
+    private static final String SIGNED_IN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Ensemble</title><script>localStorage.setItem('ensemble-page', '%s'); location.replace('/index.html');</script>";
 
     private static final class Page {
         final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
@@ -50,8 +51,11 @@ final class DesktopServer implements DesktopApp.Pages {
 
     private final DesktopApp app;
     private final HttpServer server;
-    /** What the browser presents, and what this user's own programs present to get a browser in. */
-    private final String secret = random(), key = random();
+    /**
+     * What the browser presents by itself, what the page adds to everything it does, and what this user's own programs
+     * present to get a browser in. Browsers send a cookie to every port of this computer, so it proves nothing alone.
+     */
+    private final String secret = random(), token = random(), key = random();
     private final Map<String, Long> links = new ConcurrentHashMap<>();
     private final Map<String, Page> pages = new ConcurrentHashMap<>();
     private final AtomicInteger streams = new AtomicInteger();
@@ -135,7 +139,7 @@ final class DesktopServer implements DesktopApp.Pages {
             if (!known && (until == null || until < System.currentTimeMillis())) { text(exchange, 403, "This link was used already or is too old. Start Ensemble again to open it."); return; }
             exchange.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + secret + "; Path=/; HttpOnly; SameSite=Strict");
             // A redirect would still count as coming from the file that led here, and the browser would keep the cookie back.
-            bytes(exchange, "text/html; charset=utf-8", SIGNED_IN.getBytes(StandardCharsets.UTF_8), "no-store"); return;
+            bytes(exchange, "text/html; charset=utf-8", SIGNED_IN.formatted(token).getBytes(StandardCharsets.UTF_8), "no-store"); return;
         }
         if (!same(secret, cookie(exchange))) {
             text(exchange, 403, "This page belongs to a running Ensemble. Open the app from its launcher to sign this browser in.");
@@ -144,8 +148,7 @@ final class DesktopServer implements DesktopApp.Pages {
         if (method.equals("POST")) {
             String origin = exchange.getRequestHeaders().getFirst("Origin");
             if (origin != null && !(origin.equals("http://127.0.0.1:" + port()) || origin.equals("http://localhost:" + port()))) throw new SecurityException();
-            // Only script on this page can add the header; a cross-site form cannot.
-            if (!"1".equals(exchange.getRequestHeaders().getFirst("X-Mobile-Codex"))) throw new SecurityException();
+            if (!same(token, exchange.getRequestHeaders().getFirst("X-Mobile-Codex"))) throw new SecurityException();
             String pageId = pageId(query);
             if (path.equals("/bridge")) {
                 byte[] body = exchange.getRequestBody().readNBytes(BRIDGE_LIMIT + 1);
@@ -168,7 +171,8 @@ final class DesktopServer implements DesktopApp.Pages {
             throw new java.io.FileNotFoundException();
         }
         if (!method.equals("GET")) { text(exchange, 405, "Method not allowed"); return; }
-        if (path.equals("/events")) { events(exchange, pageId(query)); return; }
+        // An event stream cannot carry a header.
+        if (path.equals("/events")) { if (!same(token, query.get("token"))) throw new SecurityException(); events(exchange, pageId(query)); return; }
         if (path.equals("/index.html")) { bytes(exchange, "text/html; charset=utf-8", index.getBytes(StandardCharsets.UTF_8), "no-store"); return; }
         if (path.equals("/desktop/shim.js")) {
             String boot = "window.__mobileCodexDesktop=" + obj("textSize", app.textSize()) + ";\n";

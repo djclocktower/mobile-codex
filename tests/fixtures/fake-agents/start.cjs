@@ -32,14 +32,19 @@ async function launch({data,agents=['claude','codex','gemini'],env={}}) {
   const app={entry,child,close(signal='SIGTERM'){return new Promise(resolve=>{if(child.exitCode!==null||child.signalCode)return resolve();child.once('exit',resolve);child.kill(signal);});}};
   return Object.assign(app,await open(entry));
 }
+/** What the address gives a browser: the cookie, and the token its pages keep for themselves. */
+async function signIn(entry) {
+  const answer=await fetch(entry);
+  return {cookie:answer.headers.get('set-cookie').split(';')[0],token:/'ensemble-page', '(\w+)'/.exec(await answer.text())[1]};
+}
 /** One page of the app: like a browser tab, with its own events. */
 async function open(entry) {
-  const cookie=(await fetch(entry)).headers.get('set-cookie').split(';')[0],page='fake-page-'+Math.random().toString(36).slice(2,12);
-  const events=[],leave=new AbortController(),stream=await fetch(new URL('/events?page='+page,entry),{headers:{cookie},signal:leave.signal});
+  const {cookie,token}=await signIn(entry),page='fake-page-'+Math.random().toString(36).slice(2,12);
+  const events=[],leave=new AbortController(),stream=await fetch(new URL('/events?page='+page+'&token='+token,entry),{headers:{cookie},signal:leave.signal});
   (async()=>{let text='';const decoder=new TextDecoder();for await(const part of stream.body){text+=decoder.decode(part,{stream:true});const rows=text.split('\n');text=rows.pop();for(const row of rows)if(row.startsWith('data: '))events.push(JSON.parse(row.slice(6)));}})().catch(()=>{});
   let sequence=0;
   const call=async(action,args={})=>{
-    const id='call-'+(++sequence),sent=await fetch(new URL('/bridge?page='+page,entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':'1','Content-Type':'application/json'},body:JSON.stringify({id,action,args})});
+    const id='call-'+(++sequence),sent=await fetch(new URL('/bridge?page='+page,entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':token,'Content-Type':'application/json'},body:JSON.stringify({id,action,args})});
     if(sent.status!==204)throw new Error(action+': '+sent.status);
     for(let i=0;i<3000;i++){const found=events.find(e=>e.name==='response'&&e.data.id===id);if(found){if(found.data.error)throw new Error(found.data.error);return found.data.result;}await sleep(20);}
     throw new Error(action+' was not answered');
@@ -52,13 +57,13 @@ async function open(entry) {
   };
   /** Attaches a file; the result has its id. */
   const upload=async(name,body,type='text/plain')=>{
-    const sent=await fetch(new URL('/upload?page='+page+'&name='+encodeURIComponent(name),entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':'1','Content-Type':type},body});
+    const sent=await fetch(new URL('/upload?page='+page+'&name='+encodeURIComponent(name),entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':token,'Content-Type':type},body});
     if(!sent.ok)throw new Error(name+': '+await sent.text());return sent.json();
   };
   await call('desktop.ready');
   return {call,state,until,upload,events,cookie,leave:()=>leave.abort()};
 }
-module.exports={launch,open,sleep};
+module.exports={launch,open,signIn,sleep};
 
 if(require.main===module) {
   const option=(name,fallback)=>{const at=process.argv.indexOf(name);return at<0?fallback:process.argv[at+1];};
