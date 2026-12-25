@@ -635,6 +635,24 @@ public class EngineOfflineSessionTest {
         assertFalse(state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).has("createdAt"));
         legacy.io.shutdownNow();
     }
+    @Test public void aChatFromAnOlderVersionOpensAndKeepsWhatItStored() throws Exception {
+        File file = new File(context.getFilesDir(), "sessions.json");
+        JSONObject operation = obj("id", "op", "messageId", "asked");
+        dev.mobilecodex.app.core.Utf8Files.write(file.toPath(), array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "",
+            "chatConversationId", "conversation", "phoneToolsVersion", 3, "proOperation", operation, "roomRuns", array(obj("id", "run")), "messages", array(
+                obj("id", "asked", "role", "user", "text", "Ask it", "status", "sending"),
+                obj("id", "consulted", "role", "assistant", "kind", "proConsultation", "text", "", "status", "pending"),
+                obj("id", "live-1", "role", "assistant", "kind", "liveTranscript", "text", "Spoken answer"),
+                obj("id", "changed", "role", "assistant", "text", "Changed it", "turnDiff", "diff --git a/a b/a"))),
+            obj("id", "other", "title", "Other", "workspace", "", "workspaceKey", "", "messages", new JSONArray())).toString());
+        Engine engine = new Engine(context); JSONArray messages = open(engine, "old").getJSONObject("thread").getJSONArray("messages");
+        assertEquals(4, messages.length()); assertEquals("Spoken answer", messages.getJSONObject(2).getString("text"));
+        for (int i = 0; i < 4; i++) assertEquals("complete", messages.getJSONObject(i).getString("status"));
+        handle(engine, "chat.rename", obj("id", "other", "title", "Renamed")); engine.io.shutdownNow();
+        JSONObject kept = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(file.toPath())).getJSONObject(0);
+        assertEquals("conversation", kept.getString("chatConversationId")); assertEquals(operation.toString(), kept.getJSONObject("proOperation").toString());
+        assertEquals("diff --git a/a b/a", kept.getJSONArray("messages").getJSONObject(3).getString("turnDiff"));
+    }
     @Test public void fastModeUsesTheTierOfTheCatalogAndOnlyWhenChosen() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
         setField(engine, "models", array(obj("id", "test-model", "model", "test-model", "serviceTiers", array(obj("id", "priority", "name", "Fast", "description", "faster"))), obj("id", "slow", "model", "slow")));
