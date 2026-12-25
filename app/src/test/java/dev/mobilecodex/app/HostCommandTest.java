@@ -32,7 +32,7 @@ public class HostCommandTest {
         Thread.sleep(1700); assertFalse(new File(temp.getRoot(), "late").exists());
     }
     @Test public void aProgramThatBreaksAwayHoldsNobodyUp() throws Exception {
-        long began = System.nanoTime(); run("setsid sleep 20 & echo started");
+        long began = System.nanoTime(); run("setsid sh -c 'touch away; sleep 20' & while [ ! -e away ]; do sleep 0.05; done; echo started");
         JSONObject ended = result.get(10, TimeUnit.SECONDS); assertEquals(0, ended.getInt("exitCode")); assertEquals("started\n", ended.getString("output")); assertTrue(System.nanoTime() - began < 8_000_000_000L);
     }
     @Test public void aFloodOfOutputKeepsItsEnd() throws Exception {

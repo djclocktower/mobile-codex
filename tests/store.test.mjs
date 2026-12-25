@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 globalThis.window = {matchMedia: () => null};
 globalThis.localStorage = {getItem: () => null, setItem() {}};
 globalThis.document = {hidden: true, documentElement: {dataset: {}}};
-const {reconcile, patchPart, patchCheckpoint} = await import('../app/src/main/assets/web/app/store.js');
+const {reconcile, patchPart, patchCheckpoint, boot, get, loadOlder} = await import('../app/src/main/assets/web/app/store.js');
 const {plural, duration, bytes, few} = await import('../app/src/main/assets/web/app/format.js');
 
 const chat = () => [{id: 'a', role: 'user', text: 'Hi'}, {id: 'b', role: 'assistant', parts: [{id: 'p', type: 'text', text: 'He'}]}];
@@ -43,6 +43,19 @@ test('undoing an older turn shows on its message too', () => {
   const next = patchCheckpoint(before, {id: 'c1', undone: true, files: []});
   assert.equal(next[0].checkpoint.undone, true); assert.equal(next[0].checkpoint.files, before[0].checkpoint.files); assert.equal(next[1], before[1]);
   assert.equal(patchCheckpoint(before, {id: 'gone', undone: true}), before);
+});
+test('a message the reader scrolled back to learns that its turn was undone', async () => {
+  const all = Array.from({length: 6}, (_, i) => ({id: 'm' + i, role: 'assistant', text: 't', checkpoint: i ? null : {id: 'c', files: [{path: 'a'}], undone: false, canUndo: true}}));
+  // Like the engine: a snapshot has only the last messages.
+  const snapshot = () => structuredClone({agents: {}, projects: [], threads: [], approvals: [], thread: {id: 't', messages: all.slice(3), history: {hasMore: true, beforeId: 'm3'}, runs: [], members: []}});
+  window.Native = {postMessage(text) {
+    const {id, action} = JSON.parse(text), result = action === 'state' ? snapshot() : {messages: structuredClone(all.slice(0, 3)), hasMore: false, beforeId: ''};
+    queueMicrotask(() => window.mobileCodexEvent('response', {id, result}));
+  }};
+  boot(); while (!get().engine?.thread) await new Promise(next => setTimeout(next, 5)); await loadOlder();
+  all[0].checkpoint.undone = true; window.mobileCodexEvent('checkpoint.changed', {threadId: 'other', checkpoint: all[0].checkpoint}); assert.equal(get().engine.thread.messages[0].checkpoint.undone, false);
+  window.mobileCodexEvent('checkpoint.changed', {threadId: 't', checkpoint: all[0].checkpoint}); window.mobileCodexEvent('state', snapshot());
+  assert.equal(get().engine.thread.messages.length, 6); assert.equal(get().engine.thread.messages[0].checkpoint.undone, true);
 });
 test('numbers read naturally', () => {
   assert.equal(plural(1, 'file'), '1 file'); assert.equal(plural(3, 'file'), '3 files');
