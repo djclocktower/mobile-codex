@@ -3439,12 +3439,11 @@ public final class Engine {
         }
     }
     /** The stored picture behind an id of a picture or of an attachment. */
-    String picture(String id) throws Exception {
+    String picture(String id) throws IOException {
         try { images.mime(id); return id; }
         catch (IOException notAPicture) {
-            JSONObject image = attachments.get(id).optJSONObject("image");
-            if (image == null) throw notAPicture;
-            return image.getString("id");
+            try { return attachments.get(id).getJSONObject("image").getString("id"); }
+            catch (Exception notAnAttachment) { throw notAPicture; }
         }
     }
     private JSONObject readImage(String path) throws Exception {

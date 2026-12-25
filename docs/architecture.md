@@ -96,7 +96,7 @@ Agent = {
 Thread = {
   id, title, projectKey, members: [agentId], lead: agentId, access: 'read'|'ask'|'full',
   working: bool, messages: [Message], history: {hasMore, beforeId},
-  runs: [TeamRun], queued: [{id, text, to}],
+  runs: [TeamRun], queued: [{id, text, to, attachments}],
 }
 Message = {
   id, role: 'user'|'assistant'|'system', agent: agentId, createdAt, endedAt,

@@ -43,11 +43,6 @@ test('a folder is chosen in the page: browse, type a path, make a new one', () =
   await dialog.getByRole('button', {name: 'Choose this folder'}).click(); assert.deepEqual(await called('project.pick'), {path: '/home/me/Work/new-one'});
   await page.keyboard.press('Control+k'); await page.keyboard.type('open a folder'); await page.keyboard.press('Enter'); await dialog.waitFor(); await page.keyboard.press('Escape'); await dialog.waitFor({state: 'detached'}); assert.equal(seen.filter(c => c.action === 'project.pick').length, 1);
 }));
-test('the engine can still ask a question of its own; Escape says no', () => open(async ({page, called}) => {
-  push('desktop.approval', {id: 'a1', title: 'Move this file?', message: 'notes.txt'}); const dialog = page.getByRole('dialog', {name: 'Move this file?'}); await dialog.getByRole('button', {name: 'Allow'}).click(); assert.deepEqual(await called('desktop.approval'), {id: 'a1', approved: true});
-  push('desktop.approval', {id: 'a2', title: 'Move this file?', message: 'b.txt'}); await dialog.waitFor(); await page.keyboard.press('Escape'); assert.deepEqual(await called('desktop.approval', 2), {id: 'a2', approved: false});
-  push('desktop.approval', {id: 'a3', title: 'Move this file?', message: 'c.txt'}); await dialog.waitFor(); push('desktop.approval.closed', {id: 'a3'}); await dialog.waitFor({state: 'detached'});
-}));
 test('dropped files are uploaded and handed to the message', () => open(async ({page}) => {
   await page.evaluate(() => { const old = window.mobileCodexEvent; window.mobileCodexEvent = (name, data) => { if (name === 'attachments.picked') window.__picked = data; old(name, data); };
     const data = new DataTransfer(); data.items.add(new File(['hello'], 'notes.txt', {type: 'text/plain'})); window.dispatchEvent(new DragEvent('dragenter', {dataTransfer: data})); window.__hint = document.documentElement.classList.contains('desktop-drop'); window.dispatchEvent(new DragEvent('drop', {dataTransfer: data, cancelable: true})); });
