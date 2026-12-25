@@ -23,10 +23,13 @@
 .access-chip { flex: none; color: var(--text-2); }
 .access-chip.full, button.access-chip.full:hover { color: var(--warn); }
 @container composer (min-width: 27rem) { .access-label { display: inline; } }
+/* On a phone it is named while nothing runs; then dictation and stop need the room. */
+@container composer (max-width: 26.99rem) { .who > .icon { display: none; } }
+@container composer (min-width: 22.5rem) { .composer-row:not(:has(.icon-btn + .send-btn, .send-now)) .access-label { display: inline; } }
 @container composer (min-width: 38rem) { .who .who-full { display: inline; } .who .who-short { display: none; } }
 @container composer (max-width: 19.5rem) { .who .who-short { display: none; } .composer-row .chip { padding: 0 .375rem; } }
 /* Very large text: two lines rather than controls on top of each other. */
-@container composer (max-width: 15rem) { .composer-row { flex-wrap: wrap; justify-content: flex-end; } .composer-row > .chip { flex-shrink: 0; } .composer-row > .who { margin-inline-end: auto; } .composer-row > .grow, .who > .icon { display: none; } .composer-row .icon-btn { width: 2.25rem; } }
+@container composer (max-width: 15rem) { .composer-row { flex-wrap: wrap; justify-content: flex-end; } .composer-row > .chip { flex-shrink: 0; } .composer-row > .who { margin-inline-end: auto; } .composer-row > .grow { display: none; } .composer-row .icon-btn { width: 2.25rem; } }
 @container composer (max-width: 25rem) { .composer-row:has(.send-now) .access-chip { display: none; } }
 .send-btn { display: inline-grid; place-items: center; flex: none; width: var(--control); height: var(--control); position: relative; color: var(--on-ink); isolation: isolate; }
 .send-btn::before { content: ''; position: absolute; inset: .1875rem; z-index: -1; border-radius: 50%; background: var(--ink); transition: background var(--fast), transform var(--fast) var(--ease); }
@@ -34,6 +37,7 @@
 .send-btn:active:not(:disabled)::before { transform: scale(.94); }
 .send-btn:disabled { color: var(--text-3); }
 .send-btn:disabled::before { background: var(--press); }
+.send-btn.quiet { color: var(--text); } .send-btn.quiet::before { background: var(--press); } .send-btn.quiet:hover:not(:disabled)::before { background: color-mix(in oklch, var(--surface) 82%, var(--text)); }
 .send-btn:focus-visible { border-radius: 50%; outline-offset: 0; }
 .stop-square { fill: currentColor; stroke: none; }
 .composer-row .send-now { flex: none; color: var(--text); font-weight: 550; }
@@ -102,7 +106,7 @@
 .tune-line .segmented { display: flex; flex-wrap: wrap; } .tune-line .segmented button { flex: 1 0 auto; padding: 0 .4375rem; }
 .tune-select { position: relative; display: block; } .tune-select select { appearance: none; padding-inline-end: 2rem; min-height: var(--control-sm); font-size: var(--t-sm); text-overflow: ellipsis; } .tune-select .icon { position: absolute; right: .625rem; top: 50%; translate: 0 -50%; color: var(--text-2); pointer-events: none; }
 .who-lead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); margin-top: var(--s1); padding: var(--s3) var(--s2) var(--s1); border-top: 1px solid var(--line); font-size: var(--t-sm); font-weight: 550; }
-.lead-pick { display: flex; gap: .125rem; margin-inline: auto calc(-1 * var(--s1)); }
+.lead-pick { display: flex; flex-wrap: wrap; gap: .125rem; margin-inline: auto calc(-1 * var(--s1)); }
 .lead-pick button { display: flex; align-items: center; gap: .25rem; min-height: var(--control-sm); padding: 0 .5rem; border-radius: var(--r-md); color: var(--text-2); }
 .lead-pick button:hover { background: var(--hover); }
 .lead-pick button[aria-checked='true'] { background: var(--press); color: var(--text); }
@@ -138,7 +142,7 @@
 .ask-question legend { padding: 0 0 var(--s2); overflow-wrap: anywhere; } .ask-question legend small { display: block; color: var(--text-2); font-size: var(--t-sm); }
 .ask-option { display: flex; align-items: flex-start; gap: .625rem; min-height: var(--control); padding: .5rem .625rem; border-radius: var(--r-md); cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); overflow-wrap: anywhere; }
 .ask-option:hover { background: var(--hover); }
-.ask-option:has(:checked) { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.ask-option:has(:checked) { background: var(--tint); box-shadow: inset 0 0 0 1.5px var(--ink); }
 .ask-option:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; } .ask-option input:focus-visible { outline: none; }
 .ask-option input { flex: none; width: 1.0625rem; height: 1.0625rem; margin: .1875rem 0 0; accent-color: var(--ink); }
 .ask-option small { display: block; color: var(--text-2); font-size: var(--t-sm); line-height: 1.4; }
@@ -148,7 +152,7 @@
 /* New chat */
 .home { flex: 1; min-height: 0; overflow-y: auto; padding-top: clamp(2rem, 17vh, 11rem); }
 .home > * { width: 100%; max-width: calc(var(--chat-width) + 2 * var(--s4)); margin-inline: auto; }
-.home-head { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s4) var(--s2); }
+.home-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); padding: 0 var(--s4) var(--s2); }
 .home-project { display: flex; align-items: center; gap: .625rem; min-width: 0; min-height: var(--control); margin-inline-start: -.375rem; padding: .25rem .625rem; border-radius: var(--r-md); font-size: var(--t-xl); font-weight: 600; letter-spacing: -.015em; }
 .home-project:hover, .home-project[aria-expanded='true'] { background: var(--hover); }
 .home-project > .icon { color: var(--text-2); }
@@ -163,7 +167,7 @@
 .home-row { min-width: 0; display: flex; align-items: center; gap: .625rem; width: 100%; min-height: var(--control); padding: 0 .625rem; border-radius: var(--r-md); }
 .home-row:hover { background: var(--hover); }
 .home-row > .icon, .home-row time { color: var(--text-2); } .home-row time { font-size: var(--t-sm); }
-.home-row .marks { --marks-on: var(--bg); min-width: 1.125rem; }
+.home-row .marks { --marks-on: var(--bg); } .home-row :is(time, .home-status) { min-width: 2.25rem; text-align: end; }
 .home-status { font-size: var(--t-sm); font-weight: 550; } .home-status[data-status='working'] { color: var(--text-2); } .home-status[data-status='approval'] { color: var(--warn); } .home-status[data-status='error'] { color: var(--bad); }
 
 @media (max-width: 640px) {

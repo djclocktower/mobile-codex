@@ -3,9 +3,10 @@ import {html, memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 
 import {act, get, setUi, toast, useStore} from '../store.js';
 import {call, on} from '../bridge.js';
 import {Icon} from '../icons.js';
-import {Button, Empty, IconButton, Menu, MenuItem, Segmented, useLayer, useWide} from '../ui.js';
+import {Button, DOCKED, Empty, IconButton, Menu, MenuItem, Segmented, Skeleton, useLayer, useWide} from '../ui.js';
 import {basename, bytes, cls, dirname, plural} from '../format.js';
 import {copyText, spans, tokenLines} from '../chat/Code.js';
+import {mentionFile} from '../chat/Composer.js';
 import {Markdown} from '../chat/Markdown.js';
 
 const PAGE = 300, MATCHES = 200;
@@ -13,8 +14,8 @@ const PAGE = 300, MATCHES = 200;
 let place = {project: null, open: new Set(), file: null, query: ''};
 
 function mention(path) {
-  dispatchEvent(new CustomEvent('ensemble:mention', {detail: {path}}));
-  if (!matchMedia('(min-width: 1100px)').matches) setUi({panel: null, panelArg: null});
+  if (!matchMedia(DOCKED).matches) setUi({panel: null, panelArg: null});
+  mentionFile(path);
 }
 
 /* ---- Tree ---- */
@@ -56,7 +57,7 @@ function Tree({onOpen}) {
     if (run) { event.preventDefault(); run(); }
   };
   if (folders['']?.error) return html`<${Empty} icon="warn" title="Could not read this project"><p>${folders[''].error}</p><${Button} size="sm" icon="retry" onClick=${() => load('')}>Try again<//><//>`;
-  if (!folders['']) return html`<div class="panel-rows-skeleton" role="status" aria-label="Loading files">${[0, 1, 2, 3, 4].map(i => html`<i key=${i}/>`)}</div>`;
+  if (!folders['']) return html`<${Skeleton} label="Loading files" lines=${5}/>`;
   if (!folders[''].entries.length) return html`<${Empty} icon="folder" title="This folder is empty"><p>Ask for something in the chat and the files appear here.</p><//>`;
   return html`<ul ref=${box} class="tree" role="tree" aria-label="Files" onKeyDown=${keys}>${rows.map(r => {
     const {entry} = r, indent = html`<span class="tree-indent" aria-hidden="true">${Array.from({length: r.depth}, (_, i) => html`<i key=${i}/>`)}</span>`;
@@ -89,7 +90,7 @@ function Search({query, onOpen}) {
     }, 220);
     return () => { current = false; clearTimeout(timer); };
   }, [query]);
-  if (!found) return html`<div class="panel-rows-skeleton" role="status" aria-label="Searching">${[0, 1, 2].map(i => html`<i key=${i}/>`)}</div>`;
+  if (!found) return html`<${Skeleton} label="Searching" lines=${3}/>`;
   if (!found.names.length && !found.files.length) return found.error ? html`<${Empty} icon="warn" title="The search did not work"><p>${found.error}</p><//>` : found.stale ? null : html`<${Empty} icon="search" title=${`Nothing found for “${found.query}”`}><p>File names and the text inside files were searched.</p><//>`;
   return html`<div class=${cls('files-found', found.stale && 'stale')} role="status" aria-busy=${String(!!found.stale)}>
     ${found.names.length > 0 && html`<h3>Files</h3><ul>${found.names.map(e => html`<li key=${e.path}><button type="button" class="file-link" title=${e.path} onClick=${() => onOpen(e.path, 0, e.size)}><${Icon} name="file" size="sm"/><span class="truncate"><span class="file-name"><${Marked} text=${e.name} query=${found.query}/></span> <span class="file-dir">${dirname(e.path)}</span></span></button></li>`)}</ul>`}
@@ -145,7 +146,7 @@ function Reader({file, onBack}) {
   const {path, line} = file, [state, set] = useState(null), [view, setView] = useState(line ? 'source' : 'preview'), [again, retry] = useState(0), box = useRef();
   const markdown = MARKDOWN.test(path), folder = dirname(path);
   // Beside the chat, Escape belongs to whatever has the focus. Over the chat, back goes up one step at a time.
-  useLayer(!useWide('(min-width: 1100px)'), onBack);
+  useLayer(!useWide(DOCKED), onBack);
   // Take the focus from the list, never from the chat.
   useLayoutEffect(() => { const now = document.activeElement; if (now === document.body || now.closest('.panel')) box.current.focus({preventScroll: true}); }, []);
   useEffect(() => {
@@ -165,7 +166,7 @@ function Reader({file, onBack}) {
         ${state?.content !== undefined && html`<${MenuItem} icon="copy" onClick=${() => { close(); copy(state.content, 'Contents copied'); }}>Copy contents<//>`}
         <${MenuItem} icon="download" onClick=${() => { close(); saveCopy(path); }}>Save a copy<//>`}<//></div>
     ${markdown && state?.content !== undefined && html`<div class="panel-bar"><${Segmented} label="View" value=${view} onChange=${setView} options=${[{value: 'preview', label: 'Preview'}, {value: 'source', label: 'Source'}]}/></div>`}
-    ${!state ? html`<div class="panel-lines-skeleton" role="status" aria-label="Opening"><i/><i/><i/><i/><i/></div>`
+    ${!state ? html`<${Skeleton} label="Opening" lines=${5}/>`
       : state.image ? html`<div class="reader-image"><img src=${state.image} alt=${basename(path)} onError=${() => set({title: 'This picture cannot be shown here', why: 'Save a copy to open it in another app.'})}/></div>`
       : state.content === undefined ? html`<${Empty} icon="file" title=${state.title}><p>${state.why}</p><div class="panel-actions">${state.retry && html`<${Button} size="sm" icon="retry" onClick=${() => retry(again + 1)}>Try again<//>`}<${Button} size="sm" icon="download" onClick=${() => saveCopy(path)}>Save a copy<//></div><//>`
       : !state.content ? html`<${Empty} icon="file" title="This file is empty"/>`

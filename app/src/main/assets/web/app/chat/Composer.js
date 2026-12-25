@@ -3,23 +3,33 @@ import {html, useEffect, useMemo, useRef, useState} from '../../vendor/preact.js
 import {act, AGENTS, connected, get, NAMES, setUi, setup, toast, useStore} from '../store.js';
 import {call} from '../bridge.js';
 import {Icon, Mark} from '../icons.js';
-import {IconButton} from '../ui.js';
+import {covered, IconButton} from '../ui.js';
+import {tightest} from '../agents.js';
 import {cls, list, resets} from '../format.js';
 import {draftKey, getDraft, setDraft, useDraft} from './drafts.js';
-import {insert, mentionBefore, mentionOf, recipients, Suggestions, tokens, trigger, useSuggestions, withAddress, withoutAddress} from './Mention.js';
+import {fileMention, insert, mentionBefore, mentionOf, recipients, Suggestions, tokens, trigger, useSuggestions, withAddress, withoutAddress} from './Mention.js';
 import {announce, Attachments, pasteFiles, pickFiles, useRecoveredFiles} from './Attachments.js';
-import {AccessPicker, TeamPicker, tightest} from './TeamPicker.js';
+import {AccessPicker, TeamPicker} from './TeamPicker.js';
 import {Approvals} from './Approvals.js';
 import {Dictation, startVoice, useVoice} from './Voice.js';
 import {Queue} from './Queue.js';
+import {withKeys} from '../shell/Shortcuts.js';
 
 const NO_TASKS = [];
 let field = null;
+const here = () => { const {thread, project} = get().engine; return draftKey(thread, project); };
+const caretTo = at => requestAnimationFrame(() => { field?.focus({preventScroll: true}); field?.setSelectionRange(at, at); });
 /** Puts text in the composer that is on screen, for the user to finish and send. */
 export function compose(text) {
-  const {thread, project} = get().engine;
-  setDraft(draftKey(thread, project), {text});
-  requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(text.length, text.length); });
+  const key = here(), before = getDraft(key).text;
+  setDraft(key, {text}); caretTo(text.length);
+  if (before.trim() && before !== text) toast('This replaced what you had written.', {action: {label: 'Undo', run: () => setDraft(key, {text: before})}});
+}
+/** Adds a file where the caret was. */
+export function mentionFile(path) {
+  const key = here(), {text} = getDraft(key), at = Math.min(text.length, field?.selectionEnd ?? text.length), before = text.slice(0, at);
+  const added = (!before || /\s$/.test(before) ? '' : ' ') + fileMention(path) + ' ';
+  setDraft(key, {text: before + added + text.slice(at).replace(/^ /, '')}); caretTo(at + added.length);
 }
 
 export function Composer() {
@@ -30,7 +40,8 @@ export function Composer() {
   const {threadId, projectKey, working, agents, pc} = s;
   const thread = threadId ? {id: threadId, projectKey} : null, project = projectKey ? {key: projectKey} : null;
   const key = draftKey(thread, project), draft = useDraft(key), {text} = draft;
-  const box = useRef(), root = useRef(), [caret, setCaret] = useState(0), [dismissed, setDismissed] = useState(-1), [active, setActive] = useState(0), [sending, setSending] = useState(false), [dropping, setDropping] = useState(false);
+  const box = useRef(), root = useRef(), [caret, setCaret] = useState(0), [dismissed, setDismissed] = useState(-1), [active, setActive] = useState(0), [sent, setSent] = useState(''), [dropping, setDropping] = useState(false);
+  const sending = sent === key, shown = useRef(); shown.current = key;   // the user may open another chat while this one is being sent
   const voice = useVoice(!pc), speaking = voice.phase !== 'idle';
   useRecoveredFiles();
 
@@ -45,26 +56,27 @@ export function Composer() {
   const pick = row => { insert(box.current, mentionOf(row) + ' ', at.start, at.end); setCaret(box.current.selectionStart); };
   const closeSuggestions = () => setDismissed(at ? at.start : -1);
 
-  const focus = () => pc && box.current?.focus({preventScroll: true});
-  useEffect(() => { field = box.current; if (!document.querySelector('.dialog,.menu')) focus(); setCaret(text.length); return () => { field = null; }; }, [key]);
+  /** On a computer the keyboard comes back here, unless it is used elsewhere by now. */
+  const focus = () => { const now = document.activeElement; if (pc && !covered() && (now === document.body || root.current?.contains(now))) box.current.focus({preventScroll: true}); };
+  useEffect(() => { field = box.current; if (pc && !covered()) box.current.focus({preventScroll: true}); setCaret(text.length); return () => { field = null; }; }, [key]);
   // On a computer, typing goes to the composer when nothing else has the focus.
   useEffect(() => {
     if (!pc) return;
-    const type = e => { if (e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ' && !document.querySelector('.dialog,.menu')) field?.focus(); };
+    const type = e => { if (e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' ' && !covered()) field?.focus(); };
     addEventListener('keydown', type); return () => removeEventListener('keydown', type);
   }, [pc]);
 
   async function send(now = false) {
     if (!ready) return;
     const before = getDraft(key);
-    setSending(true); setDraft(key, {text: '', files: []}); setDismissed(-1);
+    setSent(key); setDraft(key, {text: '', files: []}); setDismissed(-1);
     try { await call('chat.send', {text: body, attachments: before.files.map(f => f.id), to, threadId, ...(now && working && {now: true})}); }
     catch (error) {
       const since = getDraft(key);   // keep anything written in the meantime
       setDraft(key, {text: [before.text, since.text].filter(Boolean).join('\n'), files: [...before.files, ...since.files]});
       toast(error.message || 'The message was not sent. Try again.', {tone: 'error', ms: 6000});
     }
-    setSending(false); focus();
+    setSent(now => now === key ? '' : now); if (shown.current === key) focus();
   }
   async function editQueued(item, removed = false) {
     if (!removed && await act('chat.unqueue', {id: item.id}) === undefined) return;
@@ -72,7 +84,7 @@ export function Composer() {
     setDraft(key, {text: next, files: [...(item.attachments || []), ...now.files]});
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(next.length, next.length); });
   }
-  const stop = () => act('chat.stop', {threadId});
+  const stop = () => act('chat.stop', {threadId}), dictate = () => startVoice(box.current, thread, project);
 
   function onKeyDown(e) {
     if (e.isComposing || e.keyCode === 229) return;
@@ -118,12 +130,13 @@ export function Composer() {
         ${speaking && voice.partial && html`<p class="dictation-text">${voice.partial}</p>`}
         ${speaking ? html`<${Dictation} voice=${voice}/>` : html`<div class="composer-row">
           <${IconButton} icon="clip" label="Attach files" onClick=${() => pickFiles(thread, project)}/>
-          <${TeamPicker} agents=${agents} setup=${s} to=${to} onClosed=${focus}/>
+          <${TeamPicker} agents=${agents} setup=${s} to=${to} onClosed=${() => pc && box.current?.focus({preventScroll: true})}/>
           <${AccessPicker} access=${s.access}/>
           <span class="grow"/>
-          ${!pc && empty && html`<${IconButton} icon="mic" label="Dictate" onClick=${() => startVoice(box.current, thread, project)}/>`}
-          ${working && !empty && html`<button type="button" class="chip send-now" disabled=${!ready} title="Send now, while they work (Ctrl+Enter)" onClick=${() => send(true)}>Send now</button>`}
+          ${!pc && empty && working && html`<${IconButton} icon="mic" label="Dictate" onClick=${dictate}/>`}
+          ${working && !empty && html`<button type="button" class="chip send-now" disabled=${!ready} title=${withKeys('Send now, while they work', 'mod+enter')} onClick=${() => send(true)}>Send now</button>`}
           ${working && empty ? html`<button type="button" class="send-btn" aria-label="Stop" title="Stop (Esc)" onClick=${stop}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect class="stop-square" x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg></button>`
+            : !pc && empty && !sending ? html`<button type="button" class="send-btn quiet" aria-label="Dictate" title="Dictate" onClick=${dictate}><${Icon} name="mic"/></button>`
             : html`<button type="button" class="send-btn" aria-label=${working ? 'Add to the queue' : 'Send'} title=${working ? 'Send when they are done (Enter)' : pc ? 'Send (Enter)' : 'Send'} disabled=${!ready} onClick=${() => send()}>${sending ? html`<span class="spinner"/>` : html`<${Icon} name="send"/>`}</button>`}</div>`}
         ${dropping && html`<div class="drop-hint" aria-hidden="true"><${Icon} name="clip"/>Drop to attach</div>`}
       </div>
@@ -132,16 +145,17 @@ export function Composer() {
 
 /** The one thing that stands in the way, or is worth knowing, with the button that fixes it. */
 function noticeFor(s, to) {
-  const {agents} = s, on = connected({agents}), off = s.members.filter(id => agents[id]?.state !== 'connected');
+  // While the engine still checks a sign-in there is nothing to say.
+  const {agents} = s, on = connected({agents}), missing = id => agents[id] && !['connected', 'unknown'].includes(agents[id].state), off = s.members.filter(missing);
   const project = s.projects.find(p => p.key === s.projectKey), connect = id => {
     const agent = agents[id];
     return agent.state === 'connecting' ? {agent: id, busy: true, text: agent.detail || `Connecting ${NAMES[id]}…`, action: agent.needsCode ? 'Enter code' : '', run: () => setUi({page: {name: 'connect'}})}
       : {agent: id, text: agent.error || `${NAMES[id]} is not connected.`, action: agent.error ? 'Try again' : 'Connect', run: () => act('connect.start', {agent: id})};
   };
-  if (!on.length) return {blocks: true, icon: 'user', text: 'Connect an agent to start.', action: 'Connect', run: () => setUi({page: {name: 'connect'}})};
+  if (!on.length && !AGENTS.some(id => agents[id]?.state === 'unknown')) return {blocks: true, icon: 'user', text: 'Connect an agent to start.', action: 'Connect', run: () => setUi({page: {name: 'connect'}})};
   if (project && !s.pc && s.files === false) return {blocks: true, icon: 'lock', text: `Ensemble may not open your files yet, so it cannot work in ${project.name}.`, action: 'Allow', run: () => act('ui.storageAccess')};
   if (project && project.available === false) return {blocks: true, icon: 'folder', text: `The folder of ${project.name} cannot be found.`, action: 'Open folder', run: () => act('project.pick')};
-  const away = to.find(id => agents[id]?.state !== 'connected');
+  const away = to.find(missing);
   if (away) return {blocks: true, ...connect(away)};
   if (off.length && off.length === s.members.length && !to.length) return {blocks: true, ...connect(off[0])};
   if (off.length && !to.length) { const it = connect(off[0]); return it.busy ? it : {...it, text: agents[off[0]].error || `${list(off.map(id => NAMES[id]))} ${off.length > 1 ? 'are' : 'is'} not connected and will not take part.`}; }

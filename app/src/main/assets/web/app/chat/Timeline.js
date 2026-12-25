@@ -2,7 +2,7 @@
 import {html, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from '../../vendor/preact.js';
 import {NAMES, loadOlder, useStore} from '../store.js';
 import {Icon} from '../icons.js';
-import {Button} from '../ui.js';
+import {Button, Skeleton} from '../ui.js';
 import {Activity, Author, Reply, UserMessage} from './Message.js';
 import {TeamRun} from './TeamRun.js';
 import {cls} from '../format.js';
@@ -67,7 +67,7 @@ function Older({box}) {
     const observer = new IntersectionObserver(entries => entries.some(entry => entry.isIntersecting) && load(), {root: box.current, rootMargin: '600px 0px 0px'});
     observer.observe(ref.current); return () => observer.disconnect();
   }, [state]);
-  return html`<div ref=${ref} class="older" aria-busy=${String(state === 'loading')}>${state === 'failed' ? html`<${Button} size="sm" kind="ghost" icon="retry" onClick=${load}>Load earlier messages<//>` : html`<span class="sr-only">Loading earlier messages</span><i/><i/><i/>`}</div>`;
+  return html`<div ref=${ref} class="older" aria-busy=${String(state === 'loading')}>${state === 'failed' ? html`<${Button} size="sm" kind="ghost" icon="retry" onClick=${load}>Load earlier messages<//>` : html`<${Skeleton} label="Loading earlier messages" lines=${3}/>`}</div>`;
 }
 
 function Row({row, last, crowd, waiting}) {

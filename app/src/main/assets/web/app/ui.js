@@ -21,6 +21,8 @@ export function Segmented({value, options, onChange, label}) {
 }
 export const Field = ({label, hint, children}) => html`<label class="field"><span>${label}</span>${children}${hint && html`<small>${hint}</small>`}</label>`;
 export const Empty = ({icon, title, children}) => html`<div class="empty">${icon && html`<${Icon} name=${icon}/>`}<h3>${title}</h3>${children}</div>`;
+/** Grey lines where something is about to be. */
+export const Skeleton = ({label = 'Loading', lines = 4}) => html`<div class="skeleton" role="status" aria-label=${label}>${Array.from({length: lines}, (_, i) => html`<i key=${i}/>`)}</div>`;
 export function DiffStat({additions = 0, deletions = 0}) {
   return html`<span class="diffstat" aria-label=${additions + ' lines added, ' + deletions + ' removed'}>${additions > 0 && html`<span class="add">+${additions}</span>`}${deletions > 0 && html`<span class="del">−${deletions}</span>`}</span>`;
 }
@@ -35,6 +37,8 @@ export function useLayer(open, close) {
     return () => { layers.splice(layers.indexOf(layer), 1); };
   }, [open]);
 }
+/** Something is open that has the keyboard: a dialog, a menu, search. */
+export const covered = () => !!document.querySelector('[aria-modal="true"],.menu');
 export function closeTopLayer() { const top = layers[layers.length - 1]; if (!top) return false; top.close(); return true; }
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.defaultPrevented && closeTopLayer()) event.preventDefault(); });
 
@@ -52,7 +56,8 @@ export function useFocusTrap(ref, initial) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
     root.addEventListener('keydown', keep);
-    return () => { root.removeEventListener('keydown', keep); if (before?.isConnected) before.focus?.({preventScroll: true}); };
+    // Unless something else took the focus on purpose.
+    return () => { root.removeEventListener('keydown', keep); const now = document.activeElement; if (before?.isConnected && (now === document.body || root.contains(now))) before.focus?.({preventScroll: true}); };
   }, []);
 }
 
@@ -139,6 +144,8 @@ export function useNow(on, ms = 1000) {
   useEffect(() => { if (!on) return; set(Date.now()); const timer = setInterval(() => set(Date.now()), ms); return () => clearInterval(timer); }, [on, ms]);
   return now;
 }
+/** From this width on, the side panel stands beside the chat instead of over it. */
+export const DOCKED = '(min-width: 1100px)';
 export function useWide(query = '(min-width: 900px)') {
   const [wide, set] = useState(() => matchMedia(query).matches);
   useEffect(() => { const list = matchMedia(query), change = () => set(list.matches); list.addEventListener('change', change); change(); return () => list.removeEventListener('change', change); }, [query]);

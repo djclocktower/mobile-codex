@@ -1,6 +1,6 @@
 /* The user's own command line in the project folder. The engine runs one command at a time, each in a new shell. */
 import {html, memo, useEffect, useLayoutEffect, useReducer, useRef, useState} from '../../vendor/preact.js';
-import {act, toast, useStore} from '../store.js';
+import {act, persist, saved, toast, useStore} from '../store.js';
 import {call, on} from '../bridge.js';
 import {Icon} from '../icons.js';
 import {Button, Empty, IconButton, Menu, MenuItem, MenuLabel, useWide} from '../ui.js';
@@ -47,9 +47,7 @@ export function appendOutput(out, text) {
 const plain = entry => [...entry.out.blocks.flatMap(b => b.lines), drawLine(entry.out.open, entry.out.style).spans].map(line => line.map(([, text]) => text).join('')).join('\n').trimEnd();
 
 /* ---- Session: lives as long as the window, so the transcript survives closing the panel ---- */
-const HISTORY = 'ensemble.terminalHistory';
-const saved = () => { try { return JSON.parse(localStorage.getItem(HISTORY)) || []; } catch { return []; } };
-const session = {entries: [], id: '', revision: -1, running: false, stopping: false, starting: '', history: saved()};
+const session = {entries: [], id: '', revision: -1, running: false, stopping: false, starting: '', history: saved('terminalHistory') || []};
 const watchers = new Set();
 const redraw = () => { for (const fn of watchers) fn(); };
 const last = () => session.entries[session.entries.length - 1];
@@ -75,7 +73,7 @@ on('terminal.output', data => {
 function remember(command) {
   if (command.startsWith(' ')) return;            // like a shell: a leading space keeps it out of the history
   session.history = [...session.history.filter(c => c !== command), command].slice(-60);
-  try { localStorage.setItem(HISTORY, JSON.stringify(session.history)); } catch { /* private window */ }
+  persist('terminalHistory', session.history);
 }
 async function run(command) {
   session.starting = command.trim();

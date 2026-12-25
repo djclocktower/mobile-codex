@@ -1,8 +1,9 @@
 /* The open chat's name, where it works, and the side panels. */
 import {html, useRef, useState} from '../../vendor/preact.js';
-import {act, setUi, useStore} from '../store.js';
+import {act, useStore} from '../store.js';
 import {IconButton, Menu, MenuItem, MenuSep} from '../ui.js';
 import {Icon} from '../icons.js';
+import {withKeys} from './Shortcuts.js';
 import {ATTENTION, deleteChat, newChat, renameChat, togglePanel, toggleSidebar} from './actions.js';
 
 /** Click the name to change it. Enter or clicking away keeps it, Escape does not. */
@@ -39,7 +40,7 @@ export function Topbar({wide}) {
       ${s.id && html`<${MenuSep}/><${MenuItem} icon="edit" onClick=${go(() => renameChat(s))}>Rename chat<//><${MenuItem} icon="trash" danger onClick=${go(() => deleteChat(s))}>Delete chat<//>`}`; }}<//>
   </header>`;
   return html`<header class="topbar">
-    ${s.hidden && html`<${IconButton} icon="sidebar" size="sm" class="badge-host" label="Show the sidebar (Ctrl B)" onClick=${() => toggleSidebar(true)}><${Icon} name="sidebar"/>${s.elsewhere && html`<i class="dot-badge"/>`}<//><${IconButton} icon="compose" size="sm" label="New chat" onClick=${() => newChat()}/>`}
+    ${s.hidden && html`<${IconButton} icon="sidebar" size="sm" class="badge-host" label=${withKeys('Show the sidebar', 'mod+b')} onClick=${() => toggleSidebar(true)}><${Icon} name="sidebar"/>${s.elsewhere && html`<i class="dot-badge"/>`}<//><${IconButton} icon="compose" size="sm" label="New chat" onClick=${() => newChat()}/>`}
     <div class="topbar-title">${s.id && html`<${Title} key=${s.id} id=${s.id} title=${s.title}/>`}${where}</div>
     ${stop}<div class="topbar-views" role="group" aria-label="Side panel">${views.map(([name, icon, label]) => name === 'team'
       ? html`<button key="team" type="button" class="chip team-chip" aria-pressed=${String(s.panel === name)} aria-label=${`Team, ${s.team.trim() ? s.team.replace('/', ' of ') + ' tasks done' : 'planning'}`} title="Team" onClick=${() => togglePanel(name)}><${Icon} name="team"/>${s.team.trim() ? html`<span class="tnum">${s.team}</span>` : 'Planning'}</button>`

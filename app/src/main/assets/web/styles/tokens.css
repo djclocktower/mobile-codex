@@ -26,18 +26,19 @@
   --panel: oklch(.968 .003 265);       /* sidebar, side panel */
   --surface: oklch(1 0 0);             /* composer, cards, menus */
   --sunken: oklch(.955 .004 265);      /* code, inputs, wells */
-  --hover: oklch(.25 .02 265 / .055);
+  --tint: oklch(.25 .02 265 / .055);
+  --hover: var(--tint);
   --press: oklch(.25 .02 265 / .1);
   --line: oklch(.25 .02 265 / .11);
   --line-strong: oklch(.25 .02 265 / .2);
   --text: oklch(.235 .012 265);
   --text-2: oklch(.455 .014 265);      /* secondary, 4.5:1 on --bg and --panel */
-  --text-3: oklch(.545 .013 265);      /* hints and timestamps, 4.5:1 on --bg */
+  --text-3: oklch(.525 .013 265);      /* hints and timestamps, 4.5:1 on every surface */
   --ink: oklch(.235 .012 265);         /* primary button */
   --on-ink: oklch(.985 .002 265);
   --focus: oklch(.55 .02 265);
 
-  --ok: oklch(.5 .12 152); --ok-bg: oklch(.95 .035 152);
+  --ok: oklch(.5 .12 152);
   --bad: oklch(.52 .19 26); --bad-bg: oklch(.955 .025 26);
   --warn: oklch(.52 .11 75); --warn-bg: oklch(.955 .045 85);
 
@@ -68,7 +69,7 @@
   --panel: oklch(.16 .006 265);
   --surface: oklch(.225 .007 265);
   --sunken: oklch(.15 .006 265);
-  --hover: oklch(.95 .01 265 / .06);
+  --tint: oklch(.95 .01 265 / .06);
   --press: oklch(.95 .01 265 / .11);
   --line: oklch(.95 .01 265 / .095);
   --line-strong: oklch(.95 .01 265 / .18);
@@ -78,7 +79,7 @@
   --ink: oklch(.945 .004 265);
   --on-ink: oklch(.2 .01 265);
   --focus: oklch(.75 .02 265);
-  --ok: oklch(.78 .14 152); --ok-bg: oklch(.28 .045 152);
+  --ok: oklch(.78 .14 152);
   --bad: oklch(.74 .15 24); --bad-bg: oklch(.285 .06 24);
   --warn: oklch(.82 .12 82); --warn-bg: oklch(.29 .045 80);
   --claude: oklch(.72 .135 42); --claude-text: oklch(.8 .1 45); --claude-bg: oklch(.285 .04 42);
@@ -94,6 +95,8 @@
 @media (hover: hover) and (pointer: fine) {
   :root { --control: 2.25rem; --control-sm: 1.875rem; --row: 2.125rem; --t-md: .875rem; --t-read: .9375rem; }
 }
+/* A finger leaves :hover behind: only a pointer lights things up. */
+@media (hover: none) { :root { --hover: transparent; } }
 @media (prefers-reduced-motion: reduce) { :root { --fast: 0ms; --med: 0ms; --slow: 0ms; } }
 
 [data-agent='claude'] { --agent: var(--claude); --agent-text: var(--claude-text); --agent-bg: var(--claude-bg); }

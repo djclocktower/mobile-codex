@@ -35,7 +35,7 @@ export function withoutAddress(text) {
 /** The other way round, to edit a message that was already queued. */
 export const withAddress = (text, to = []) => to.filter(id => !recipients(text).includes(id)).map(id => '@' + NAMES[id] + ' ').join('') + text;
 const picked = new Set();   // finished file mentions, so the menu does not open on them again
-function fileMention(path) { picked.add(path); return /[\s"]/.test(path) ? `@"${path}"` : '@' + path; }
+export function fileMention(path) { picked.add(path); return /[\s"]/.test(path) ? `@"${path}"` : '@' + path; }
 
 /** The unfinished "@word" before the caret. */
 export function trigger(text, caret) {

@@ -6,7 +6,7 @@ check('agents: model, effort, accounts and signing out', {}, async ({page, calle
   await page.getByRole('button', {name: 'Agents and usage'}).click();
   await button('Claude model: Opus').click(); await page.getByRole('menuitemradio', {name: 'Haiku'}).click(); assert.deepEqual(await called('agent.set'), {agent: 'claude', model: 'haiku', effort: '', fast: false});
   await page.getByRole('button', {name: /^Claude effort/}).waitFor({state: 'detached'});
-  await button('Codex effort: Medium').click(); await page.getByRole('menuitemradio', {name: 'Extra high'}).click(); assert.deepEqual(await called('agent.set', 2), {agent: 'codex', model: 'gpt-codex', effort: 'xhigh', fast: false});
+  await button('Codex effort: Medium').click(); await page.getByRole('menuitemradio', {name: 'Extra'}).click(); assert.deepEqual(await called('agent.set', 2), {agent: 'codex', model: 'gpt-codex', effort: 'xhigh', fast: false});
   await page.getByRole('switch', {name: 'Codex fast mode'}).click(); assert.equal((await called('agent.set', 3)).fast, true);
   assert.equal(await page.getByRole('meter', {name: 'Week left'}).nth(1).getAttribute('aria-valuenow'), '9');
   await page.getByRole('radio', {name: 'work@example.com'}).click(); assert.deepEqual(await called('connect.switch'), {agent: 'codex', key: 'b'});

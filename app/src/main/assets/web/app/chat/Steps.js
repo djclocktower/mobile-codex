@@ -26,7 +26,7 @@ const target = step => { const title = String(step.title || step.path || '').tri
 export const stepLabel = step => [kindOf(step)[step.state === 'running' ? 1 : 2], target(step) || (step.kind === 'command' ? 'a command' : '')].filter(Boolean).join(' ');
 
 /** "Read 4 files, edited 2, ran 1 command" */
-export function summarize(steps) {
+function summarize(steps) {
   const groups = new Map();
   for (const step of steps) { const kind = KINDS[step.kind] ? step.kind : 'tool'; if (!groups.has(kind)) groups.set(kind, new Set()); groups.get(kind).add(FILES.includes(kind) ? step.path || step.title : step.id); }
   let files = false;
@@ -62,7 +62,7 @@ function Line({step}) {
 
 const ESCAPES = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
 /** What a terminal would show in the end: no colour codes, and a line that was redrawn only once. */
-export const terminalText = text => String(text || '').replace(ESCAPES, '').replace(/\r\n/g, '\n').split('\n').map(line => line.includes('\r') ? line.split('\r').filter(Boolean).pop() || '' : line).join('\n').replace(/^\n+|\s+$/g, '');
+const terminalText = text => String(text || '').replace(ESCAPES, '').replace(/\r\n/g, '\n').split('\n').map(line => line.includes('\r') ? line.split('\r').filter(Boolean).pop() || '' : line).join('\n').replace(/^\n+|\s+$/g, '');
 export function Output({text, command = '', running = false, label = 'Output'}) {
   const ref = useRef(), follow = useRef(true), shown = terminalText(text);
   // The end is what matters: it starts there, and stays there unless the reader scrolls.

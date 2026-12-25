@@ -1,8 +1,8 @@
 /* The workspace beside the chat: a column on a wide window, a sheet on a small one. */
 import {html, useLayoutEffect, useRef} from '../../vendor/preact.js';
-import {setUi, useStore} from '../store.js';
+import {persist, saved, setUi, useStore} from '../store.js';
 import {Icon} from '../icons.js';
-import {IconButton, useFocusTrap, useLayer, useWide} from '../ui.js';
+import {DOCKED, IconButton, useFocusTrap, useLayer, useWide} from '../ui.js';
 import {cls} from '../format.js';
 import {Team} from './Team.js';
 import {Changes} from './Changes.js';
@@ -12,11 +12,11 @@ import {Terminal} from './Terminal.js';
 const TABS = [['team', 'Team', 'team', Team], ['changes', 'Changes', 'diff', Changes], ['files', 'Files', 'folder', Files], ['terminal', 'Terminal', 'terminal', Terminal]];
 const close = () => setUi({panel: null, panelArg: null});
 
-const WIDTH = 'ensemble.panelWidth', MIN = 320, root = document.documentElement;
+const MIN = 320, root = document.documentElement;
 /** The chat always keeps enough room to read, whatever width was saved on a larger screen. */
 function setWidth(px) { if (px) root.style.setProperty('--panel-width', `min(${px}px, calc(100vw - 42rem))`); else root.style.removeProperty('--panel-width'); }
-function saveWidth(px) { try { if (px) localStorage.setItem(WIDTH, px); else localStorage.removeItem(WIDTH); } catch { /* private window */ } }
-try { setWidth(Number(localStorage.getItem(WIDTH)) || 0); } catch { /* private window */ }
+const saveWidth = px => persist('panelWidth', px);
+setWidth(saved('panelWidth'));
 
 function Resizer({panel}) {
   const width = () => Math.round(panel.current.getBoundingClientRect().width);
@@ -44,7 +44,7 @@ function Sheet({panel}) { useLayer(true, close); useFocusTrap(panel); return nul
 
 export function Panel() {
   const {panel, arg, team} = useStore(({ui, engine}) => ({panel: ui.panel, arg: ui.panelArg, team: engine.thread?.runs?.length > 0}));
-  const docked = useWide('(min-width: 1100px)'), ref = useRef(), tabs = useRef();
+  const docked = useWide(DOCKED), ref = useRef(), tabs = useRef();
   // Another chat may have no team; its changes are the closest thing to look at.
   const name = panel === 'team' && !team ? 'changes' : panel, shown = TABS.filter(([id]) => id !== 'team' || team);
   const [, label, , Body] = TABS.find(([id]) => id === name) || TABS[1];

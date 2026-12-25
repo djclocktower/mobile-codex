@@ -2,7 +2,7 @@
 import {html, useCallback, useEffect, useMemo, useRef, useState} from '../../vendor/preact.js';
 import {act, toast, useStore} from '../store.js';
 import {call} from '../bridge.js';
-import {Button, Dialog, Field, IconButton, Switch, ask} from '../ui.js';
+import {Button, Dialog, Field, IconButton, Skeleton, Switch, ask} from '../ui.js';
 import {Icon} from '../icons.js';
 import {bytes, plural} from '../format.js';
 import {openLink} from '../shell/actions.js';
@@ -10,7 +10,6 @@ import {rank} from '../shell/search.js';
 import {Row, Section} from './parts.js';
 
 const rpc = (method, params = {}) => call('rpc', {method, params});
-const Loading = () => html`<div class="skeleton"/><div class="skeleton"/>`;
 const failed = error => toast(error.message, {tone: 'error', ms: 6000});
 /** Loads a list and keeps it. `reload(true)` also makes Codex look at the disk again. */
 function useList(load, deps) {
@@ -27,7 +26,7 @@ function Skills({at, cwds}) {
   const set = (skill, enabled) => rpc('skills/config/write', {path: skill.path, enabled}).then(() => reload(true), failed);
   return html`<${Section} id="skills" at=${at} title="Skills" action=${html`<${Button} size="sm" kind="ghost" icon="plus" onClick=${add}>Add<//>`}>
     <p class="set-note">Know-how for a kind of work, kept in a folder with a SKILL.md file.</p>
-    ${!skills ? html`<${Loading}/>` : (all ? skills : skills.slice(0, 6)).map(s => html`<${Row} key=${s.path} label=${s.interface?.displayName || s.name} hint=${s.interface?.shortDescription || s.shortDescription || s.description}><${Switch} label=${s.name} checked=${s.enabled !== false} onChange=${on => set(s, on)}/><//>`)}
+    ${!skills ? html`<${Skeleton} lines=${3}/>` : (all ? skills : skills.slice(0, 6)).map(s => html`<${Row} key=${s.path} label=${s.interface?.displayName || s.name} hint=${s.interface?.shortDescription || s.shortDescription || s.description}><${Switch} label=${s.name} checked=${s.enabled !== false} onChange=${on => set(s, on)}/><//>`)}
     ${skills?.length > 6 && html`<button type="button" class="link" onClick=${() => setAll(!all)}>${all ? 'Show less' : `Show all ${skills.length}`}</button>`}<${Problem} error=${error} retry=${reload}/><//>`;
 }
 
@@ -59,7 +58,7 @@ function Plugins({at, cwds, onChange}) {
   const remove = async p => { if (await ask({title: `Remove ${pluginName(p)}?`, confirm: 'Remove', danger: true})) rpc('plugin/uninstall', {pluginId: p.id}).then(changed, failed); };
   return html`<${Section} id="plugins" at=${at} title="Plugins" action=${plugins?.length > 0 && html`<${Button} size="sm" kind="ghost" icon="search" onClick=${() => setBrowse(true)}>Browse<//>`}>
     <p class="set-note">Ready-made sets of skills and connectors.</p>
-    ${!plugins ? html`<${Loading}/>` : mine.map(p => html`<${Row} key=${p.id} label=${pluginName(p)} hint=${p.interface?.shortDescription}>
+    ${!plugins ? html`<${Skeleton} lines=${3}/>` : mine.map(p => html`<${Row} key=${p.id} label=${pluginName(p)} hint=${p.interface?.shortDescription}>
       <${IconButton} icon="trash" size="sm" label=${'Remove ' + pluginName(p)} onClick=${() => remove(p)}/><${Switch} label=${pluginName(p)} checked=${p.enabled} onChange=${on => rpc('config/value/write', {keyPath: `plugins.${JSON.stringify(p.id)}.enabled`, value: on, mergeStrategy: 'replace'}).then(changed, failed)}/><//>`)}
     <${Problem} error=${error} retry=${reload}/>${browse && html`<${Browse} plugins=${plugins} onClose=${() => setBrowse(false)} onChange=${changed}/>`}<//>`;
 }
@@ -89,7 +88,7 @@ function Connectors({at, version}) {
   const remove = async name => { if (await ask({title: `Remove ${name}?`, confirm: 'Remove', danger: true})) rpc('config/value/write', {keyPath: 'mcp_servers.' + name, value: null, mergeStrategy: 'replace'}).then(() => rpc('config/mcpServer/reload')).then(() => reload(), failed); };
   return html`<${Section} id="connectors" at=${at} title="Connectors" action=${html`<${Button} size="sm" kind="ghost" icon="plus" onClick=${() => setAdding(true)}>Add<//>`}>
     <p class="set-note">Let agents use other services, such as your issue tracker or a database.</p>
-    ${!rows.length && !servers ? html`<${Loading}/>` : rows.map(s => { const signedOut = s.authStatus === 'notLoggedIn'; return html`<${Row} key=${s.name} label=${s.name} hint=${s.checking ? 'Checking…' : signedOut ? 'Needs you to sign in' : s.toolsError ? 'Does not answer' : plural(Object.keys(s.tools || {}).length, 'tool')}>
+    ${!rows.length && !servers ? html`<${Skeleton} lines=${3}/>` : rows.map(s => { const signedOut = s.authStatus === 'notLoggedIn'; return html`<${Row} key=${s.name} label=${s.name} hint=${s.checking ? 'Checking…' : signedOut ? 'Needs you to sign in' : s.toolsError ? 'Does not answer' : plural(Object.keys(s.tools || {}).length, 'tool')}>
       ${signedOut && html`<${Button} size="sm" onClick=${() => signIn(s.name)}>Sign in<//>`}${s.own && html`<${IconButton} icon="trash" size="sm" label=${'Remove ' + s.name} onClick=${() => remove(s.name)}/>`}<//>`; })}
     <${Problem} error=${error} retry=${reload}/>${adding && html`<${AddConnector} onClose=${() => setAdding(false)} onAdded=${reload}/>`}<//>`;
 }

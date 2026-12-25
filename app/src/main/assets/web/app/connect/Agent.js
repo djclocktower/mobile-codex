@@ -20,7 +20,7 @@ function Details({log}) {
 function Code({id}) {
   const [code, setCode] = useState(''), [sending, setSending] = useState(false);
   const send = async event => { event.preventDefault(); if (!code.trim() || sending) return; setSending(true); await act('connect.code', {agent: id, code: code.trim()}); setSending(false); };
-  return html`<form class="agent-code" onSubmit=${send}><label for=${'code-' + id}>Your browser shows a code. Copy it and paste it here.</label>
+  return html`<form class="agent-code" onSubmit=${send}><label for=${'code-' + id}>Paste the code your browser shows. If there is none, paste the whole address of the page it ended on.</label>
     <div><input class="input mono" id=${'code-' + id} autocomplete="one-time-code" autocapitalize="off" spellcheck=${false} value=${code} onInput=${e => setCode(e.target.value)}/><${Button} kind="primary" type="submit" busy=${sending} disabled=${!code.trim()}>Continue<//></div></form>`;
 }
 function Progress({agent, id}) {
@@ -29,7 +29,7 @@ function Progress({agent, id}) {
     <ol class="agent-steps">${STEPS.map((name, i) => html`<li key=${name} class=${cls(i < at && 'done', i === at && (known ? 'now' : 'now waiting'))} aria-current=${i === at ? 'step' : undefined}>
       <i><b style=${{width: i < at ? '100%' : i === at && known ? Math.max(4, agent.progress * 100) + '%' : undefined}}/></i><span>${name}${i === at && known && html` <em class="tnum">${Math.round(agent.progress * 100)}%</em>`}</span></li>`)}</ol>
     ${agent.needsCode ? html`<${Code} id=${id}/>` : html`<p class="agent-says" role="status">${agent.detail || SAYS[agent.step] || SAYS.preparing}</p>`}
-    <div class="agent-actions">${agent.url && html`<${Button} size="sm" icon="external" onClick=${() => act('connect.open', {agent: id})}>Open the page again<//>`}<${Details} log=${agent.log}/></div>
+    <div class="agent-actions">${agent.url && html`<${Button} size="sm" icon="external" onClick=${() => act('connect.open', {agent: id})}>Open the page again<//>`}${agent.step === 'waiting' && !agent.needsCode && html`<${Button} kind="ghost" size="sm" onClick=${() => act('connect.open', {agent: id, manual: true})}>Browser did not come back?<//>`}<${Details} log=${agent.log}/></div>
   </div>`;
 }
 

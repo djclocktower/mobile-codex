@@ -1,15 +1,14 @@
 /* Projects with their chats. A column on a wide screen, a drawer on a phone. */
 import {html, memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from '../../vendor/preact.js';
-import {AGENTS, NAMES, connected, setUi, useStore} from '../store.js';
+import {AGENTS, NAMES, persist, saved, setUi, useStore} from '../store.js';
+import {tightest} from '../agents.js';
 import {Button, IconButton, Menu, MenuItem, MenuLabel, Popover, Spinner, useLayer, useNow} from '../ui.js';
 import {Icon, Logo, Mark} from '../icons.js';
 import {ago, cls, resets} from '../format.js';
 import {useUpdates} from '../settings/updates.js';
 import {ATTENTION, NO_PROJECT, createProject, deleteChat, newChat, openChat, openPage, openSettings, pickProject, recent, removeProject, renameChat, renameProject, toggleSidebar} from './actions.js';
-import {Keys, Shortcuts, useShortcuts} from './Shortcuts.js';
+import {Keys, Shortcuts, useShortcuts, withKeys} from './Shortcuts.js';
 
-const read = key => { try { return JSON.parse(localStorage.getItem('ensemble.' + key)); } catch { return null; } };
-const write = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
 const OPEN_GROUPS = 5, ROWS = 6;
 const STATUS = {working: 'Working', approval: 'Needs you', unread: 'New reply', error: 'Stopped with an error'};
 
@@ -61,7 +60,7 @@ function Group({group, open, onToggle, current, now}) {
   return html`<section class=${cls('group', menu && 'open')} aria-label=${name}>
     <div class="group-row" ref=${head} ...${hold}>
       <button type="button" class="group-head" aria-expanded=${String(open)} title=${group.path || undefined} onClick=${onToggle}>
-        <${Icon} name="right" size="sm"/><span class="truncate">${name}</span>${!available && html`<small>Folder missing</small>`}
+        <${Icon} name="right" size="sm"/><span class="truncate">${name}</span>${!available && html`<small>Folder not found</small>`}
         ${alert && html`<span class=${cls('group-alert', alert)}>${alert === 'working' ? html`<${Spinner}/>` : html`<i class="dot"/>`}<span class="sr-only">${STATUS[alert]}</span></span>`}
       </button>
       ${key && html`<button type="button" class="icon-btn sm row-more" aria-label=${'Options for ' + name} title="Options" aria-haspopup="menu" aria-expanded=${String(menu)} onClick=${() => setMenu(true)}><${Icon} name="more"/></button>`}
@@ -78,26 +77,24 @@ function Group({group, open, onToggle, current, now}) {
 
 function Chats() {
   const engine = useStore(s => ({threads: s.engine.threads, projects: s.engine.projects, project: s.engine.project, current: s.engine.thread?.id}));
-  const [toggled, setToggled] = useState(() => read('groups') || {}), now = useNow(true, 60e3);
+  const [toggled, setToggled] = useState(() => saved('groups') || {}), now = useNow(true, 60e3);
   const rows = useMemo(() => groups(engine), [engine.threads, engine.projects, engine.project]);
   if (!rows.length) return html`<div class="side-list"><p class="side-empty">Your projects and chats appear here.</p></div>`;
   return html`<nav class="side-list" aria-label="Chats">${rows.map((group, i) => {
     const open = toggled[group.key] ?? (i < OPEN_GROUPS || group.threads.some(t => t.id === engine.current));
-    return html`<${Group} key=${group.key} group=${group} open=${open} current=${engine.current} now=${now} onToggle=${() => { const next = {...toggled, [group.key]: !open}; setToggled(next); write('groups', next); }}/>`;
+    return html`<${Group} key=${group.key} group=${group} open=${open} current=${engine.current} now=${now} onToggle=${() => { const next = {...toggled, [group.key]: !open}; setToggled(next); persist('groups', next); }}/>`;
   })}</nav>`;
 }
 
-/** The limit that runs out first is the one worth knowing. */
-const lowest = usage => [...usage || []].sort((a, b) => a.remaining - b.remaining)[0];
 function Footer() {
-  const engine = useStore(s => s.engine), ready = connected(engine), update = useUpdates();
-  const shown = AGENTS.filter(id => ready.includes(id) || engine.agents[id]?.state === 'connecting');
+  const engine = useStore(s => s.engine), update = useUpdates();
+  const shown = AGENTS.filter(id => ['connected', 'connecting', 'unknown'].includes(engine.agents[id]?.state));
   return html`<div class="side-foot">
     ${(update.available || update.ready) && html`<button type="button" class="side-row" onClick=${() => openSettings('about')}><${Icon} name="download"/><span class="grow truncate">Version ${update.candidate?.versionName} is ${update.ready ? 'ready to install' : 'available'}</span></button>`}
     <div class="side-agents">
       ${shown.length ? html`<button type="button" class="usage" aria-label="Agents and usage" onClick=${() => openSettings('agents')}>${shown.map(id => {
-        const limit = lowest(engine.agents[id].usage), busy = !ready.includes(id);
-        return html`<span key=${id} class=${cls('usage-item', limit?.remaining < 10 && 'low')} title=${busy ? `${NAMES[id]}: connecting` : limit ? `${NAMES[id]}: ${Math.round(limit.remaining)}% left (${[limit.label, resets(limit.resetsAt)].filter(Boolean).join(', ')})` : `${NAMES[id]}: connected`}>
+        const limit = tightest(engine.agents[id]), busy = engine.agents[id].state === 'connecting';
+        return html`<span key=${id} class=${cls('usage-item', limit?.remaining < 10 && 'low')} title=${busy ? `${NAMES[id]}: connecting` : limit ? `${NAMES[id]}: ${Math.round(limit.remaining)}% left (${[limit.label, resets(limit.resetsAt)].filter(Boolean).join(', ')})` : `${NAMES[id]}: ${engine.agents[id].state === 'unknown' ? 'checking' : 'connected'}`}>
           <${Mark} agent=${id} bare working=${busy}/>${limit && !busy && html`<span class="tnum">${Math.round(limit.remaining)}%</span>`}</span>`; })}</button>`
         : html`<${Button} size="sm" onClick=${() => openPage('connect')}>Connect an agent<//>`}
       <${IconButton} icon="settings" label="Settings" onClick=${() => openSettings()}/>
@@ -108,9 +105,9 @@ function Footer() {
 const MIN = 13, MAX = 28, widthOf = value => Math.min(MAX, Math.max(MIN, value));
 /** Drag the edge, or focus it and use the arrow keys. Double-click goes back to the normal width. */
 function Resizer() {
-  const [width, setWidth] = useState(() => widthOf(read('sidebarWidth') || 17)), rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const [width, setWidth] = useState(() => widthOf(saved('sidebarWidth') || 17)), rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
   useLayoutEffect(() => { document.documentElement.style.setProperty('--sidebar', width + 'rem'); }, [width]);
-  const set = value => { const next = widthOf(value); setWidth(next); write('sidebarWidth', next); };
+  const set = value => { const next = widthOf(value); setWidth(next); persist('sidebarWidth', next); };
   return html`<div class="resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin=${MIN} aria-valuemax=${MAX} aria-valuenow=${Math.round(width)} tabindex="0"
     onDblClick=${() => set(17)} onKeyDown=${e => { if (e.key === 'ArrowLeft') set(width - 1); else if (e.key === 'ArrowRight') set(width + 1); }}
     onPointerDown=${e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
@@ -157,7 +154,7 @@ export function Sidebar({wide, open}) {
       <div class="side-head"><${Logo} size=${22}/><b class="grow">Ensemble</b>
         <${Menu} label="Add a project" align="end" button=${props => html`<button type="button" class="icon-btn sm" aria-label="Add a project" title="Add a project" ...${props}><${Icon} name="folderPlus"/></button>`}>${close => html`
           <${MenuItem} icon="folder" onClick=${() => { close(); pickProject(); }}>Open a folder<//><${MenuItem} icon="folderPlus" onClick=${() => { close(); createProject(); }}>New project<//>`}<//>
-        ${wide && html`<${IconButton} icon="sidebar" size="sm" label="Hide the sidebar (Ctrl B)" onClick=${() => toggleSidebar(true)}/>`}</div>
+        ${wide && html`<${IconButton} icon="sidebar" size="sm" label=${withKeys('Hide the sidebar', 'mod+b')} onClick=${() => toggleSidebar(true)}/>`}</div>
       <div class="side-top">
         <button type="button" class="side-row" onClick=${() => newChat()}><${Icon} name="compose"/><span class="grow">New chat</span><${Keys} combo="mod+shift+o"/></button>
         <button type="button" class="side-row" onClick=${() => setUi({palette: true, sidebar: false})}><${Icon} name="search"/><span class="grow">Search</span><${Keys} combo="mod+k"/></button>

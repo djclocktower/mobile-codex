@@ -36,7 +36,7 @@ export function pasteFiles(key, files) {
   window.dispatchEvent(new DragEvent('drop', {dataTransfer: data, cancelable: true}));
 }
 
-export function Thumb({file}) {
+function Thumb({file}) {
   const [broken, setBroken] = useState(false);
   return file.image && !broken ? html`<img src=${'/images/' + (typeof file.image === 'string' ? file.image : file.id)} alt="" onError=${() => setBroken(true)}/>` : html`<span class="file-chip-icon"><${Icon} name=${file.image ? 'image' : 'file'}/></span>`;
 }

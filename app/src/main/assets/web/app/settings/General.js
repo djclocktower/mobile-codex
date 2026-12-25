@@ -2,7 +2,7 @@
 import {html, useEffect, useRef, useState} from '../../vendor/preact.js';
 import {AGENTS, NAMES, act, setUi, toast, useStore} from '../store.js';
 import {call, on} from '../bridge.js';
-import {Button, Segmented, Switch} from '../ui.js';
+import {Button, Segmented, Skeleton, Switch} from '../ui.js';
 import {openPage} from '../shell/actions.js';
 import {Keys} from '../shell/Shortcuts.js';
 import {Row, Section, Select} from './parts.js';
@@ -28,23 +28,25 @@ function Notifications({pc}) {
 const KEY = {claude: 'claude', gemini: 'agy'};
 const readOne = id => id === 'codex' ? call('instructions.read') : call('instructions.provider.read', {provider: KEY[id]});
 const saveOne = (id, content, revision) => id === 'codex' ? call('instructions.save', {content}) : call('instructions.provider.save', {provider: KEY[id], content, revision});
+let unsaved = null;   // {who, draft}: closing Settings by accident does not lose what was written
 function Instructions() {
-  const [files, setFiles] = useState(null), [who, setWho] = useState('all'), [draft, setDraft] = useState(null), [busy, setBusy] = useState(false), alive = useRef(true);
+  const [files, setFiles] = useState(null), [who, setWho] = useState('all'), [draft, keep] = useState(null), [busy, setBusy] = useState(false), alive = useRef(true);
+  const setDraft = (next, id = who) => { unsaved = next == null ? null : {who: id, draft: next}; keep(next); };
   const load = async () => {
     const read = await Promise.all(AGENTS.map(id => readOne(id).then(file => [id, file], () => null)));
     if (!alive.current) return;
     const next = Object.fromEntries(read.filter(Boolean)), texts = Object.values(next).map(f => f.content || '');
-    setFiles(next); setDraft(null);
-    setWho(texts.every(t => t === texts[0]) ? 'all' : Object.keys(next)[0]);
+    const same = texts.every(t => t === texts[0]);
+    setFiles(next); setWho(unsaved && (next[unsaved.who] || same && unsaved.who === 'all') ? unsaved.who : same ? 'all' : Object.keys(next)[0]); keep(unsaved?.draft ?? null);
   };
   useEffect(() => { load(); return () => { alive.current = false; }; }, []);
-  if (!files) return html`<div class="skeleton tall"/>`;
+  if (!files) return html`<${Skeleton}/>`;
   const ids = Object.keys(files);
   if (!ids.length) return html`<p class="set-note">Connect an agent first.</p>`;
   const one = who === 'all' ? ids[0] : who, saved = files[one].content || '', value = draft ?? saved, dirty = value !== saved;
   const save = async targets => {
     setBusy(true);
-    try { for (const id of targets) await saveOne(id, value, files[id].revision); toast('Saved. Used from the next message.', {tone: 'success'}); await load(); }
+    try { for (const id of targets) await saveOne(id, value, files[id].revision); unsaved = null; toast('Saved. Used from the next message.', {tone: 'success'}); await load(); }
     catch (error) { toast(error.message, {tone: 'error', ms: 6000}); }
     setBusy(false);
   };

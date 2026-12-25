@@ -1,9 +1,10 @@
 /* One message of the conversation: what the user asked, or what an agent did and answered. */
 import {html, memo, useLayoutEffect, useRef, useState} from '../../vendor/preact.js';
-import {AGENTS, NAMES, act, connected, get, setUi, toast} from '../store.js';
+import {AGENTS, NAMES, act, connected, get, setUi} from '../store.js';
 import {Icon, Mark} from '../icons.js';
-import {Button, DiffStat, IconButton, ask} from '../ui.js';
+import {Button, DiffStat, IconButton} from '../ui.js';
 import {basename, clock, cls, dirname, duration, list, plural} from '../format.js';
+import {FileStatus, useUndo} from '../work.js';
 import {CopyButton} from './Code.js';
 import {Markdown} from './Markdown.js';
 import {Attachments, Drawing} from './Media.js';
@@ -40,25 +41,16 @@ function doing(message) {
 export const Activity = ({label, since, waiting}) => html`<p class=${cls('activity', waiting && 'waiting')}>${waiting ? html`<${Icon} name="question" size="sm"/><span>Waiting for your answer</span>` : html`<span class="shimmer">${label}</span>`}${since > 0 && html`<${Elapsed} since=${since}/>`}</p>`;
 export const Author = ({agent, working, note}) => html`<header class="author" data-agent=${agent}><${Mark} agent=${agent} working=${working}/><strong>${NAMES[agent] || agent}</strong>${note && html`<span>${note}</span>`}</header>`;
 
-async function restore(checkpoint, back) {
-  if (await act(back ? 'checkpoint.redo' : 'checkpoint.undo', {id: checkpoint.id}) === undefined) return;
-  toast(back ? 'The changes are back.' : 'Changes undone.', {tone: 'success'});
-}
-const LETTER = {added: 'A', modified: 'M', deleted: 'D', renamed: 'R'}, WORD = {added: 'New file', modified: 'Changed', deleted: 'Deleted', renamed: 'Renamed'};
 /** The files a turn changed, and the way back. */
 export function Changed({checkpoint, team}) {
-  const {files, undone, canUndo} = checkpoint, [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  const {files, undone, canUndo} = checkpoint, [open, setOpen] = useState(false), [busy, change] = useUndo(checkpoint, team ? 'the team' : 'this turn');
   if (!files?.length) return null;
-  const change = async () => {
-    if (!undone && !await ask({title: 'Undo these changes?', message: `${plural(files.length, 'file')} will go back to how ${files.length === 1 ? 'it was' : 'they were'} before ${team ? 'the team' : 'this turn'} started. You can bring the changes back.`, confirm: 'Undo changes', danger: true})) return;
-    setBusy(true); await restore(checkpoint, undone); setBusy(false);
-  };
   const show = path => setUi({panel: 'changes', panelArg: {checkpoint: checkpoint.id, path}});
   return html`<section class=${cls('changed', undone && 'undone')} aria-label="Changed files">
     <div class="changed-head"><button type="button" class="changed-toggle" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}><${Icon} name="right" size="sm"/><span>${plural(files.length, 'file')} ${undone ? 'put back' : 'changed'}</span>${!undone && html`<${DiffStat} ...${checkpoint}/>`}</button>
       <button type="button" class="text-btn changed-review" onClick=${() => show()}>Review</button>
       ${(canUndo || undone) && html`<button type="button" class="text-btn" disabled=${busy} onClick=${change}><${Icon} name=${undone ? 'redo' : 'undo'} size="sm"/>${undone ? 'Bring back' : 'Undo'}</button>`}</div>
-    ${open && html`<ul>${files.map(file => { const path = shortPath(file.path), dir = dirname(path); return html`<li key=${file.path}><button type="button" onClick=${() => show(file.path)}><span class=${'changed-mark ' + file.status} title=${WORD[file.status]}>${LETTER[file.status] || 'M'}</span><span class="step-path mono" title=${path}>${dir && html`<span class="truncate">${dir}/</span>`}<span>${basename(path)}</span></span><${DiffStat} ...${file}/></button></li>`; })}</ul>`}
+    ${open && html`<ul>${files.map(file => { const path = shortPath(file.path), dir = dirname(path); return html`<li key=${file.path}><button type="button" onClick=${() => show(file.path)}><${FileStatus} status=${file.status}/><span class="step-path mono" title=${path}>${dir && html`<span class="truncate">${dir}/</span>`}<span>${basename(path)}</span></span><${DiffStat} ...${file}/></button></li>`; })}</ul>`}
     ${!canUndo && !undone && html`<p class="changed-note">Some of these files changed again later, so this turn can no longer be undone.</p>`}
   </section>`;
 }

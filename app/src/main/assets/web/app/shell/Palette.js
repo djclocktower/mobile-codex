@@ -26,7 +26,7 @@ function commands({engine, ui}) {
     wide && {icon: 'sidebar', label: ui.sidebarHidden ? 'Show the sidebar' : 'Hide the sidebar', keys: 'mod+b', run: () => toggleSidebar(true)},
     ...Object.entries(themes).filter(([id]) => id !== ui.theme).map(([id, [icon, label]]) => ({icon, label, words: 'appearance colour color mode', run: () => setUi({theme: id})})),
     {icon: 'settings', label: 'Settings', keys: 'mod+,', run: () => openSettings()},
-    {icon: 'bolt', label: 'Keyboard shortcuts', keys: 'mod+/', run: () => openPage('shortcuts')},
+    engine.platform === 'pc' && {icon: 'bolt', label: 'Keyboard shortcuts', keys: 'mod+/', run: () => openPage('shortcuts')},
   ].filter(Boolean).map(item => ({...item, id: 'a:' + item.label}));
 }
 function results(query, state) {
@@ -57,6 +57,7 @@ export function Palette() {
     if (step && rows.length) { event.preventDefault(); pointer.current = false; setAt((Math.min(at, rows.length - 1) + step + rows.length) % rows.length); }
     else if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); run(active); }
     else if (event.key === 'Tab') event.preventDefault();
+    else if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); close(); }
   };
   return createPortal(html`<div class="dialog-scrim palette-scrim" onClick=${e => e.target === e.currentTarget && close()}>
     <div class="palette" role="dialog" aria-modal="true" aria-label="Search" onKeyDown=${keys}>

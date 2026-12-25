@@ -17,7 +17,7 @@ export function Home() {
     <div class="home-more">
       <${Starters} project=${s.project}/>
       ${recent.length > 0 && html`<section aria-labelledby="recent"><h2 id="recent" class="home-label">Recent${s.project ? ' in ' + s.project.name : ' chats'}</h2><ul>${recent.map(t => html`<li key=${t.id}><button type="button" class="home-row" onClick=${() => openChat(t.id)}>
-        <${Marks} agents=${t.members} size="sm" working=${t.status === 'working' ? t.members : []}/><span class="grow truncate">${t.title}</span>${STATUS[t.status] ? html`<span class="home-status" data-status=${t.status}>${STATUS[t.status]}</span>` : html`<time class="muted tnum">${ago(t.updatedAt)}</time>`}</button></li>`)}</ul></section>`}
+        <${Icon} name="note" size="sm"/><span class="grow truncate">${t.title}</span><${Marks} agents=${t.members} size="sm" working=${t.status === 'working' ? t.members : []}/>${STATUS[t.status] ? html`<span class="home-status" data-status=${t.status}>${STATUS[t.status]}</span>` : html`<time class="muted tnum">${ago(t.updatedAt)}</time>`}</button></li>`)}</ul></section>`}
     </div></div>`;
 }
 const STATUS = {working: 'Working', approval: 'Needs you', unread: 'New', error: 'Stopped'};
@@ -28,7 +28,7 @@ function ProjectPicker({project, projects}) {
     return html`${projects.length > 0 && html`<${MenuLabel}>Projects<//>`}
       ${projects.map(p => html`<${MenuItem} key=${p.key} icon="folder" hint=${p.available === false ? 'Folder not found' : p.path.replace(/^\/storage\/emulated\/0\//, '')} checked=${p.key === project?.key} onClick=${go(() => act('project.open', {key: p.key}))}>${p.name}<//>`)}
       <${MenuItem} icon="note" hint="Just a conversation, without files" checked=${!project} onClick=${go(() => act('project.open', {key: ''}))}>No project<//><${MenuSep}/>
-      <${MenuItem} icon="folder" onClick=${go(pickProject)}>Open folder…<//><${MenuItem} icon="folderPlus" onClick=${go(createProject)}>New project…<//>`;
+      <${MenuItem} icon="folder" onClick=${go(pickProject)}>Open a folder<//><${MenuItem} icon="folderPlus" onClick=${go(createProject)}>New project<//>`;
   }}<//>`;
 }
 
@@ -58,7 +58,7 @@ function Starters({project}) {
 
 /** One quiet line for agents that are not connected yet. */
 function Invite({agents}) {
-  const off = AGENTS.filter(id => agents[id] && agents[id].state !== 'connected');
+  const off = AGENTS.filter(id => agents[id] && !['connected', 'unknown'].includes(agents[id].state));
   if (!off.length || !connected({agents}).length) return null;
   const busy = off.find(id => agents[id].state === 'connecting');
   if (busy) return html`<p class="invite" role="status"><${Mark} agent=${busy} size="sm" working/><span class="truncate">${agents[busy].detail || 'Connecting ' + NAMES[busy] + '…'}</span></p>`;
