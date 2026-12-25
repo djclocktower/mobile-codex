@@ -3,7 +3,7 @@ import {html, memo, useState} from '../../vendor/preact.js';
 import {NAMES, act, setUi} from '../store.js';
 import {Icon, Mark, Marks} from '../icons.js';
 import {useNow} from '../ui.js';
-import {cls, duration, list, plural} from '../format.js';
+import {cls, duration, list, plain, plural} from '../format.js';
 import {RUN_STATUS, towards} from '../work.js';
 import {Markdown} from './Markdown.js';
 import {Activity, Author, Body, Changed} from './Message.js';
@@ -31,13 +31,13 @@ function Notes({notes}) {
 const PHASE = {review: 'checked the work', reply: 'answered', plan: 'planned', task: ''};
 const Task = memo(function Task({task, run, messages, waiting}) {
   const [open, setOpen] = useState(false), {status} = task, over = OVER.includes(status), stopped = !!run.endedAt, busy = !stopped && BUSY.includes(status), notes = run.notes.filter(note => note.taskId === task.id);
-  const line = over || stopped ? {text: status === 'failed' ? task.summary || 'Did not work' : status === 'skipped' || !over ? 'Stopped' : task.summary} : now(task, run, messages), took = task.startedAt && task.endedAt ? duration(task.endedAt - task.startedAt) : '';
+  const line = over || stopped ? {text: status === 'failed' ? plain(task.summary) || 'Did not work' : status === 'skipped' || !over ? 'Stopped' : plain(task.summary)} : now(task, run, messages), took = task.startedAt && task.endedAt ? duration(task.endedAt - task.startedAt) : '';
   const change = action => act(action, {runId: run.id, taskId: task.id});
   return html`<li class=${cls('team-task', status, open && 'open')} data-agent=${task.owner}>
     <button type="button" class="team-line" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}><${Mark} agent=${task.owner} working=${busy && !waiting}/>
       <span class="team-words"><span class="team-title">${task.title}</span><span class="sr-only">, ${NAMES[task.owner]}, ${status === 'done' ? 'done' : ''}</span>
         ${waiting ? html`<span class="team-now waiting">Waiting for your answer</span>` : line.text && html`<span class=${cls('team-now', busy && 'busy')} data-agent=${line.who || task.owner}><span class="truncate">${line.text}</span>${line.since > 0 && busy && html`<${Elapsed} since=${line.since}/>`}</span>`}
-        ${status === 'done' && task.reviewNote && !open && html`<span class="team-verdict" title=${'Checked by ' + NAMES[task.reviewer]}><${Mark} agent=${task.reviewer} size="sm" bare/><span class="truncate"><b>${NAMES[task.reviewer]}:</b> ${task.reviewNote}</span></span>`}</span>
+        ${status === 'done' && task.reviewNote && !open && html`<span class="team-verdict" title=${'Checked by ' + NAMES[task.reviewer]}><${Mark} agent=${task.reviewer} size="sm" bare/><span class="truncate"><b>${NAMES[task.reviewer]}:</b> ${plain(task.reviewNote)}</span></span>`}</span>
       <span class="team-state tnum">${busy && task.startedAt ? html`<${Elapsed} since=${task.startedAt}/>` : took}${status === 'done' ? html`<${Icon} name="check" size="sm"/>` : status === 'failed' ? html`<${Icon} name="warn" size="sm"/>` : status === 'waiting' && !stopped ? html`<${Icon} name="clock" size="sm"/>` : null}<${Icon} name="right" size="sm"/></span></button>
     ${open && html`<div class="team-detail">
       ${task.brief && html`<p class="team-brief">${task.brief}</p>`}
@@ -65,7 +65,7 @@ export const TeamRun = memo(function TeamRun({run, messages, reported, waiting})
         <button type="button" class="text-btn" onClick=${() => setUi({panel: 'team', panelArg: {runId: run.id}})}>Show team</button></header>
       <ul class="team-tasks">${run.tasks.map(task => html`<${Task} key=${task.id} task=${task} run=${run} messages=${of(task)} waiting=${asks.some(word => word === task.owner + ':' + task.id)}/>`)}</ul>
       ${newest && html`<div class=${cls('team-talk', talk && 'open')}><button type="button" class="team-line" aria-expanded=${String(talk)} onClick=${() => setTalk(!talk)}><${Icon} name="note"/>
-          <span class="team-words">${talk ? html`<span class="team-title">Conversation</span>` : html`<span class="truncate"><b>${NAMES[newest.from]}</b>${newest.to && ' to ' + towards(newest.to)}: ${newest.text}</span>`}</span>
+          <span class="team-words">${talk ? html`<span class="team-title">Conversation</span>` : html`<span class="truncate"><b>${NAMES[newest.from]}</b>${newest.to && ' to ' + towards(newest.to)}: ${plain(newest.text)}</span>`}</span>
           <span class="team-state tnum">${plural(talkRows.length, 'note')}<${Icon} name="right" size="sm"/></span></button>${talk && html`<${Notes} notes=${talkRows}/>`}</div>`}
     </section>
     ${over && run.note && html`<p class="inline-note">${run.note}</p>`}

@@ -42,3 +42,10 @@ test('numbers read naturally', () => {
   assert.equal(plural(1, 'file'), '1 file'); assert.equal(plural(3, 'file'), '3 files');
   assert.match(duration(4200), /4/); assert.match(bytes(2048), /2/);
 });
+
+test('previews show the words of an answer, not its marks', async () => {
+  const {plain} = await import('../app/src/main/assets/web/app/format.js');
+  assert.equal(plain('## Done\n\n- The map shows a **rain layer**, see [the map](src/map.js)\n- `levels` is new'), 'Done The map shows a rain layer, see the map levels is new');
+  assert.equal(plain('a * b ** c, snake_case_name and 2 * 3'), 'a * b ** c, snake_case_name and 2 * 3');
+  assert.equal(plain(undefined), '');
+});

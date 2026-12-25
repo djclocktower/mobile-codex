@@ -3,7 +3,7 @@ import {html, memo, useEffect, useMemo, useRef, useState} from '../../vendor/pre
 import {NAMES, act, setUi, useStore} from '../store.js';
 import {Icon, Mark, Marks} from '../icons.js';
 import {Button, DiffStat, IconButton, Menu, MenuItem, MenuLabel, useNow, useWide} from '../ui.js';
-import {ago, basename, clock, cls, dirname, duration, list, plural} from '../format.js';
+import {ago, basename, clock, cls, dirname, duration, list, plain, plural} from '../format.js';
 import {RUN_STATUS, towards} from '../work.js';
 import {Markdown} from '../chat/Markdown.js';
 import {stepLabel} from '../chat/Steps.js';
@@ -106,8 +106,8 @@ function Task({run, task, open, onToggle}) {
     </button>
     ${open && html`<div class="board-task-more">
       ${task.brief && html`<p class="muted">${task.brief}</p>`}
-      ${task.summary && html`<div class="board-task-said"><${Mark} agent=${task.owner} size="sm"/><p>${task.summary}</p></div>`}
-      ${task.reviewNote && html`<div class="board-task-said" data-agent=${task.reviewer}><${Mark} agent=${task.reviewer} size="sm"/><p>${verdict(task) && html`<b>${verdict(task) === 'changes' ? 'Asked for changes. ' : 'Approved. '}</b>`}${task.reviewNote}</p></div>`}
+      ${task.summary && html`<div class="board-task-said"><${Mark} agent=${task.owner} size="sm"/><p>${plain(task.summary)}</p></div>`}
+      ${task.reviewNote && html`<div class="board-task-said" data-agent=${task.reviewer}><${Mark} agent=${task.reviewer} size="sm"/><p>${verdict(task) && html`<b>${verdict(task) === 'changes' ? 'Asked for changes. ' : 'Approved. '}</b>`}${plain(task.reviewNote)}</p></div>`}
       ${task.files?.length > 0 && html`<ul class="board-task-files">${task.files.map(path => html`<li key=${path}><button type="button" class="file-link mono" title=${path} onClick=${() => openFile(run, path)}><${Icon} name="file" size="sm"/><span class="truncate">${path}</span></button></li>`)}</ul>`}
       ${(canStop || canRetry) && html`<div class="panel-actions">${canStop && html`<${Button} size="sm" icon="stop" busy=${busy} onClick=${() => change('team.stopTask')}>Stop this task<//>`}${canRetry && html`<${Button} size="sm" icon="retry" busy=${busy} onClick=${() => change('team.retryTask')}>Try again<//>`}</div>`}
     </div>`}
@@ -141,7 +141,7 @@ function Talk({run, notes, box}) {
 }
 
 /** The newest message, in sight while the conversation itself is further down. */
-const Latest = ({note, onOpen}) => html`<button type="button" class="board-latest" data-agent=${note.from} onClick=${onOpen}><${Icon} name="note" size="sm"/><span class="truncate"><b>${NAMES[note.from]}</b> to ${towards(note.to)}: ${note.verdict === 'approved' ? 'Approved. ' : ''}${note.text}</span><${Icon} name="down" size="sm"/></button>`;
+const Latest = ({note, onOpen}) => html`<button type="button" class="board-latest" data-agent=${note.from} onClick=${onOpen}><${Icon} name="note" size="sm"/><span class="truncate"><b>${NAMES[note.from]}</b> to ${towards(note.to)}: ${note.verdict === 'approved' ? 'Approved. ' : ''}${plain(note.text)}</span><${Icon} name="down" size="sm"/></button>`;
 function Tell({run, onSent}) {
   const [text, setText] = useState(''), [to, setTo] = useState('all'), [busy, setBusy] = useState(false), mouse = useWide('(hover: hover) and (pointer: fine)');
   const send = async event => {
