@@ -56,6 +56,17 @@ screen('a notification opens its chat, whatever is on top of it', {scene: 'solo'
   await page.evaluate(() => window.mobileCodexEvent('notification.open', {threadId: 'th3'}));
   assert.deepEqual(await called('chat.open'), {id: 'th3'}); await page.getByRole('heading', {name: 'Why is the build slow?'}).waitFor(); assert.equal(await page.locator('.dialog, .panel').count(), 0);
 });
+screen('tapping a usage widget shows that agent in Settings', {scene: 'solo', device: 'android'}, async ({page}) => {
+  await page.evaluate(() => window.mobileCodexEvent('widget.open', {provider: 'agy'}));
+  const gemini = page.locator('.dialog').getByRole('heading', {name: 'Gemini'}); await gemini.waitFor();
+  await page.waitForFunction(node => { const at = node.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }, await gemini.elementHandle());
+});
+screen('Android decides between light and dark when the theme follows the system', {scene: 'solo', device: 'android'}, async ({page}) => {
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => window.mobileCodexEvent('theme', {theme}), theme);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+  }
+});
 screen('a menu on a phone is swiped away', {scene: 'solo', device: 'android'}, async ({page}) => {
   await page.getByRole('button', {name: 'Access: Ask first'}).tap(); const menu = page.getByRole('menu', {name: 'What agents may do'}); await menu.waitFor();
   const swipe = to => menu.evaluate((n, to) => { const at = (type, y) => n.dispatchEvent(new TouchEvent(type, {bubbles: true, touches: type === 'touchend' ? [] : [new Touch({identifier: 1, target: n, clientX: 100, clientY: y})]})); at('touchstart', 600); at('touchmove', 610); at('touchmove', to); at('touchend'); }, to);
