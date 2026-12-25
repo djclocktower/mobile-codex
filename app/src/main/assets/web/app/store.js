@@ -10,7 +10,7 @@ export const saved = key => { try { return JSON.parse(localStorage.getItem('ense
 export const persist = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
 
 /** What a snapshot may leave out. */
-const EMPTY = {ready: false, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
+const EMPTY = {recovery: null, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
 let state = {
   loaded: false,
   engine: EMPTY,

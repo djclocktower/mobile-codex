@@ -17,10 +17,10 @@ public class SessionStoreTest {
         "draftId", "draft", "messages", array(obj("id", "message", "text", "hello")))); }
     @Test public void missingOnlyIsAnEmptyWritableFirstRun() throws Exception {
         SessionStore store = new SessionStore(target());
-        assertEquals("missing", store.status().getString("state"));
+        assertNull(store.recovery());
         store.save(record());
         assertEquals(record().toString(), new SessionStore(target()).sessions().toString());
-        assertEquals("loaded", new SessionStore(target()).status().getString("state"));
+        assertNull(new SessionStore(target()).recovery());
     }
     @Test public void corruptCurrentCannotBeReplacedByAnEmptySaveOrDamageBackup() throws Exception {
         SessionStore store = new SessionStore(target()); store.save(record());
@@ -28,7 +28,7 @@ public class SessionStoreTest {
         byte[] good = Files.readAllBytes(backup), corrupt = "[broken\n".getBytes(StandardCharsets.UTF_8);
         Files.write(target().toPath(), corrupt);
         SessionStore reopened = new SessionStore(target());
-        assertEquals("parse_failed", reopened.status().getString("state"));
+        assertTrue(reopened.recoveryRequired());
         assertThrows(IOException.class, () -> reopened.save(new JSONArray()));
         assertArrayEquals(corrupt, Files.readAllBytes(target().toPath()));
         assertArrayEquals(good, Files.readAllBytes(backup));
@@ -36,23 +36,28 @@ public class SessionStoreTest {
     @Test public void readFailureIsDifferentFromMissingAndBlocksSaving() throws Exception {
         assertTrue(target().mkdir());
         SessionStore store = new SessionStore(target());
-        assertEquals("read_failed", store.status().getString("state"));
+        assertTrue(store.recoveryRequired());
         assertThrows(IOException.class, () -> store.save(record()));
         assertTrue(target().isDirectory());
     }
-    @Test public void corruptBackupIsNeverOfferedOrApplied() throws Exception {
+    @Test public void corruptBackupIsNeverOfferedAndAnEmptyListKeepsTheDamagedFile() throws Exception {
         Utf8Files.write(target().toPath(), "bad current");
         Utf8Files.write(target().toPath().resolveSibling("sessions.json.last-good"), "{bad backup}");
         SessionStore store = new SessionStore(target());
-        assertFalse(store.status().has("candidateSha256"));
+        assertEquals("", store.recovery().getString("copy"));
         assertThrows(IOException.class, () -> store.recover("0".repeat(64)));
         assertEquals("bad current", Utf8Files.read(target().toPath()));
+        assertEquals(0, store.recover("").length()); assertNull(store.recovery());
+        File[] kept = temporary.getRoot().listFiles((d, n) -> n.startsWith("sessions.json.recovery-"));
+        assertEquals(1, kept.length); assertEquals("bad current", Utf8Files.read(kept[0].toPath()));
+        store.save(record()); assertEquals(record().toString(), new SessionStore(target()).sessions().toString());
+        assertThrows("a readable list is never replaced", IOException.class, () -> store.recover(""));
     }
     @Test public void explicitVerifiedRecoveryPreservesOriginalAndResumesSaving() throws Exception {
         SessionStore store = new SessionStore(target()); store.save(record());
         Utf8Files.write(target().toPath(), "bad current");
         store = new SessionStore(target());
-        String hash = store.status().getString("candidateSha256");
+        String hash = store.recovery().getString("copy");
         assertEquals(record().toString(), store.recover(hash).toString());
         assertFalse(store.recoveryRequired());
         assertEquals(1, temporary.getRoot().listFiles((d, n) -> n.startsWith("sessions.json.recovery-")).length);
@@ -77,8 +82,9 @@ public class SessionStoreTest {
             try { broken.save(array(obj("id", "new"))); } catch (IOException expected) { }
             SessionStore reopened = new SessionStore(target());
             assertFalse(reopened.recoveryRequired());
-            assertTrue(reopened.status().has("candidateSha256"));
             assertEquals(0, temporary.getRoot().listFiles((d, n) -> n.endsWith(".tmp")).length);
+            Utf8Files.write(target().toPath(), "damaged");
+            assertNotEquals("", new SessionStore(target()).recovery().getString("copy"));
             Files.write(target().toPath(), original);
         }
     }

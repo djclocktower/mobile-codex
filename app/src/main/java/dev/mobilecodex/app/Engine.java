@@ -124,10 +124,11 @@ public final class Engine {
         stateFile = new File(context.getFilesDir(), "sessions.json");
         sessionStore = new SessionStore(stateFile);
         try { sessions = sessionStore.sessions(); } catch (IOException impossible) { throw new IllegalStateException(impossible); }
-        if (!sessionStore.recoveryRequired()) {
-            restoreSessionProjects();
-            for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i));
-        }
+        if (!sessionStore.recoveryRequired()) openSessions();
+    }
+    private void openSessions() {
+        restoreSessionProjects();
+        for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i));
     }
     public void attach(Ui ui) {
         this.ui = ui;
@@ -200,10 +201,12 @@ public final class Engine {
     }
     private JSONObject snapshot() {
         turns.flush();
-        JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status), "sessionStorage", sessionStore.status(),
+        JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status),
             "workspace", documents.workspace(), "threadId", threadId, "agents", connections.snapshot(), "phone", PhoneUseService.status(context),
             "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)));
         chats.addTo(view);
+        JSONObject recovery = sessionStore.recovery();
+        try { if (recovery != null) view.put("recovery", recovery); } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
         return view;
     }
     private static Object uiJsonCopy(Object value) {
@@ -295,7 +298,7 @@ public final class Engine {
     private void persistSessions(JSONArray value) throws IOException {
         try { sessionStore.save(value); }
         catch (IOException e) { throw new IOException(t(sessionStore.recoveryRequired()
-            ? "Chat history could not be loaded. The original is preserved. Restore it before continuing."
+            ? "Your chats could not be read, so nothing can be saved. Restore them first."
             : "Could not save conversation history."), e); }
     }
     /** Test-only state-store seam for durable-write failure coverage. */
@@ -424,15 +427,12 @@ public final class Engine {
         io.execute(() -> {
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
-                    throw new IOException(t("Chat history cannot be saved until recovery. The original is preserved."));
+                    throw new IOException(t("Your chats could not be read, so nothing can be saved. Restore them first."));
                 if (chats.handle(action, args, reply)) return;
                 switch (action) {
                     case "sessions.recover" -> {
-                        ensureRuntimeSettingsIdle();
-                        if (!args.optBoolean("acceptOlderSnapshot")) throw new IOException(t("Confirm restoring the older history."));
-                        sessions = sessionStore.recover(args.getString("sha256"));
-                        active = null; threadId = ""; serverThreadId = "";
-                        restoreSessionProjects(); publish(); reply.complete(sessionStore.status(), null);
+                        ensureEngineIdle(); sessions = sessionStore.recover(args.getString("copy"));
+                        clearActive(); openSessions(); publish(); reply.complete(obj("ok", true), null);
                     }
                     case "state" -> reply.complete(snapshot(), null);
                     case "phone.stop" -> { publish(); reply.complete(snapshot(), null); }

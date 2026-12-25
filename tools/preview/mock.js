@@ -1,5 +1,5 @@
 /* A stand-in for the engine that follows docs/architecture.md. No accounts, no network.
-   Used by the preview server and the browser tests. ?scene=fresh|home|solo|team|team-done|approval|question|errors|long
+   Used by the preview server and the browser tests. ?scene=fresh|home|solo|team|team-done|approval|question|errors|long|damaged
    &platform=android|pc  &theme=light|dark  &speed=4  &late=1 (sign-ins are found a moment after the start)
    window.__mock = {calls, state, publish, send, actions}: change the state, publish it, replace an action. */
 (() => {
@@ -67,14 +67,14 @@
     {id: 'th4', title: 'Landing page copy', projectKey: 'site', updatedAt: now - 3 * 1440 * min, members: ['claude'], status: 'idle'},
     {id: 'th5', title: 'Explain CRDTs simply', projectKey: '', updatedAt: now - 9 * 1440 * min, members: ['claude'], status: 'idle'},
   ];
-  const none = scene === 'fresh';
+  const none = scene === 'fresh', terminal = {id: '', revision: 0, running: false, stopping: false, output: '', exitCode: null};
   const state = {
-    ready: true, version: '1.0.0', platform: query.get('platform') || 'android',
+    version: '1.0.0', platform: query.get('platform') || 'android',
     agents: {claude: agent('claude', 'Claude', none ? {} : ready.claude), codex: agent('codex', 'Codex', none ? {} : ready.codex), gemini: agent('gemini', 'Gemini', none ? {} : ready.gemini)},
     projects: none ? [] : [project, {key: 'site', name: 'portfolio', path: '/storage/emulated/0/Projects/portfolio', available: true, git: true, branch: 'redesign'}],
     project: none ? null : project, threads: none ? [] : threads, thread: null,
     draft: {members: none ? [] : ['claude', 'codex', 'gemini'], lead: 'claude', access: 'ask'}, approvals: [],
-    terminal: {id: '', revision: 0, running: false, stopping: false, inputError: '', output: '', exitCode: null}, permissions: {allFilesAccess: true}, phone: query.get('platform') === 'pc' ? null : {connected: true, enabled: false},
+    permissions: {allFilesAccess: true}, phone: query.get('platform') === 'pc' ? null : {connected: true, enabled: false},
   };
   const running = reply('claude', [text('The parser is fine. I want to run the tests before changing anything.')], {status: 'streaming', endedAt: 0});
   if (scene === 'solo') state.thread = thread(solo());
@@ -82,6 +82,7 @@
   if (scene === 'approval') { state.thread = thread([...solo(), user('Fix the geocoder too, then commit.'), running], {working: true}); state.approvals = [{id: 'ap1', threadId: 'th1', agent: 'claude', taskId: '', kind: 'command', title: 'Run a command', command: 'git commit -am "Add timeouts to weather requests"', detail: '', reason: 'Saves the change to your repository.', canAlways: true, questions: []}, {id: 'ap2', threadId: 'th1', agent: 'codex', taskId: '', kind: 'edit', title: 'Edit src/geocode.js', path: 'src/geocode.js', diff: diff.replaceAll('forecast', 'geocode'), detail: '', reason: '', canAlways: true, questions: []}]; }
   if (scene === 'question') { state.thread = thread([user('Set up deployment.'), running], {working: true, members: ['claude', 'codex']}); state.approvals = [{id: 'aq', threadId: 'th1', agent: 'codex', taskId: '', kind: 'question', title: 'Codex has a question', detail: '', canAlways: false, questions: [{id: 'q1', header: 'Host', question: 'Where should the site be deployed?', options: [{label: 'Cloudflare Pages', description: 'Free tier, already used by portfolio'}, {label: 'Vercel', description: 'Easiest previews'}, {label: 'My own server', description: 'Needs an SSH key'}], multiple: false, secret: false, other: true}]}]; }
   if (scene === 'errors') state.thread = thread([user('Refactor the map layer.'), reply('codex', [step('command', 'npm run build', {state: 'failed', exitCode: 1, output: 'src/map.js:41\n    layer.addTo(\n                ^\nSyntaxError: missing ) after argument list\n'}), text('The build broke halfway.')], {status: 'error', error: 'Codex reached its weekly limit. It resets tomorrow at 9:00. Ask Claude or Gemini to continue.'}), user('Claude, take over please', {to: ['claude']}), reply('claude', [text('Picking it up from the failed build.')], {status: 'interrupted'})], {members: ['claude', 'codex']});
+  if (scene === 'damaged') Object.assign(state, {threads: [], recovery: {copy: 'c0py', chats: threads.length}});
   if (scene === 'long') { const all = []; for (let i = 0; i < 60; i++) all.push(...solo()); state.thread = thread(all, {history: {hasMore: true, beforeId: all[0].id}}); }
 
   const send = (name, data) => window.mobileCodexEvent?.(name, JSON.parse(JSON.stringify(data)));
@@ -120,10 +121,10 @@
   const files = {'': [{name: 'src', path: 'src', type: 'directory'}, {name: 'test', path: 'test', type: 'directory'}, {name: 'package.json', path: 'package.json', type: 'file', size: 812}, {name: 'README.md', path: 'README.md', type: 'file', size: 2304}], src: [{name: 'alerts', path: 'src/alerts', type: 'directory'}, {name: 'forecast.js', path: 'src/forecast.js', type: 'file', size: 1290}, {name: 'errors.js', path: 'src/errors.js', type: 'file', size: 310}]};
   for (const row of Object.values(files).flat()) row.directory = row.type === 'directory';
   // One command at a time, like the engine. "ask" waits for an answer.
-  const term = (more, name = 'terminal.state') => { Object.assign(state.terminal, more, {revision: state.terminal.revision + 1}); send(name, name === 'terminal.state' ? state.terminal : {id: state.terminal.id, revision: state.terminal.revision, text: more.text}); return {...state.terminal}; };
-  const print = text => { state.terminal.output += text; term({text}, 'terminal.output'); };
+  const term = (more, name = 'terminal.state') => { Object.assign(terminal, more, {revision: terminal.revision + 1}); send(name, name === 'terminal.state' ? terminal : {id: terminal.id, revision: terminal.revision, text: more.text}); return {...terminal}; };
+  const print = text => { terminal.output += text; term({text}, 'terminal.output'); };
   async function command(line) {
-    if (state.terminal.running) throw Error('A terminal command is running.');
+    if (terminal.running) throw Error('A terminal command is running.');
     const id = uid('t'), started = term({id, running: true, stopping: false, inputError: '', output: '', exitCode: null});
     (async () => { await wait(120); if (line.startsWith('ask')) return print('Your name: '); if (line.startsWith('lines')) print(Array.from({length: Number(line.split(' ')[1])}, (_, i) => 'line ' + (i + 1) + '\n').join('')); else print('\x1b[32m✓\x1b[0m Hello from the preview.\r\n' + (line === 'false' ? '\x1b[31merror:\x1b[0m it broke\n' : '')); await wait(120); term({running: false, exitCode: line === 'false' ? 1 : 0}); })();
     return started;
@@ -137,7 +138,7 @@
   };
   const target = () => state.thread || state.draft;
   const actions = {
-    state: () => state, 'connect.start': a => { connect(a.agent, a.add); }, 'connect.open': a => { if (a.manual) { state.agents[a.agent].needsCode = true; publish(); } }, 'connect.code': a => { state.agents[a.agent].code = a.code; }, 'connect.cancel': a => { Object.assign(state.agents[a.agent], CLEAR, before[a.agent] || {state: 'disconnected'}); delete before[a.agent]; publish(); },
+    state: () => state, 'sessions.recover': () => { delete state.recovery; state.threads = threads; publish(); return {ok: true}; }, 'connect.start': a => { connect(a.agent, a.add); }, 'connect.open': a => { if (a.manual) { state.agents[a.agent].needsCode = true; publish(); } }, 'connect.code': a => { state.agents[a.agent].code = a.code; }, 'connect.cancel': a => { Object.assign(state.agents[a.agent], CLEAR, before[a.agent] || {state: 'disconnected'}); delete before[a.agent]; publish(); },
     'connect.signOut': a => { state.agents[a.agent] = agent(a.agent, state.agents[a.agent].name); state.draft.members = state.draft.members.filter(m => m !== a.agent); publish(); }, 'connect.switch': a => { for (const row of state.agents.codex.accounts) row.active = row.key === a.key; publish(); },
     'agent.set': a => { Object.assign(state.agents[a.agent], Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'agent'))); publish(); },
     'chat.new': a => { if (state.thread) opened[state.thread.id] = state.thread; state.thread = null; if ('projectKey' in a) state.project = state.projects.find(p => p.key === a.projectKey) || null; publish(); },
@@ -157,7 +158,7 @@
     'git.status': () => ({git: true, branch: 'main', files: checkpoint.files.map(f => ({...f, staged: false}))}), 'git.diff': () => ({diff}), 'git.commit': () => { send('notice', {message: 'Committed', tone: 'success'}); return {ok: true}; },
     'files.list': a => ({entries: files[a.path || ''] || []}), 'files.search': a => ({entries: Object.values(files).flat().filter(f => f.name.includes(a.query))}), 'files.grep': a => ({matches: [{path: 'src/forecast.js', line: 14, text: '  const res = await fetch(url);'}]}), 'files.read': a => ({path: a.path, content: a.path.endsWith('.md') ? '# Weather app\n\nA small forecast app.\n\n- fast\n- offline\n' : 'import {endpoint} from \'./api.js\';\n\nexport async function forecast(city) {\n  const url = endpoint(city);\n  const res = await fetch(url);\n  return res.json();\n}\n', sha256: 'x'.repeat(64)}),
     'attachments.pick': () => ({attachments: [{id: uid('f'), name: 'screenshot.png', mime: 'image/png', size: 48213, image: true}], errors: [], cancelled: false}),
-    'terminal.run': a => command(a.command), 'terminal.state': () => state.terminal, 'terminal.input': a => { print('Hello ' + a.text + '\n'); term({running: false, exitCode: 0}); return {ok: true, queued: true, id: a.id}; }, 'terminal.stop': () => { term({running: false, exitCode: 143}); return state.terminal; },
+    'terminal.run': a => command(a.command), 'terminal.state': () => terminal, 'terminal.input': a => { print('Hello ' + a.text + '\n'); term({running: false, exitCode: 0}); return {ok: true, queued: true, id: a.id}; }, 'terminal.stop': () => { term({running: false, exitCode: 143}); return terminal; },
     'images.read': a => ({name: a.path, svg: true, url: 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#8ab"/><circle cx="220" cy="70" r="30" fill="#fff"/></svg>')}), 'outputs.prepare': a => ({id: uid('f'), name: a.path.split('/').pop()}),
     rpc: a => rpc[a.method]?.(a.params) || {}, 'ui.textSize': a => ({percent: a.percent || 100}), 'devtools.check': () => ({ok: true, checks: [{name: 'Git', ok: true, output: 'git version 2.48.1'}, {name: 'Node.js', ok: true, output: 'v24.4.0'}, {name: 'Python', ok: true, output: 'Python 3.13.1'}]}),
     'skills.import': () => { skills.push({name: 'release-notes', description: 'Writes release notes from the last changes.', path: '/skills/release-notes', enabled: true}); return {path: '/skills/release-notes'}; }, 'phone.stop': () => { state.phone.enabled = false; publish(); }, 'ui.phoneEnable': () => { state.phone.enabled = true; publish(); return state.phone; },

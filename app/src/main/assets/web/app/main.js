@@ -8,6 +8,7 @@ import {Topbar} from './shell/Topbar.js';
 import {openChat, openSettings} from './shell/actions.js';
 import {Palette} from './shell/Palette.js';
 import {Home} from './chat/Home.js';
+import {Recovery} from './chat/Recovery.js';
 import {Timeline} from './chat/Timeline.js';
 import {Composer} from './chat/Composer.js';
 import {Panel} from './panel/Panel.js';
@@ -22,7 +23,7 @@ function Guard({name, children}) {
 }
 function App() {
   const s = useStore(({loaded, engine, ui}) => ({
-    loaded, chat: !!engine.thread, any: connected(engine).length > 0, used: engine.threads.length + engine.projects.length > 0,
+    loaded, chat: !!engine.thread, any: connected(engine).length > 0, used: engine.threads.length + engine.projects.length > 0 || !!engine.recovery, recovery: engine.recovery,
     sidebar: ui.sidebar, sidebarHidden: ui.sidebarHidden, panel: ui.panel, page: ui.page, palette: ui.palette,
   }));
   const wide = useWide();
@@ -33,6 +34,7 @@ function App() {
   return html`<div class=${`app ${s.sidebarHidden ? 'sidebar-hidden' : ''} ${s.panel ? 'with-panel' : ''}`}>
     <${Guard} name="sidebar"><${Sidebar} wide=${wide} open=${s.sidebar}/><//>
     <main class="main"><${Topbar} wide=${wide}/>
+      ${s.recovery && html`<${Recovery} ...${s.recovery}/>`}
       ${s.chat ? html`<${Guard} name="timeline"><${Timeline}/><//><${Guard} name="composer"><${Composer}/><//>` : html`<${Guard} name="home"><${Home}/><//>`}
     </main>
     ${s.panel && html`<${Guard} name="panel"><${Panel} wide=${wide}/><//>`}
