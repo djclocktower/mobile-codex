@@ -105,7 +105,7 @@ final class DesktopApp implements Engine.Ui {
                     Files.createDirectory(created.toPath());
                     respond(page, id, browse(created.getPath()), null);
                 }
-                case "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
+                case "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable",
                      "updates.check", "updates.download", "updates.install", "updates.permission" ->
                     respond(page, id, null, unavailable());
                 case "voice.recover" -> respond(page, id, obj("receipts", new JSONArray(), "active", false), null);

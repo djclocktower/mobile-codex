@@ -64,18 +64,6 @@ public final class ToolCatalog {
         for (int i = 0; i < tools.length(); i++) if (name.equals(tools.optJSONObject(i).optString("name"))) return tools.optJSONObject(i);
         throw new IllegalArgumentException("Unknown tool: " + name);
     }
-    /** Paired-host turns: identical file tools, zero phone tools. */
-    public static JSONArray allWithoutPhoneTools() {
-        JSONArray all = all();
-        JSONArray out = new JSONArray();
-        for (int i = 0; i < all.length(); i++) {
-            JSONObject tool = all.optJSONObject(i);
-            if (tool == null) continue;
-            if (PhoneToolCatalog.NAMES.contains(tool.optString("name"))) continue;
-            out.put(tool);
-        }
-        return out;
-    }
     private static JSONObject str(String description) { return obj("type", "string", "description", description); }
     private static JSONObject text(String description, int max) { return obj("type", "string", "description", description, "minLength", 1, "maxLength", max); }
     private static JSONObject flag(String description) { return obj("type", "boolean", "description", description); }

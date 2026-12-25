@@ -570,41 +570,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
-                if (action.equals("ui.delegationEnable")) {
-                    // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
-                    runOnUiThread(() -> {
-                        if (!engine.isDelegationSupported()) {
-                            respond(id, null, new IllegalStateException(t("ADB task intake is only available in debug builds."))); return;
-                        }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("Enable ADB task intake"))
-                            .setMessage(t("Only signed tasks from a paired host open as new chats. Existing approvals stay in effect and Phone Control is unavailable. Intake turns off when the engine stops or disconnects."))
-                            .setPositiveButton(t("Agree and enable"), (dialog, which) -> engine.enableDelegationFromUi((result, error) -> respond(id, result, error)))
-                            .setNeutralButton(t("Pair development host"), (dialog, which) -> {
-                                android.widget.EditText publicKey = new android.widget.EditText(MainActivity.this);
-                                publicKey.setSingleLine(true);
-                                publicKey.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(256) });
-                                publicKey.setHint(t("P-256 public key (Base64)"));
-                                new AlertDialog.Builder(MainActivity.this).setTitle(t("Pair development host"))
-                                    .setMessage(t("Enter only the host public key. Keep the private key on the host."))
-                                    .setView(publicKey)
-                                    .setPositiveButton(t("Continue"), (entry, next) -> {
-                                        try {
-                                            var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(publicKey.getText().toString());
-                                            new AlertDialog.Builder(MainActivity.this).setTitle(t("Confirm development host"))
-                                                .setMessage(t("This key can request developer tasks. Tasks run without phone control and use this phone's current approval settings. Verify the fingerprint against the one shown on the host.") + "\n\n" + host.fingerprint())
-                                                .setPositiveButton(t("Pair"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
-                                                .setNegativeButton(t("Cancel"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
-                                                .setOnCancelListener(confirm -> respond(id, obj("cancelled", true), null)).show();
-                                        } catch (Exception invalid) { respond(id, null, new java.io.IOException(t("Enter a valid P-256 public key."))); }
-                                    })
-                                    .setNeutralButton(t("Remove pairing"), (entry, next) -> engine.revokeSignedHostFromUi((result, error) -> respond(id, result, error)))
-                                    .setNegativeButton(t("Cancel"), (entry, next) -> respond(id, obj("cancelled", true), null))
-                                    .setOnCancelListener(entry -> respond(id, obj("cancelled", true), null)).show();
-                            })
-                            .setNegativeButton(t("Cancel"), (dialog, which) -> respond(id, obj("cancelled", true), null))
-                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
-                    }); return;
-                }
                 if (action.equals("ui.textSize")) {
                     if (!args.has("percent")) { respond(id, AppTextSize.snapshot(MainActivity.this), null); return; }
                     int percent = AppTextSize.requireSupportedNumber(args.get("percent"));
