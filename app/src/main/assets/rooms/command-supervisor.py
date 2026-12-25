@@ -46,10 +46,24 @@ def main():
             pass
         child.wait()
 
+def bind():
+    """Puts this program into a job that ends with it. What the command starts is born into it, also what goes on in the background."""
+    import ctypes
+    import struct
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION with nothing but JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+    limits = struct.pack('@qqINNINII6Q4N', 0, 0, 0x2000, *[0] * 16)
+    kernel.SetInformationJobObject(job, 9, limits, len(limits))
+    kernel.AssignProcessToJobObject(job, ctypes.c_void_p(kernel.GetCurrentProcess()))
+
 def windows(request, command, limit):
     """A Windows PC host: the command and everything it started end together."""
     hidden = 0x08000000
-    child = subprocess.Popen([os.environ.get('ComSpec', 'cmd.exe'), '/d', '/s', '/c', command], stdin=subprocess.DEVNULL, creationflags=hidden | 0x00000200)
+    bind()
+    # As one line: a list would have the quotes in the command escaped, which cmd does not understand.
+    child = subprocess.Popen(f'"{os.environ.get("ComSpec", "cmd.exe")}" /d /s /c "{command}"', stdin=subprocess.DEVNULL, creationflags=hidden | 0x00000200)
     def stop(*_):
         subprocess.run(['taskkill', '/pid', str(child.pid), '/T', '/F'], capture_output=True, creationflags=hidden)
     signal.signal(signal.SIGTERM, stop)

@@ -26,7 +26,7 @@ public class ChatEngineTest {
     private Engine engine;
 
     @Before public void setUp() throws Exception {
-        new File(context.getFilesDir(), "sessions.json").delete();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit(); context.getSharedPreferences("chat", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit(); context.getSharedPreferences("commitScripts", 0).edit().clear().commit();
         project = new File(context.getFilesDir(), "workspace");
@@ -44,6 +44,8 @@ public class ChatEngineTest {
         engine.attach(new Engine.Ui() { @Override public void event(String name, JSONObject data) { events.add(obj("name", name, "data", copy(data))); } });
         idle();
     }
+    /** Once more, now that there is a Git to do it with. */
+    private void recover() throws Exception { engine.io.submit(() -> { engine.rewind.recover(new java.util.ArrayList<>(engine.store.rows())); engine.rewind.tidy(); }).get(10, TimeUnit.SECONDS); }
     private void stop() { engine.io.shutdownNow(); engine.timer.shutdownNow(); }
     private void codex() throws Exception {
         set("account", obj("type", "chatgpt"));
@@ -106,7 +108,7 @@ public class ChatEngineTest {
     private JSONObject approval() throws Exception { until(() -> state().getJSONArray("approvals").length() > 0); return state().getJSONArray("approvals").getJSONObject(0); }
     private void write(String path, String text) throws Exception { File file = new File(project, path); file.getParentFile().mkdirs(); Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8)); }
     private String read(String path) throws Exception { return new String(Files.readAllBytes(new File(project, path).toPath()), StandardCharsets.UTF_8); }
-    private String saved() throws Exception { return new String(Files.readAllBytes(new File(context.getFilesDir(), "sessions.json").toPath()), StandardCharsets.UTF_8); }
+    private String saved() throws Exception { return SavedChats.read(context).toString(); }
 
     // ---- One agent, no Codex
 
@@ -210,6 +212,18 @@ public class ChatEngineTest {
         JSONArray messages = thread().getJSONArray("messages"); assertEquals(4, messages.length());
         assertEquals("the step ends where it began", "done", messages.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("state"));
         assertEquals("Skip the tests", messages.getJSONObject(2).getString("text")); assertEquals("Skipped them.", messages.getJSONObject(3).getString("text")); assertFalse(thread().getBoolean("working"));
+    }
+    @Test public void theLateEndOfAStoppedCodexTurnLeavesTheNextOneAlone() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"))); String id = send("Build it", "threadId", ""); until(() -> count("turn/start") == 1);
+        Method notified = Engine.class.getDeclaredMethod("onNotification", String.class, JSONObject.class); notified.setAccessible(true);
+        // All at once, so that the next turn is still waiting for its snapshot.
+        engine.io.submit(() -> {
+            engine.turns.stop(id); engine.turns.send(obj("threadId", id, "text", "Do that instead"));
+            return notified.invoke(engine, "turn/completed", obj("threadId", "remote-1", "turn", obj("id", "turn-1", "status", "interrupted")));
+        }).get(10, TimeUnit.SECONDS);
+        until(() -> count("turn/start") == 2); assertEquals("streaming", message(0).getString("status"));
+        item("item/completed", obj("id", "m1", "type", "agentMessage", "text", "Done.")); notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-2", "status", "completed"));
+        assertEquals("complete", message(0).getString("status")); assertEquals("Done.", message(0).getString("text"));
     }
     @Test public void stopKeepsWhatWasDoneAndTheQueue() throws Exception {
         act("chat.setup", obj("members", array("claude"))); send("Work", "threadId", ""); launched(1); agent("delta", "text", "Half"); send("Later");
@@ -385,10 +399,39 @@ public class ChatEngineTest {
         agent("final", "text", "Done", "sessionId", "n"); until(() -> !message(0).isNull("checkpoint"));
         JSONObject checkpoint = message(0).getJSONObject("checkpoint"); assertEquals(2, checkpoint.getJSONArray("files").length()); assertTrue(checkpoint.getBoolean("canUndo")); assertFalse(checkpoint.has("others"));
         String id = checkpoint.getString("id"); assertTrue(act("checkpoint.diff", obj("id", id, "path", "a.txt")).getString("diff").contains("-one\n+two"));
-        act("checkpoint.undo", obj("id", id)); assertEquals("one\n", read("a.txt")); assertFalse(new File(project, "b.txt").exists()); assertTrue(message(0).getJSONObject("checkpoint").getBoolean("undone"));
+        events.clear(); act("checkpoint.undo", obj("id", id)); assertEquals("one\n", read("a.txt")); assertFalse(new File(project, "b.txt").exists()); assertTrue(message(0).getJSONObject("checkpoint").getBoolean("undone"));
+        JSONObject told = events.stream().filter(row -> row.optString("name").equals("checkpoint.changed")).findFirst().orElseThrow().getJSONObject("data"); assertEquals(thread().getString("id"), told.getString("threadId")); assertTrue(told.getJSONObject("checkpoint").getBoolean("undone"));
         act("checkpoint.redo", obj("id", id)); assertEquals("two\n", read("a.txt")); assertFalse(message(0).getJSONObject("checkpoint").getBoolean("undone"));
         write("a.txt", "mine\n"); assertTrue(refused("checkpoint.undo", obj("id", id)).contains("a.txt")); assertEquals("mine\n", read("a.txt")); until(() -> !message(0).getJSONObject("checkpoint").getBoolean("canUndo"));
         send("More"); launched(2); assertTrue(refused("checkpoint.undo", obj("id", id)).contains("working"));
+    }
+    @Test public void aTurnThatWasCutOffWithTheAppCanStillBeUndone() throws Exception {
+        act("chat.setup", obj("members", array("claude"), "access", "full")); write("a.txt", "0"); String id = send("Change it", "threadId", ""); launched(1);
+        agent("step", "step", obj("id", "s1", "kind", "edit", "title", "a.txt", "path", "a.txt", "state", "running")); write("a.txt", "1"); agent("step", "update", true, "step", obj("id", "s1", "state", "done"));
+        agent("step", "step", obj("id", "s2", "kind", "command", "title", "sleep 60", "state", "running")); call("persist", new Class<?>[0]); stop();
+        Thread.sleep(1500); write("mine.txt", "after the app was gone"); start(); recover(); act("chat.open", obj("id", id)); until(() -> !message(0).isNull("checkpoint"));
+        assertEquals("interrupted", message(0).getString("status")); assertFalse(saved().contains("\"snapshot\""));
+        JSONObject checkpoint = message(0).getJSONObject("checkpoint"); assertEquals(2, checkpoint.getJSONArray("files").length());
+        act("checkpoint.undo", obj("id", checkpoint.getString("id"))); assertEquals("0", read("a.txt")); assertEquals("after the app was gone", read("mine.txt"));
+        stop(); start(); act("chat.open", obj("id", id)); act("checkpoint.redo", obj("id", checkpoint.getString("id"))); assertEquals("a chat's own checkpoints survive every start", "1", read("a.txt"));
+        act("chat.delete", obj("id", id)); File[] stores = new File(context.getFilesDir(), "checkpoints").listFiles(); assertEquals(1, stores.length);
+        until(() -> { String[] kept = new File(stores[0], "skipped").list(); return kept == null || kept.length == 0; });
+    }
+    @Test public void aMistakeInOnePieceOfWorkEndsNeitherTheAppNorTheAgents() throws Exception {
+        act("chat.setup", obj("members", array("claude"))); send("Hi", "threadId", ""); launched(1); Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler(); List<Throwable> ended = new CopyOnWriteArrayList<>();
+        Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> ended.add(failure));
+        try {
+            events.clear(); engine.later(() -> { throw new IllegalArgumentException("C:notes.txt"); }); until(() -> events.stream().anyMatch(row -> row.optString("name").equals("error"))); assertEquals(List.of(), ended);
+            agent("final", "text", "Hello", "sessionId", "n"); assertEquals("complete", message(0).getString("status"));
+            engine.later(() -> { throw new OutOfMemoryError("test"); }); until(() -> ended.size() == 1);
+        } finally { Thread.setDefaultUncaughtExceptionHandler(before); }
+    }
+    @Test public void aTeamThatWasCutOffWithTheAppCanStillBeUndone() throws Exception {
+        act("chat.setup", obj("members", array("claude", "gemini"), "lead", "claude", "access", "full")); String id = send("Build it", "threadId", ""); launched(1);
+        tool("team_assign", obj("tasks", array(obj("title", "One", "brief", "Do it", "owner", "gemini"))), "t1").get(5, TimeUnit.SECONDS); launched(2);
+        tool("mobile_create", obj("path", "b.txt", "content", "1"), "w1").get(5, TimeUnit.SECONDS); idle(); call("persist", new Class<?>[0]); stop(); start(); recover(); act("chat.open", obj("id", id));
+        until(() -> !thread().getJSONArray("runs").getJSONObject(0).isNull("checkpoint")); JSONObject checkpoint = thread().getJSONArray("runs").getJSONObject(0).getJSONObject("checkpoint");
+        assertTrue(message(0).isNull("checkpoint")); act("checkpoint.undo", obj("id", checkpoint.getString("id"))); assertFalse(new File(project, "b.txt").exists());
     }
     @Test public void mentionedAndAttachedFilesReachEveryAgent() throws Exception {
         codex(); write("src/my file.js", "x"); write("b.js", "y"); act("chat.setup", obj("members", array("claude")));
@@ -423,6 +466,22 @@ public class ChatEngineTest {
         act("chat.open", obj("id", fork)); assertEquals("idle", state().getJSONArray("threads").getJSONObject(0).getString("status"));
         send("Again"); launched(4); act("chat.delete", obj("id", fork)); assertEquals(1, state().getJSONArray("threads").length()); assertTrue(state().isNull("thread")); assertEquals("agents.stop", agents.get(agents.size() - 1).getString("action"));
     }
+    private String attach(String text) throws Exception { return engine.attachments.store(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), "notes.txt", "text/plain").getString("id"); }
+    @Test public void deletingAChatRemovesTheFilesNobodyElseHas() throws Exception {
+        File home = context.getFilesDir(), files = new File(home, "attachments"), pictures = new File(home, "images"); act("chat.setup", obj("members", array("claude")));
+        String own = attach("own"), shared = attach("shared"), unsent = attach("unsent"), picture = "a".repeat(64), other = "b".repeat(64), old = "c".repeat(64), young = "d".repeat(64);
+        for (String id : List.of(picture, other, old, young)) Files.write(new File(pictures, id).toPath(), new byte[]{1});
+        String first = send("Look", "threadId", "", "attachments", array(own, shared, unsent)); launched(1); agent("final", "text", "Seen", "sessionId", "n");
+        engine.io.submit(() -> put(message(engine, first), "parts", array(obj("id", "p", "type", "image", "images", array(obj("id", picture)))))).get(10, TimeUnit.SECONDS);
+        String second = send("And this", "threadId", "", "attachments", array(shared)); launched(2); agent("final", "text", "Seen", "sessionId", "n"); act("chat.delete", obj("id", first, "keep", array(unsent)));
+        assertFalse(new File(files, own).exists()); assertTrue(new File(files, shared).exists()); assertTrue(new File(files, unsent).exists()); assertFalse(new File(pictures, picture).exists()); assertTrue(new File(pictures, other).exists());
+        // At the next start whatever nobody mentions goes too, once it is too old to wait in an unsent message.
+        long before = System.currentTimeMillis() - Leftovers.UNSENT - 1000; for (File file : List.of(new File(files, unsent), new File(files, shared), new File(pictures, old))) assertTrue(file.setLastModified(before));
+        stop(); start(); idle();
+        assertFalse(new File(files, unsent).exists()); assertFalse(new File(pictures, old).exists()); assertTrue(new File(files, shared).exists()); assertTrue(new File(pictures, young).exists());
+        act("chat.delete", obj("id", second)); assertFalse(new File(files, shared).exists());
+    }
+    private static JSONObject message(Engine engine, String chat) { JSONArray all = engine.session(chat).optJSONArray("messages"); return all.optJSONObject(all.length() - 1); }
     @Test public void aNewProjectHasItsOwnFolderAndItsChatsStayWithIt() throws Exception {
         JSONObject created = act("project.create", obj("name", "My app")); assertTrue(created.getBoolean("available")); File folder = new File(created.getString("path")); assertTrue(folder.isDirectory()); assertFalse(created.getBoolean("git"));
         assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[],\"askScripts\":false}", act("git.status", obj()).toString());
@@ -437,11 +496,11 @@ public class ChatEngineTest {
     }
     @Test public void oldChatsWithoutPartsStillOpen() throws Exception {
         stop();
-        Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "", "codexThreadId", "remote-old", "sessionVersion", 2, "imageHistoryVersion", 1,
+        SavedChats.old(context, array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "", "codexThreadId", "remote-old", "sessionVersion", 2, "imageHistoryVersion", 1,
             "agents", array(obj("id", "claude", "provider", "claude", "enabled", true, "nativeSession", "c-old", "cursorId", "m2")), "messages", array(
                 obj("id", "m1", "role", "user", "text", "Hello", "attachments", array(obj("id", "a", "name", "p.png", "mime", "image/png", "size", 5, "path", "/secret/p.png", "image", obj("id", "i")))),
                 obj("id", "m2", "role", "assistant", "text", "Hi", "invocationId", "x"), obj("id", "m3", "role", "assistant", "agent", "claude", "status", "complete", "text", "Hey"),
-                obj("id", "m4", "role", "assistant", "text", "", "kind", "image", "imageStatus", "completed", "images", array(obj("id", "i", "name", "pic.png", "mime", "image/png")))))).toString().getBytes(StandardCharsets.UTF_8));
+                obj("id", "m4", "role", "assistant", "text", "", "kind", "image", "imageStatus", "completed", "images", array(obj("id", "i", "name", "pic.png", "mime", "image/png")))))).toString());
         start(); act("chat.open", obj("id", "old")); JSONArray messages = thread().getJSONArray("messages");
         assertEquals("[\"codex\",\"claude\"]", thread().getJSONArray("members").toString()); assertEquals("ask", thread().getString("access"));
         JSONObject file = messages.getJSONObject(0).getJSONArray("attachments").getJSONObject(0); assertEquals(5, file.length()); assertEquals("image/png", file.getString("mime")); assertTrue(file.getBoolean("image"));

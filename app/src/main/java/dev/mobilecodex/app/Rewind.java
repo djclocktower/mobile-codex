@@ -24,7 +24,7 @@ final class Rewind {
 
     /** The checkpoint as the screen shows it. */
     JSONObject view(JSONObject checkpoint) {
-        JSONObject view = copy(checkpoint); view.remove("others");
+        JSONObject view = copy(checkpoint); view.remove("others"); // Kept by earlier versions.
         put(view, "canUndo", current.getOrDefault(checkpoint.optString("id"), checkpoint.optBoolean("canUndo")));
         return view;
     }
@@ -58,20 +58,68 @@ final class Rewind {
         return ready;
     }
     /**
-     * @param others files that other agents changed in the meantime
-     * @param settled commands of the turn that may still be ending
-     * @param done gets the finished checkpoint on the engine's thread, or null when nothing changed
+     * Notes what a turn or a team's run changed, once everything it started has ended. Its messages carry the checkpoint's id as {@code snapshot} until then.
+     * @param run the team's run, which then gets the checkpoint; otherwise the message does
+     * @param settled commands that may still be ending
      */
-    void end(String key, String id, Set<String> others, Collection<HostCommand> settled, Consumer<JSONObject> done) {
-        File root = engine.documents.directory(key);
+    void settle(String local, String id, String run, String message, Collection<HostCommand> settled) {
+        JSONObject chat = engine.session(local); String key = chat == null ? "" : chat.optString("workspaceKey"); File root = engine.documents.directory(key);
         if (id.isEmpty() || root == null) return;
+        JSONObject answer = row(chat, "messages", message);
+        if (answer != null) put(answer, "snapshot", id);
+        Footprint footprint = footprint(key, id, run);
         worker.execute(() -> {
+            JSONObject checkpoint;
             try {
                 for (HostCommand command : settled) command.await(3);
-                JSONObject checkpoint = checkpoints.end(key, root, id, others);
-                engine.later(() -> done.accept(checkpoint));
-            } catch (Exception unavailable) { /* The turn stays without an undo. */ }
+                checkpoint = checkpoints.end(key, root, id, footprint);
+            } catch (Exception unavailable) { return; } // The turn stays without an undo; the next start tries again.
+            engine.later(() -> {
+                JSONObject now = engine.session(local), owner = row(now, "runs", run) == null ? row(now, "messages", message) : row(now, "runs", run);
+                JSONArray messages = now == null ? new JSONArray() : now.optJSONArray("messages");
+                for (int i = 0; i < messages.length(); i++) if (id.equals(messages.optJSONObject(i).optString("snapshot"))) messages.optJSONObject(i).remove("snapshot");
+                if (owner == null || checkpoint == null) { engine.persistSoon(); return; }
+                put(owner, "checkpoint", checkpoint);
+                engine.persist(); engine.publish(); engine.event("files.changed", obj("projectKey", key));
+                // This turn may have changed files that an earlier one could still undo.
+                refresh(now);
+            });
         });
+    }
+    private static JSONObject row(JSONObject chat, String list, String id) {
+        JSONArray rows = chat == null ? null : chat.optJSONArray(list);
+        for (int i = 0; rows != null && i < rows.length(); i++) if (id.equals(rows.optJSONObject(i).optString("id"))) return rows.optJSONObject(i);
+        return null;
+    }
+    /** What the turn did, and what others in the same project did while it worked. */
+    private Footprint footprint(String key, String id, String run) {
+        Footprint out = new Footprint(); long began = Checkpoints.began(id);
+        for (JSONObject row : engine.rows()) {
+            // What a chat did since then was saved since then, unless it is still in memory.
+            JSONObject chat = !row.optString("workspaceKey").equals(key) || engine.store.loaded(row.optString("id")) == null && engine.store.time(row.optString("id")) < began ? null : engine.session(row.optString("id"));
+            JSONArray messages = chat == null ? null : chat.optJSONArray("messages");
+            for (int i = 0; messages != null && i < messages.length(); i++) {
+                JSONObject message = messages.optJSONObject(i); boolean mine = id.equals(message.optString("snapshot")) || !run.isEmpty() && run.equals(message.optString("runId"));
+                if (mine || message.optString("role").equals("assistant") && (message.optLong("endedAt") == 0 ? message.optString("status").equals("streaming") : message.optLong("endedAt") >= began)) out.add(message, mine);
+            }
+        }
+        return out;
+    }
+    /** Finishes the checkpoints of turns in these chats that were cut off when the app ended. */
+    void recover(Collection<JSONObject> rows) {
+        for (JSONObject row : rows) {
+            JSONObject chat = row.optBoolean("unfinished") && !row.optBoolean("deletionPending") ? engine.session(row.optString("id")) : null; if (chat == null) continue;
+            JSONArray messages = chat.optJSONArray("messages"); Map<String, JSONObject> open = new LinkedHashMap<>();
+            for (int i = 0; messages != null && i < messages.length(); i++) if (!messages.optJSONObject(i).optString("snapshot").isEmpty()) open.put(messages.optJSONObject(i).optString("snapshot"), messages.optJSONObject(i));
+            open.forEach((id, last) -> settle(chat.optString("id"), id, last.optString("runId"), last.optString("id"), List.of()));
+        }
+    }
+    /** Forgets the checkpoints that no chat has any more. Only at the start, when no turn is about to add one. */
+    void tidy() {
+        Map<String, Set<String>> used = new HashMap<>(); JSONArray projects = engine.documents.projects();
+        for (int i = 0; i < projects.length(); i++) used.put(projects.optJSONObject(i).optString("key"), new HashSet<>());
+        for (JSONObject row : engine.fullRows()) used.computeIfAbsent(row.optString("workspaceKey"), key -> new HashSet<>()).addAll(Chats.strings(row.optJSONArray("checkpoints")));
+        worker.execute(() -> { try { checkpoints.keep(used); } catch (Exception later) { /* Tried again at the next start. */ } });
     }
     /** Follows a project while several agents change it. Only the worker touches {@code last}. */
     static final class Watch {
@@ -104,51 +152,67 @@ final class Rewind {
     /** Finds out again which turns of this chat can be undone. */
     void refresh(JSONObject session) {
         if (session == null) return;
-        String key = session.optString("workspaceKey"); File root = engine.documents.directory(key);
+        String key = session.optString("workspaceKey"), local = session.optString("id"); File root = engine.documents.directory(key);
         List<JSONObject> shown = new ArrayList<>();
         for (JSONObject checkpoint : all(session)) shown.add(copy(checkpoint));
         if (root == null || shown.isEmpty()) return;
         worker.execute(() -> {
-            boolean changed = false;
+            List<String> changed = new ArrayList<>();
             for (JSONObject checkpoint : shown.subList(Math.max(0, shown.size() - SHOWN), shown.size())) {
                 Boolean now = checkpoints.current(key, root, checkpoint);
-                changed |= !now.equals(current.put(checkpoint.optString("id"), now));
+                if (!now.equals(current.put(checkpoint.optString("id"), now))) changed.add(checkpoint.optString("id"));
             }
-            if (changed) engine.later(engine::publish);
+            if (!changed.isEmpty()) engine.later(() -> { engine.publish(); for (String id : changed) tell(local, id); });
         });
+    }
+    /** Snapshots only carry the last messages, but the reader may have older ones on the screen. */
+    private void tell(String local, String id) {
+        JSONObject checkpoint = find(local, id);
+        if (checkpoint != null) engine.event("checkpoint.changed", obj("threadId", local, "checkpoint", view(checkpoint)));
     }
     void diff(String id, String path, Engine.Reply reply) throws IOException {
         JSONObject session = owner(id), checkpoint = copy(find(session, id)); String key = session.optString("workspaceKey");
         worker.execute(() -> { try { reply.complete(obj("diff", checkpoints.diff(key, checkpoint, path)), null); } catch (Exception error) { reply.complete(null, error); } });
     }
-    /** Undoes the turn, or brings an undone one back. */
-    void restore(String id, boolean redo, Engine.Reply reply) throws IOException {
+    /**
+     * Undoes the turn, or brings an undone one back.
+     * @param all also the files that no step of the turn explains
+     */
+    void restore(String id, boolean redo, boolean all, Engine.Reply reply) throws IOException {
         JSONObject session = owner(id), checkpoint = copy(find(session, id)); String key = session.optString("workspaceKey");
         if (checkpoint.optBoolean("undone") != redo) { reply.complete(obj("ok", true), null); return; }
         if (engine.turns.working(key)) throw new IOException(t("An agent is working in this project. Wait until it is done or stop it first."));
         File root = engine.documents.directory(key);
         if (root == null) throw new IOException(t("This project's folder cannot be found."));
+        if (!redo) put(checkpoint, "all", all);
         worker.execute(() -> {
             try { checkpoints.restore(key, root, checkpoint); }
             catch (Exception error) { engine.later(() -> refresh(engine.session(session.optString("id")))); reply.complete(null, error); return; }
             engine.later(() -> {
                 JSONObject stored = find(session.optString("id"), id);
-                if (stored != null) put(stored, "undone", !redo);
-                engine.persist(); refresh(engine.session(session.optString("id"))); engine.publish();
+                if (stored != null) { put(stored, "undone", !redo); put(stored, "all", checkpoint.optBoolean("all")); }
+                engine.persist(); refresh(engine.session(session.optString("id"))); engine.publish(); tell(session.optString("id"), id);
                 engine.event("files.changed", obj("projectKey", key));
                 reply.complete(obj("ok", true), null);
             });
         });
     }
     void drop(JSONObject session) {
-        String key = session.optString("workspaceKey"); List<String> ids = new ArrayList<>();
-        for (JSONObject checkpoint : all(session)) ids.add(checkpoint.optString("id"));
+        String key = session.optString("workspaceKey"); Set<String> ids = ids(session);
         worker.execute(() -> { for (String id : ids) try { checkpoints.drop(key, id); } catch (Exception gone) { /* Nothing left to remove. */ } });
     }
     void forget(String key) { worker.execute(() -> { try { checkpoints.forget(key); } catch (IOException left) { /* Removed with the app's data. */ } }); }
 
+    /** Also those of turns that are not finished. */
+    static Set<String> ids(JSONObject session) {
+        Set<String> ids = new LinkedHashSet<>(); JSONArray messages = session.optJSONArray("messages");
+        for (JSONObject checkpoint : all(session)) ids.add(checkpoint.optString("id"));
+        for (int i = 0; messages != null && i < messages.length(); i++) if (messages.optJSONObject(i) != null && !messages.optJSONObject(i).optString("snapshot").isEmpty()) ids.add(messages.optJSONObject(i).optString("snapshot"));
+        return ids;
+    }
     private JSONObject owner(String id) throws IOException {
-        for (JSONObject session : engine.chats()) if (find(session, id) != null) return session;
+        JSONObject chat = engine.owner("checkpoints", id);
+        if (chat != null && find(chat, id) != null) return chat;
         throw new IOException(t("These changes are no longer available."));
     }
     private JSONObject find(String local, String id) { JSONObject session = engine.session(local); return session == null ? null : find(session, id); }

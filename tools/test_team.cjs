@@ -81,14 +81,14 @@ test('one member waits for the user while the others go on',async()=>{
 test('what commands change counts too: it is checked, and the owner of a file hears about it',async()=>{
   await fresh();
   await send(['Commands',plan(['Style','claude',['style.css']],['Tools','codex']),'## task Style','write style.css mine','wait '+flag('format'),'read style.css','say Styled.',
-    '## task Tools','wait '+flag('styled'),"run printf 'made\\n' > made.txt; printf 'theirs\\n' > style.css",'wait '+flag('format'),'say Formatted.'].join('\n'));
+    '## task Tools','wait '+flag('styled'),"run printf x > C:notes.txt; printf 'made\\n' > made.txt; printf 'theirs\\n' > style.css",'wait '+flag('format'),'say Formatted.'].join('\n'));
   await app.until('the file is there',x=>task(x,'Style')?.files.includes('style.css'));fs.writeFileSync(flag('styled'),'');
   await app.until('the change is noticed',x=>task(x,'Tools')?.files.includes('made.txt'));fs.writeFileSync(flag('format'),'');
   const s=await over();
   assert.ok(task(s,'Tools').files.includes('made.txt'));assert.equal(task(s,'Tools').verdict,'approved');
   assert.match(JSON.stringify(of(s,'Style')[0].parts),/A command from Codex changed files you are working on: style\.css/);
   assert.match(JSON.stringify(of(s,'Tools')[0].parts),/Your command also changed files Claude is working on: style\.css/);
-  const cp=(await app.until('checkpoint',x=>run(x).checkpoint)).thread.runs[0].checkpoint;assert.deepEqual(cp.files.map(f=>f.path),['made.txt','style.css']);await app.call('checkpoint.undo',{id:cp.id});
+  const cp=(await app.until('checkpoint',x=>run(x).checkpoint)).thread.runs[0].checkpoint;assert.ok(!app.events.some(e=>e.name==='error'));assert.deepEqual(cp.files.map(f=>f.path),['C:notes.txt','made.txt','style.css']);await app.call('checkpoint.undo',{id:cp.id});
 });
 test('a used-up limit hands the task, and the lead, to someone else',async()=>{
   await fresh({lead:'gemini'});
@@ -141,6 +141,7 @@ test('after a crash the team shows as stopped, and its tasks can be tried again'
   let s=await app.until('a file is there',x=>x.thread&&fs.existsSync(file('half.txt'))&&run(x)?.tasks[0]?.files.length);const id=s.threadId;
   await sleep(11000);await app.close('SIGKILL');app=await launch({data,env});await app.until('connected again',x=>Object.values(x.agents).every(a=>a.state==='connected'));await app.call('chat.open',{id});
   s=await app.state();assert.equal(run(s).status,'stopped');assert.equal(run(s).note,'The app closed while the team was working.');assert.equal(s.thread.working,false);assert.ok(s.thread.messages.every(m=>m.status!=='streaming'));
+  const cut=run(await app.until('the checkpoint of the interrupted team',x=>run(x).checkpoint)).checkpoint;assert.deepEqual(cut.files.map(f=>[f.path,!!f.unsure]),[['half.txt',false]]);
   await app.call('team.retryTask',{runId:run(s).id,taskId:task(s,'Half').id});s=await over('tried again after the restart');
   assert.equal(task(s,'Half').status,'done');assert.equal(read('half.txt'),'2\n');assert.equal(run(s).status,'done');
 });

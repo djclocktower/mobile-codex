@@ -24,7 +24,7 @@
 .badge-host { position: relative; }
 .dot-badge { position: absolute; top: .35rem; right: .35rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--agent, var(--text)); box-shadow: 0 0 0 2px var(--bg); }
 
-.spinner { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid color-mix(in oklch, currentColor 22%, transparent); border-top-color: currentColor; animation: spin .7s linear infinite; flex: none; }
+.spinner { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid var(--line-strong); border-color: color-mix(in oklch, currentColor 22%, transparent); border-top-color: currentColor; animation: spin .7s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 .shimmer { background: linear-gradient(90deg, var(--text-3) 0 40%, var(--text) 50%, var(--text-3) 60% 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.8s linear infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -25% 0; } }
@@ -99,16 +99,17 @@ button.chip:hover { background: var(--hover); color: var(--text); } .chip[aria-e
 
 /* Dialogs: centred on a wide screen, a sheet on a phone. */
 .dialog-scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: var(--s4); background: var(--scrim); animation: fade var(--fast); }
-.dialog { display: flex; flex-direction: column; width: min(var(--dialog, 30rem), 100%); max-height: min(44rem, calc(100dvh - 2rem)); border-radius: var(--r-xl); background: var(--bg); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); animation: pop var(--med) var(--ease); overflow: hidden; }
+.dialog { display: flex; flex-direction: column; width: min(var(--dialog, 30rem), 100%); max-height: min(44rem, calc(100vh - 2rem)); max-height: min(44rem, calc(100dvh - 2rem)); border-radius: var(--r-xl); background: var(--bg); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); animation: pop var(--med) var(--ease); overflow: hidden; }
 .dialog:focus-visible, .menu:focus-visible { outline: none; }
 .dialog-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s4) var(--s3) var(--s2) var(--s5); }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: var(--t-lg); }
+.ask-check { display: flex; gap: var(--s2); margin-top: var(--s3); padding-block: var(--s2); overflow-wrap: anywhere; cursor: pointer; } .ask-check input { flex: none; width: 1.125rem; height: 1.125rem; margin: .125rem 0 0; accent-color: var(--text); }
 .dialog-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s2) var(--s5) var(--s5); overscroll-behavior: contain; }
 .dialog-foot { display: flex; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5) var(--s4); border-top: 1px solid var(--line); }
 @media (max-width: 640px) {
   .dialog-scrim { padding: 0; place-items: end stretch; }
-  .dialog { width: 100%; max-height: calc(100dvh - var(--safe-t) - 1.5rem); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: rise var(--med) var(--ease); }
-  .dialog.full { height: calc(100dvh - var(--safe-t) - 1.5rem); }
+  .dialog { width: 100%; max-height: calc(100vh - var(--safe-t) - 1.5rem); max-height: calc(100dvh - var(--safe-t) - 1.5rem); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: rise var(--med) var(--ease); }
+  .dialog.full { height: calc(100vh - var(--safe-t) - 1.5rem); height: calc(100dvh - var(--safe-t) - 1.5rem); }
   .dialog-body { padding-bottom: calc(var(--s5) + var(--safe-b)); }
   .dialog-foot { padding-bottom: calc(var(--s4) + var(--safe-b)); }
   .dialog-foot .btn { flex: 1; }

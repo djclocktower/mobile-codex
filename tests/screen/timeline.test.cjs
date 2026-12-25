@@ -74,6 +74,22 @@ test('undoes a turn after asking, and brings it back', async () => {
   assert.deepEqual(page.problems, []);
 });
 
+test('names files that nobody explains, and leaves them alone unless asked', async () => {
+  const page = await open('solo'), changed = page.locator('.changed'), undo = async () => { await changed.getByRole('button', {name: 'Undo'}).click(); };
+  await page.engine(({state}) => { const c = state.thread.messages.at(-1).checkpoint; c.files[1].unsure = true; c.left = ['data.csv', 'sub/']; });
+  await changed.getByText('data.csv and sub/ changed too. Undo leaves them as they are.').waitFor();
+  const name = await page.evaluate(() => window.__mock.state.thread.messages.at(-1).checkpoint.files[1].path);
+  await undo(); const dialog = page.getByRole('dialog');
+  assert.match(await dialog.textContent(), /2 files will go back/); assert.ok((await dialog.textContent()).includes(`Also undo ${name}. No step here changed it, so it may be yours.`));
+  await dialog.getByRole('button', {name: 'Undo changes'}).click(); await changed.getByText('2 files put back').waitFor();
+  await changed.getByRole('button', {name: 'Bring back'}).click(); await undo(); assert.equal(await dialog.getByRole('checkbox').isChecked(), false, 'asked anew each time');
+  await dialog.getByRole('checkbox').check(); await dialog.getByRole('button', {name: 'Undo changes'}).click(); await changed.getByText('3 files put back').waitFor();
+  assert.deepEqual(await page.calls('checkpoint.undo'), [{id: 'cp1'}, {id: 'cp1', all: true}]);
+  await page.engine(({state}) => { const c = state.thread.messages.at(-1).checkpoint; Object.assign(c, {undone: false, all: false, canUndo: false, files: [], left: ['data.csv']}); });
+  await page.getByText('data.csv changed, but cannot be undone here.').waitFor();
+  assert.deepEqual(page.problems, []);
+});
+
 test('continues in a new chat from an answer', async () => {
   const page = await open('solo'), id = await page.evaluate(() => window.__mock.state.thread.messages.at(-1).id);
   await page.getByLabel('Continue in a new chat from here').click();

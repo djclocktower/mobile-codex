@@ -1,26 +1,41 @@
-# Session recovery
+# Where chats are stored, and how damaged ones come back
 
-Only an absent `sessions.json` starts an empty store. An existing unreadable or
-invalid file locks session writes, including runtime shutdown and message sends.
-The state then carries `recovery: {copy, chats}`: the SHA-256 of the last good
-copy (empty when there is none) and how many chats it holds. The screen shows one
-notice across the chat area with one button.
+`core/ChatStore` keeps them in `files/chats`:
 
-`sessions.json.last-good` contains a validated snapshot and its SHA-256. It is a
-recovery candidate, never an automatic fallback: an older snapshot can contain
-conversations deleted after it was saved. A valid current file always wins,
-including a deliberately empty array.
+| File | Holds |
+|---|---|
+| `chat-<id>.json` | One chat. |
+| `chat-<id>.last-good` | The version it replaced. |
+| `index.json` | What the list shows of each chat, and which checkpoints, runs, queued messages and files it has. |
 
-The button calls `sessions.recover` with that `copy`. The engine refuses while an
-agent works, when nothing is damaged, or when the copy is no longer the one that
-was shown. It checks the copy again, keeps the damaged file as
-`sessions.json.recovery-<id>`, replaces the list atomically and saves again from
-then on. Without a good copy the same button moves the damaged file aside and
-starts an empty list. Keep the app's private storage intact when obtaining
-support; deleting app data removes recovery files and account data.
+Only the open chat and those with an agent at work are in memory. The others are
+read when they are needed. `Engine.persist` writes just the chats that changed:
+the new version is written beside the old one and synced, the old one becomes
+`last-good`, and the new one takes its place in one step.
 
-Saving stages and syncs bytes in the same directory before atomic replacement.
-The verified current is backed up before replacement; the successful new current
-then refreshes the candidate. If that final refresh fails, current and the older
-candidate remain available. A changed or corrupt current cannot overwrite a good
-candidate.
+The index is only a shortcut. It notes the size and time of every chat file, and
+whatever does not fit the files is read again at the next start. So it may be
+missing, old or damaged.
+
+## A damaged chat
+
+It leaves the list, and everything else goes on. The state then carries
+`recovery: {reason: 'chats', copy, chats, damaged}`: the titles, how many of them
+have a good copy, and a checksum of what is offered. The button in the notice
+calls `sessions.recover` with that `copy`, which is refused when the offer is no
+longer the same. The damaged file is kept as `chat-<id>.damaged-<uuid>`. A chat
+without a good copy goes from the list. Nothing is ever brought back unasked,
+because the user would not know that something is missing.
+
+## From earlier versions
+
+They had one file for everything, `sessions.json`. The first start takes the chats
+over one by one into `chats.new`, which becomes `chats` in one step, so being
+ended half-way only means to begin again. `sessions.json` is only read and stays
+as a backup. An earlier version that is started afterwards goes on with that file
+and does not touch `chats`; what it writes is not taken over again.
+
+If `sessions.json` cannot be read, nothing can be saved until the user decides
+(`reason: 'list'`): its own copy `sessions.json.last-good`, whose SHA-256 is
+checked, or an empty list. With too little space (`reason: 'space'`) the button
+tries again.

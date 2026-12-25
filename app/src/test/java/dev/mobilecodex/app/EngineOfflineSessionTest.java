@@ -30,17 +30,14 @@ public class EngineOfflineSessionTest {
     private Context context;
     @Before public void before() throws Exception {
         context = RuntimeEnvironment.getApplication();
-        new File(context.getFilesDir(), "sessions.json").delete();
-        new File(context.getFilesDir(), "sessions.json.tmp").delete();
-        deleteSessionMigrationBackups();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();
         deleteTree(new File(context.getFilesDir(), "account-profiles"));
     }
     @After public void after() {
-        new File(context.getFilesDir(), "sessions.json").delete();
-        deleteSessionMigrationBackups();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();
@@ -51,10 +48,6 @@ public class EngineOfflineSessionTest {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         file.delete();
-    }
-    private void deleteSessionMigrationBackups() {
-        File[] files = context.getFilesDir().listFiles((directory, name) -> name.startsWith("sessions-before-"));
-        if (files != null) for (File file : files) deleteTree(file);
     }
     @Test public void accountReadDoesNotForceRotationAndRateLimitRevocationIsNotSilenced() throws Exception {
         File auth = new File(new File(context.getFilesDir(), ".codex"), "auth.json"); auth.getParentFile().mkdirs();
@@ -212,9 +205,9 @@ public class EngineOfflineSessionTest {
         readAccount.invoke(engine); String second = profiles.activeKey(); assertNotEquals(first, second);
         profiles.stageSwitch(first); profiles.commitStagedSwitch(first);
 
-        setField(engine, "sessions", array(obj("id", "shared-thread", "title", "Shared", "workspace", "", "workspaceKey", "",
+        SavedChats.add(engine, obj("id", "shared-thread", "title", "Shared", "workspace", "", "workspaceKey", "",
             "accountProfileKey", first, "messages", array(obj("id", "m1", "role", "user", "text", "keep me")),
-            "imageHistoryVersion", 1, "phoneToolsVersion", 1)));
+            "imageHistoryVersion", 1, "phoneToolsVersion", 1));
         JSONObject before = open(engine, "shared-thread");
         assertEquals("shared-thread", before.getString("threadId"));
         assertEquals(1, before.getJSONArray("threads").length());
@@ -243,7 +236,7 @@ public class EngineOfflineSessionTest {
         JSONArray initial = array(
             obj("id", "one", "title", "One", "workspace", "", "workspaceKey", "", "accountProfileKey", "account-old", "messages", new JSONArray()),
             obj("id", "two", "title", "Two", "workspace", "", "workspaceKey", "", "accountProfileKey", "account-other", "messages", new JSONArray()));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         File profileRoot = new File(context.getFilesDir(), "account-profiles"); profileRoot.mkdirs();
         Files.write(new File(profileRoot, "active").toPath(), "account-current\n".getBytes(StandardCharsets.UTF_8));
 
@@ -254,7 +247,7 @@ public class EngineOfflineSessionTest {
         handle(engine, "chat.rename", obj("id", "one", "title", "Renamed"));
         JSONObject renamed = handle(engine, "state", new JSONObject());
         assertEquals("Renamed", session(renamed.getJSONArray("threads"), "one").getString("title"));
-        JSONArray stored = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
+        JSONArray stored = SavedChats.read(context);
         assertFalse(stored.getJSONObject(0).has("accountProfileKey"));
         assertFalse(stored.getJSONObject(1).has("accountProfileKey"));
         engine.io.shutdownNow();
@@ -302,7 +295,7 @@ public class EngineOfflineSessionTest {
         JSONArray sessions = array(
             obj("id", "project-thread", "title", "Project", "workspace", "A", "workspaceKey", "project-a", "messages", array(obj("id", "p1", "role", "user", "text", "project draft"))),
             obj("id", "general-thread", "title", "General", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "g1", "role", "user", "text", "general draft"))));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), sessions.toString());
+        SavedChats.old(context, sessions.toString());
         Engine engine = new Engine(context);
         JSONObject general = open(engine, "general-thread");
         assertFalse(general.getJSONObject("workspace").getBoolean("selected"));
@@ -319,7 +312,7 @@ public class EngineOfflineSessionTest {
         context.getSharedPreferences("projects", 0).edit().putString("registry", obj("selectedKey", "project-a", "projects", array(
             obj("key", "project-a", "name", "A", "uri", "content://provider/tree/a"),
             obj("key", "project-b", "name", "B", "uri", "content://provider/tree/b"))).toString()).commit();
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "a-thread", "title", "A", "workspace", "A", "workspaceKey", "project-a",
                 "messages", array(obj("id", "m1", "role", "user", "text", "keep this")))).toString());
         Engine engine = new Engine(context);
@@ -339,18 +332,18 @@ public class EngineOfflineSessionTest {
         String original = array(obj("id", "old-thread", "title", "Old", "workspace", "A", "workspaceKey", "project-a",
             "model", "gpt-6-astra", "createdAt", 1234, "chatConversationId", "remote-chat", "chatProjectPath", "/g/g-p-project/c/c-chat",
             "messages", array(obj("id", "m1", "role", "assistant", "text", "preserved")))).toString();
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), original);
+        SavedChats.old(context, original);
         Engine engine = new Engine(context);
         JSONObject resumed = open(engine, "old-thread");
         JSONObject workspace = resumed.getJSONObject("workspace");
         assertEquals("", workspace.getString("key")); assertEquals("Codex", workspace.getString("name"));
         assertFalse(workspace.getBoolean("selected")); assertTrue(workspace.getBoolean("available"));
         assertEquals("preserved", resumed.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
-        JSONObject stored = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath())).getJSONObject(0);
+        JSONObject stored = SavedChats.read(context).getJSONObject(0);
         assertEquals("", stored.getString("workspaceKey")); assertEquals("", stored.getString("workspace"));
         assertEquals("gpt-6-astra", stored.getString("model")); assertEquals(1234, stored.getInt("createdAt"));
         assertEquals("remote-chat", stored.getString("chatConversationId")); assertEquals("/g/g-p-project/c/c-chat", stored.getString("chatProjectPath"));
-        assertEquals(original, dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions-before-general-workspace-v1.json").toPath()));
+        assertEquals("the old file stays as it was", original, dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()));
         engine.io.shutdownNow();
     }
     @Test public void attachmentOnlyTurnUsesProtocolInputsAndAFailedTurnSaysWhy() throws Exception {
@@ -435,7 +428,7 @@ public class EngineOfflineSessionTest {
         context.getSharedPreferences("workspace", 0).edit().putString("uri", "content://provider/tree/old").commit();
         DocumentStore store = new DocumentStore(context);
         assertFalse(store.workspace().getBoolean("selected")); assertEquals(0, store.projects().length());
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "lost", "title", "Lost", "workspace", "Old project", "workspaceKey", "missing-project", "messages", new JSONArray())).toString());
         Engine engine = new Engine(context);
         JSONObject state = handle(engine, "state", new JSONObject());
@@ -447,8 +440,8 @@ public class EngineOfflineSessionTest {
         engine.io.shutdownNow();
     }
     @Test public void oldImageHistoryStaysOfflineUntilResumeThenRestoresOnce() throws Exception {
-        Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(obj("id", "old-images", "title", "Old", "workspace", "", "workspaceKey", "",
-            "imageHistoryVersion", 0, "messages", new JSONArray())).toString().getBytes(StandardCharsets.UTF_8));
+        SavedChats.old(context, array(obj("id", "old-images", "title", "Old", "workspace", "", "workspaceKey", "",
+            "imageHistoryVersion", 0, "messages", new JSONArray())).toString());
         Engine engine = new Engine(context);
         open(engine, "old-images");
         JSONObject offline = handle(engine, "state", new JSONObject());
@@ -475,7 +468,7 @@ public class EngineOfflineSessionTest {
         JSONArray initial = array(
             obj("id", "s1", "title", "Conversation 1", "workspace", "", "workspaceKey", "", "messages", new JSONArray()),
             obj("id", "s2", "title", "Conversation 2", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         Engine engine = new Engine(context);
         handle(engine, "chat.rename", obj("id", "s1", "title", "Renamed conversation"));
         JSONObject renamed = handle(engine, "state", new JSONObject());
@@ -491,11 +484,11 @@ public class EngineOfflineSessionTest {
     }
     @Test public void renameAndDeleteDoNotReportSuccessWhenTheirDurableWriteFails() throws Exception {
         JSONArray initial = array(obj("id", "s1", "title", "Original", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "m1", "role", "user", "text", "draft"))));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         File parentFile = new File(context.getFilesDir(), "not-a-directory");
         dev.mobilecodex.app.core.Utf8Files.write(parentFile.toPath(), "blocked");
 
-        Engine renamed = new Engine(context); open(renamed, "s1"); renamed.setStateFileForTest(new File(parentFile, "sessions.json"));
+        Engine renamed = new Engine(context); open(renamed, "s1"); renamed.store.setFolderForTest(parentFile);
         try { handle(renamed, "chat.rename", obj("id", "s1", "title", "Changed")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
@@ -505,7 +498,7 @@ public class EngineOfflineSessionTest {
         assertEquals("draft", handle(renamed, "state", new JSONObject()).getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         renamed.io.shutdownNow();
 
-        Engine deleted = new Engine(context); open(deleted, "s1"); deleted.setStateFileForTest(new File(parentFile, "sessions.json"));
+        Engine deleted = new Engine(context); open(deleted, "s1"); deleted.store.setFolderForTest(parentFile);
         try { handle(deleted, "chat.delete", obj("id", "s1")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
@@ -517,12 +510,12 @@ public class EngineOfflineSessionTest {
         deleted.io.shutdownNow(); parentFile.delete();
     }
     private int pendingDeletions() throws Exception {
-        String saved = dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath());
+        String saved = SavedChats.read(context).toString();
         return saved.split("\"deletionPending\":true", -1).length - 1;
     }
     @Test public void offlineDeletionIsHiddenAndRetriedBeforeNormalSessionResume() throws Exception {
         JSONArray initial = array(obj("id", "s1", "title", "Delete me", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         Engine offline = new Engine(context);
         JSONObject queued = handle(offline, "chat.delete", obj("id", "s1"));
         assertTrue(queued.getBoolean("deletionPending")); queued = handle(offline, "state", new JSONObject());
@@ -554,7 +547,7 @@ public class EngineOfflineSessionTest {
     }
     @Test public void connectedDeletionCallsThreadDeleteAndDoesNotRemainPending() throws Exception {
         JSONArray initial = array(obj("id", "s1", "title", "Delete me", "workspace", "", "workspaceKey", "", "messages", new JSONArray()));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         Engine engine = new Engine(context);
         java.util.ArrayList<JSONObject> calls = new java.util.ArrayList<>();
         engine.setTestTransport((method, params) -> {
@@ -572,7 +565,7 @@ public class EngineOfflineSessionTest {
     }
     @Test public void alreadyDeletedThreadIsReconciledOnlyForExactMissingThreadError() throws Exception {
         JSONArray initial = array(obj("id", "s1", "deletionPending", true));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), initial.toString());
+        SavedChats.old(context, initial.toString());
         Engine engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new java.io.IOException("cannot verify thread not found: s1"); });
         OnEngine.start(engine); handle(engine, "state", obj()); assertEquals(1, pendingDeletions());
@@ -583,7 +576,7 @@ public class EngineOfflineSessionTest {
     @Test public void snapshotIsBoundedAndHistoryPagesChronologicallyWithoutChangingStoredMessages() throws Exception {
         JSONArray messages = new JSONArray();
         for (int i = 0; i < 85; i++) messages.put(obj("id", "m" + i, "role", "user", "text", "message " + i));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(),
+        SavedChats.old(context,
             array(obj("id", "s1", "title", "Long", "workspace", "", "workspaceKey", "", "messages", messages)).toString());
         Engine engine = new Engine(context);
         JSONObject snapshot = open(engine, "s1");
@@ -593,7 +586,7 @@ public class EngineOfflineSessionTest {
         assertEquals("m84", shown.getJSONObject(39).getString("id"));
         JSONObject firstCursor = snapshot.getJSONObject("thread").getJSONObject("history");
         assertTrue(firstCursor.getBoolean("hasMore")); assertEquals("m45", firstCursor.getString("beforeId"));
-        ((JSONArray) field(engine, "sessions")).getJSONObject(0).getJSONArray("messages").getJSONObject(84).put("text", "streamed later");
+        engine.store.loaded("s1").getJSONArray("messages").getJSONObject(84).put("text", "streamed later");
         assertEquals("message 84", shown.getJSONObject(39).getString("text"));
 
         JSONObject second = handle(engine, "chat.history", obj("beforeId", "m45"));
@@ -605,14 +598,14 @@ public class EngineOfflineSessionTest {
         assertEquals(5, finalPage.getJSONArray("messages").length());
         assertEquals("m0", finalPage.getJSONArray("messages").getJSONObject(0).getString("id"));
         assertFalse(finalPage.getBoolean("hasMore"));
-        assertEquals(85, new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath()))
+        assertEquals(85, SavedChats.read(context)
             .getJSONObject(0).getJSONArray("messages").length());
         engine.io.shutdownNow();
     }
     @Test public void historyRejectsStaleCrossThreadAndDeletedRequests() throws Exception {
         JSONArray longMessages = new JSONArray();
         for (int i = 0; i < 41; i++) longMessages.put(obj("id", "m" + i, "role", "user", "text", "x"));
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "s1", "title", "One", "workspace", "", "workspaceKey", "", "messages", longMessages),
             obj("id", "s2", "title", "Two", "workspace", "", "workspaceKey", "", "messages", new JSONArray())).toString());
         Engine engine = new Engine(context); open(engine, "s1");
@@ -629,16 +622,15 @@ public class EngineOfflineSessionTest {
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("no longer valid")); }
     }
     @Test public void messagesFromBeforeTimestampsStayAsTheyAre() throws Exception {
-        dev.mobilecodex.app.core.Utf8Files.write(new File(context.getFilesDir(), "sessions.json").toPath(), array(
+        SavedChats.old(context, array(
             obj("id", "legacy", "title", "Legacy", "workspace", "", "workspaceKey", "", "messages", array(obj("id", "old", "role", "user", "text", "old")))).toString());
         Engine legacy = new Engine(context); JSONObject state = open(legacy, "legacy");
         assertFalse(state.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).has("createdAt"));
         legacy.io.shutdownNow();
     }
     @Test public void aChatFromAnOlderVersionOpensAndKeepsWhatItStored() throws Exception {
-        File file = new File(context.getFilesDir(), "sessions.json");
         JSONObject operation = obj("id", "op", "messageId", "asked");
-        dev.mobilecodex.app.core.Utf8Files.write(file.toPath(), array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "",
+        SavedChats.old(context, array(obj("id", "old", "title", "Old", "workspace", "", "workspaceKey", "",
             "chatConversationId", "conversation", "phoneToolsVersion", 3, "proOperation", operation, "roomRuns", array(obj("id", "run")), "messages", array(
                 obj("id", "asked", "role", "user", "text", "Ask it", "status", "sending"),
                 obj("id", "consulted", "role", "assistant", "kind", "proConsultation", "text", "", "status", "pending"),
@@ -649,7 +641,7 @@ public class EngineOfflineSessionTest {
         assertEquals(4, messages.length()); assertEquals("Spoken answer", messages.getJSONObject(2).getString("text"));
         for (int i = 0; i < 4; i++) assertEquals("complete", messages.getJSONObject(i).getString("status"));
         handle(engine, "chat.rename", obj("id", "other", "title", "Renamed")); engine.io.shutdownNow();
-        JSONObject kept = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(file.toPath())).getJSONObject(0);
+        JSONObject kept = SavedChats.read(context).getJSONObject(0);
         assertEquals("conversation", kept.getString("chatConversationId")); assertEquals(operation.toString(), kept.getJSONObject("proOperation").toString());
         assertEquals("diff --git a/a b/a", kept.getJSONArray("messages").getJSONObject(3).getString("turnDiff"));
     }

@@ -18,6 +18,8 @@ export function fromNative(key) {
   try { const [project, id] = JSON.parse(key); return id === 'new' ? 'new:' + project : 'chat:' + id; } catch { return String(key || 'new:'); }
 }
 
+/** The files of every message that is not sent yet, except in the chat with this id. */
+export const unsentFiles = except => [...new Set(Object.entries(store.drafts).flatMap(([key, draft]) => key === 'chat:' + except ? [] : draft.files.map(file => file.id)))];
 export const getDraft = key => ({...EMPTY, ...store.drafts[key]});
 export function setDraft(key, patch) {
   const next = {...getDraft(key), ...patch}, used = next.text || next.files.length || next.adding.length;

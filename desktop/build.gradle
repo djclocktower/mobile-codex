@@ -14,7 +14,7 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.
 // sources unchanged. Classes that are Android screens, services or bundled
 // phone runtimes have a PC stand-in with the same name under src/main/java.
 def androidOnly = [
-    'MainActivity', 'MobileCodexApp', 'SafeWebViewLayout',
+    'MainActivity', 'UpdateWebViewActivity', 'MobileCodexApp', 'SafeWebViewLayout',
     'PhoneUseService', 'PhoneScreen', 'FloatingChat', 'EngineService', 'CodexNotificationReceiver',
     'UsageWidgetProvider', 'UsageWidgetRenderer', 'UsageWidgetJobService',
     'InlineDictation', 'VoiceInput', 'VoiceInputActivity',

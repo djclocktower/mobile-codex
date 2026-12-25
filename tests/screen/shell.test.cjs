@@ -11,6 +11,9 @@ check('chats are grouped by project and can be opened, renamed and deleted', {},
   await side.getByText('Launch copy').hover(); await button('Options for Launch copy').click(); await page.getByRole('menuitem', {name: 'Delete'}).click();
   await button('Cancel').click(); await page.waitForTimeout(80); assert.equal((await calls('chat.delete')).length, 0);
   await button('Options for Launch copy').click(); await page.getByRole('menuitem', {name: 'Delete'}).click(); await button('Delete').click(); assert.deepEqual(await called('chat.delete'), {id: 'th4'});
+  // Files that wait in a message which is not sent yet must survive the chat they may come from.
+  await page.evaluate(() => window.__mock.send('attachments.picked', {draftKey: '["weather","new"]', attachments: [{id: 'a1', name: 'plan.txt', size: 1}]}));
+  await button('Options for Dark mode for the radar map').click(); await page.getByRole('menuitem', {name: 'Delete'}).click(); await button('Delete').click(); assert.deepEqual(await called('chat.delete', 2), {id: 'th2', keep: ['a1']});
   await button('New chat in portfolio').click(); assert.deepEqual(await called('chat.new'), {projectKey: 'site'});
 });
 check('thirty projects stay readable: old ones are closed, long ones are short, a waiting chat shows', {}, async ({page, engine, button}) => {
@@ -85,6 +88,13 @@ for (const phone of [false, true]) check(`damaged chats are said once, across th
   await button('Restore my chats').click(); assert.deepEqual(await called('sessions.recover'), {copy: 'c0py'});
   await notice.waitFor({state: 'detached'}); await page.getByText('Your chats are back.').waitFor(); await page.getByText('Forecast timeout').first().waitFor({state: 'attached'});
   // Also with nothing connected and nothing else here, and without a copy.
-  await engine(`Object.assign(state, {threads: [], projects: [], project: null, recovery: {copy: '', chats: 0}}); for (const a of Object.values(state.agents)) a.state = 'disconnected';`);
+  await engine(`Object.assign(state, {threads: [], projects: [], project: null, recovery: {reason: 'list', copy: '', chats: 0}}); for (const a of Object.values(state.agents)) a.state = 'disconnected';`);
   await button('Start with an empty list').click(); await notice.waitFor({state: 'detached'}); assert.deepEqual(await calls('sessions.recover'), [{copy: 'c0py'}, {copy: ''}]);
+});
+check('a damaged chat is named and the others stay usable', {scene: 'damaged-chat'}, async ({page, called, engine, button}) => {
+  const notice = page.getByRole('alert'); assert.match(await notice.innerText(), /1 chat could not be read[^]*good copy of “[^”]+”/); await page.locator('.chat-row').nth(1).click(); await called('chat.open');
+  await button('Restore this chat').click(); assert.deepEqual(await called('sessions.recover'), {copy: 'c0py'}); await page.getByText('Your chat is back.').waitFor();
+  await engine(`state.recovery = {reason: 'chats', copy: 'x', chats: 1, damaged: ['One', 'Two']};`); assert.match(await notice.innerText(), /2 chats could not be read[^]*good copy of 1 of them/);
+  await engine(`state.recovery = {reason: 'chats', copy: 'x', chats: 0, damaged: ['One', '']};`); assert.match(await notice.innerText(), /no good copy of “One” and “Untitled”\. They go from the list/); await button('Go on without').waitFor();
+  await engine(`state.recovery = {reason: 'space', copy: '', chats: 0};`); assert.match(await notice.innerText(), /need more free space/); await button('Try again').waitFor();
 });

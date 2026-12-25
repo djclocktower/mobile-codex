@@ -115,9 +115,8 @@ final class Teams {
     void retryTask(String runId, String taskId) throws Exception {
         Live live = live(runId); long now = System.currentTimeMillis();
         if (live != null) { act(live, live.run.retryTask(taskId, now)); return; }
-        for (JSONObject chat : engine.chats()) {
-            JSONObject saved = saved(chat, runId);
-            if (saved == null) continue;
+        JSONObject chat = engine.owner("runs", runId), saved = saved(chat, runId);
+        if (saved != null) {
             if (engine.working(chat.optString("id"))) throw new IOException(t("Wait until the agents are done, or stop them first."));
             engine.requireFolder(chat);
             File root = engine.documents.directory(chat.optString("workspaceKey"));
@@ -202,18 +201,9 @@ final class Teams {
     private static Turns.Turn last(Live live) { Turns.Turn last = null; for (Member member : live.members.values()) last = member.turn; return last; }
     /** One undo for everything the team did, from the start of the run to now. */
     private void settle(Live live) {
-        Set<String> own = new HashSet<>(), others = new HashSet<>(); List<HostCommand> commands = new ArrayList<>(); String run = live.run.id, message = last(live).message.optString("id"); boolean plain = live.run.plain();
-        for (Member member : live.members.values()) { own.addAll(Turns.edited(member.turn)); commands.addAll(member.turn.commands.values()); }
-        for (Member member : live.members.values()) for (Turns.Turn other : member.turn.beside) if (other.member == null || other.member.live != live) others.addAll(Turns.edited(other));
-        others.removeAll(own);
-        live.watch.since.thenAccept(id -> engine.rewind.end(live.key, id, others, commands, checkpoint -> {
-            JSONObject chat = engine.session(live.local); int at = chat == null ? -1 : Handoff.indexOf(list(chat, "messages"), message);
-            JSONObject owner = plain ? at < 0 ? null : list(chat, "messages").optJSONObject(at) : saved(chat, run);
-            if (owner == null || checkpoint == null) return;
-            put(owner, "checkpoint", checkpoint);
-            engine.persist(); engine.publish(); engine.event("files.changed", obj("projectKey", live.key));
-            engine.rewind.refresh(chat);
-        }));
+        List<HostCommand> commands = new ArrayList<>(); String run = live.run.id, message = last(live).message.optString("id");
+        for (Member member : live.members.values()) commands.addAll(member.turn.commands.values());
+        live.watch.since.thenAccept(id -> engine.later(() -> engine.rewind.settle(live.local, id, run, message, commands)));
     }
     /** Writes the run into the chat. As long as only the lead has answered there is no team to show. */
     private void show(Live live) {
@@ -269,8 +259,11 @@ final class Teams {
     private void look(Member member, Collection<HostCommand> commands, Runnable then) {
         Live live = member.live;
         engine.rewind.look(live.watch, List.copyOf(commands), (found, last) -> {
-            if (lives.get(live.local) == live) {
+            try {
+                if (lives.get(live.local) != live) return;
                 Map<Change, List<String>> changes = new LinkedHashMap<>();
+                // A name that would be a place elsewhere on another system, such as "C:notes", cannot be claimed.
+                found.keySet().retainAll(inside(member, List.copyOf(found.keySet())));
                 found.entrySet().stream().limit(MOST_FILES).forEach(file -> {
                     // The time a file was written tells apart commands of several members. A copied file can carry an older one.
                     long written = file.getValue() >= last ? file.getValue() : last;
@@ -285,8 +278,7 @@ final class Teams {
                 List<TeamRun.Command> next = new ArrayList<>();
                 changes.forEach((change, paths) -> next.addAll(live.run.commandChanged(change.who.id, change.written, paths, change.others, System.currentTimeMillis())));
                 if (!changes.isEmpty()) act(live, next);
-            }
-            then.run();
+            } finally { then.run(); } // The team waits for this.
         });
     }
 

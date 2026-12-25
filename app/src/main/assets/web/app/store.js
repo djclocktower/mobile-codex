@@ -97,6 +97,11 @@ function keepHistory(before, after) {
   if (at <= 0) return after;
   return {...after, older: true, messages: [...before.messages.slice(0, at), ...after.messages], history: before.history};
 }
+/** What became of an older turn, which snapshots no longer repeat. */
+export function patchCheckpoint(messages, checkpoint) {
+  const at = messages.findIndex(m => m.checkpoint?.id === checkpoint.id);
+  return at < 0 ? messages : messages.map((m, i) => i === at ? {...m, checkpoint: reconcile(m.checkpoint, checkpoint)} : m);
+}
 export async function loadOlder() {
   const thread = state.engine.thread;
   if (!thread?.history?.hasMore) return;
@@ -148,6 +153,10 @@ export function boot() {
   on('state', receive);
   on('message.delta', data => delta(data, 'text'));
   on('step.delta', data => delta(data, 'output'));
+  on('checkpoint.changed', ({threadId, checkpoint}) => {
+    const thread = state.engine.thread;
+    if (thread?.id === threadId) setEngine({...state.engine, thread: {...thread, messages: patchCheckpoint(thread.messages, checkpoint)}});
+  });
   // The Connect screen shows for itself that an agent got connected.
   on('notice', data => (data.tone === 'success' && state.ui.page?.name === 'connect') || toast(data.message, {tone: data.tone || 'info'}));
   on('error', data => data?.message && toast(data.message, {tone: 'error', ms: 6000}));

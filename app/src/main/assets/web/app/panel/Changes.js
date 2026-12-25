@@ -5,7 +5,7 @@ import {call, on} from '../bridge.js';
 import {Icon, Marks} from '../icons.js';
 import {Button, DiffStat, Empty, IconButton, Segmented, Skeleton, ask} from '../ui.js';
 import {ago, basename, cls, dirname, plural} from '../format.js';
-import {FileStatus, useUndo} from '../work.js';
+import {FileStatus, Left, putBack, useUndo} from '../work.js';
 import {Diff} from '../chat/Diff.js';
 
 const PAGE = 200;
@@ -70,7 +70,8 @@ function Turn({turn, latest, focus}) {
   return html`<div class="turn-head"><${Marks} agents=${agents} size="sm"/><span class="grow truncate"><b>${agents.length > 1 ? 'Team' : NAMES[agents[0]]}</b><span class="hint"> · ${ago(at) === 'now' ? 'just now' : ago(at) + ' ago'}</span></span>
       ${(cp.canUndo || cp.undone) && html`<${Button} size="sm" icon=${cp.undone ? 'redo' : 'undo'} busy=${busy} onClick=${change}>${cp.undone ? 'Bring back' : 'Undo'}<//>`}</div>
     ${!latest && html`<p class="turn-note">This is an earlier turn.<button type="button" onClick=${() => setUi({panelArg: null})}>Show the last one</button></p>`}
-    ${cp.undone && html`<p class="turn-note">These changes were undone. The files are as they were before.</p>`}
+    ${cp.undone && html`<p class="turn-note">${cp.files.length > putBack(cp) ? `${plural(putBack(cp), 'file')} went back to how ${putBack(cp) === 1 ? 'it was' : 'they were'} before. The others were left alone.` : 'These changes were undone. The files are as they were before.'}</p>`}
+    <${Left} checkpoint=${cp} class="turn-note"/>
     <div class="changes-total">${plural(cp.files.length, 'file')} changed<${DiffStat} ...${cp}/></div>
     <${ChangedFiles} key=${cp.id} files=${cp.files} focus=${focus} load=${async path => { const {diff} = await call('checkpoint.diff', {id: cp.id, path}); return diff ? [diff] : []; }}/>`;
 }

@@ -4,7 +4,7 @@ import {AGENTS, NAMES, act, connected, get, setUi} from '../store.js';
 import {Icon, Mark} from '../icons.js';
 import {Button, DiffStat, IconButton} from '../ui.js';
 import {basename, clock, cls, dirname, duration, list, plural} from '../format.js';
-import {FileStatus, useUndo} from '../work.js';
+import {FileStatus, Left, putBack, useUndo} from '../work.js';
 import {CopyButton} from './Code.js';
 import {Markdown} from './Markdown.js';
 import {Attachments, Drawing} from './Media.js';
@@ -52,14 +52,15 @@ export const Author = ({agent, working, note}) => html`<header class="author" da
 /** The files a turn changed, and the way back. */
 export function Changed({checkpoint, team}) {
   const {files, undone, canUndo} = checkpoint, [open, setOpen] = useState(false), [busy, change] = useUndo(checkpoint, team ? 'the team' : 'this turn');
-  if (!files?.length) return null;
+  if (!files?.length) return checkpoint.left?.length > 0 && html`<${Left} checkpoint=${checkpoint} class="changed only changed-note"/>`;
   const show = path => setUi({panel: 'changes', panelArg: {checkpoint: checkpoint.id, path}});
   return html`<section class=${cls('changed', undone && 'undone')} aria-label="Changed files">
-    <div class="changed-head"><button type="button" class="changed-toggle" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}><${Icon} name="right" size="sm"/><span>${plural(files.length, 'file')} ${undone ? 'put back' : 'changed'}</span>${!undone && html`<${DiffStat} ...${checkpoint}/>`}</button>
+    <div class="changed-head"><button type="button" class="changed-toggle" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}><${Icon} name="right" size="sm"/><span>${undone ? plural(putBack(checkpoint), 'file') + ' put back' : plural(files.length, 'file') + ' changed'}</span>${!undone && html`<${DiffStat} ...${checkpoint}/>`}</button>
       <button type="button" class="text-btn changed-review" onClick=${() => show()}>Review</button>
       ${(canUndo || undone) && html`<button type="button" class="text-btn" disabled=${busy} onClick=${change}><${Icon} name=${undone ? 'redo' : 'undo'} size="sm"/>${undone ? 'Bring back' : 'Undo'}</button>`}</div>
     ${open && html`<ul>${files.map(file => { const path = shortPath(file.path), dir = dirname(path); return html`<li key=${file.path}><button type="button" onClick=${() => show(file.path)}><${FileStatus} status=${file.status}/><span class="step-path mono" title=${path}>${dir && html`<span class="truncate">${dir}/</span>`}<span>${basename(path)}</span></span><${DiffStat} ...${file}/></button></li>`; })}</ul>`}
     ${!canUndo && !undone && html`<p class="changed-note">Some of these files changed again later, so this turn can no longer be undone.</p>`}
+    <${Left} checkpoint=${checkpoint} class="changed-note"/>
   </section>`;
 }
 

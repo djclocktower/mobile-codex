@@ -65,8 +65,8 @@ public class ImageOutputTest {
         method.invoke(engine, "item/completed", obj("threadId", "thread", "turnId", "turn", "item", item));
     }
     private Engine engine(JSONObject session) throws Exception {
-        Engine engine = new Engine(RuntimeEnvironment.getApplication());
-        set(engine, "active", session); set(engine, "sessions", array(session)); set(engine, "threadId", "thread"); return engine;
+        SavedChats.clear(RuntimeEnvironment.getApplication()); Engine engine = new Engine(RuntimeEnvironment.getApplication());
+        set(engine, "active", session); SavedChats.add(engine, session); set(engine, "threadId", "thread"); return engine;
     }
     private JSONObject part(JSONObject session, int at) throws Exception { return session.getJSONArray("messages").getJSONObject(0).getJSONArray("parts").getJSONObject(at); }
     @Test public void multipleGeneratedImagesArePersistedWithoutBase64InSessionState() throws Exception {
@@ -81,7 +81,7 @@ public class ImageOutputTest {
         ImageStore reopened = new ImageStore(RuntimeEnvironment.getApplication());
         try (InputStream in = reopened.open(image.getString("id"))) { assertArrayEquals(first, in.readAllBytes()); }
         Method persist = Engine.class.getDeclaredMethod("persist"); persist.setAccessible(true); persist.invoke(engine);
-        String saved = dev.mobilecodex.app.core.Utf8Files.read(new File(RuntimeEnvironment.getApplication().getFilesDir(), "sessions.json").toPath());
+        String saved = SavedChats.read(RuntimeEnvironment.getApplication()).toString();
         assertTrue(saved.contains(image.getString("id"))); assertFalse(saved.contains(Base64.encodeToString(first, Base64.NO_WRAP)));
         engine.io.shutdownNow();
     }

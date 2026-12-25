@@ -30,8 +30,16 @@ public class CheckpointsTest {
     private String read(String path) throws IOException { return new String(Files.readAllBytes(file(path)), StandardCharsets.UTF_8); }
     private interface Work { void run() throws Exception; }
     private JSONObject turn(Work work, String... others) throws Exception {
-        String id = checkpoints.begin("key", root); work.run(); return checkpoints.end("key", root, id, List.of(others));
+        return turn(work, by("command", ""), others);
     }
+    private JSONObject turn(Work work, Footprint own, String... others) throws Exception {
+        String id = checkpoints.begin("key", root); work.run();
+        for (String path : others) own.add(message("edit", path), false);
+        return checkpoints.end("key", root, id, own);
+    }
+    /** A message with one step that took the whole time. */
+    private static JSONObject message(String kind, String path) { return obj("parts", array(obj("kind", kind, "path", path, "state", "running", "at", System.currentTimeMillis()))); }
+    private static Footprint by(String kind, String... paths) { Footprint own = new Footprint(); for (String path : paths) own.add(message(kind, path), true); return own; }
     private static Map<String, String> files(JSONObject checkpoint) throws Exception {
         Map<String, String> result = new TreeMap<>(); JSONArray files = checkpoint.getJSONArray("files");
         for (int i = 0; i < files.length(); i++) {
@@ -153,7 +161,7 @@ public class CheckpointsTest {
         long start = System.nanoTime(); checkpoints.prepare("key", root); long first = System.nanoTime() - start;
         start = System.nanoTime(); String id = checkpoints.begin("key", root); long next = System.nanoTime() - start;
         write("src/p1/f1.js", "changed\n");
-        start = System.nanoTime(); assertEquals(1, checkpoints.end("key", root, id, List.of()).getJSONArray("files").length());
+        start = System.nanoTime(); assertEquals(1, checkpoints.end("key", root, id, by("command", "")).getJSONArray("files").length());
         System.out.println("Checkpoint of 5000 files: first " + first / 1_000_000 + " ms, before a turn " + next / 1_000_000 + " ms, after " + (System.nanoTime() - start) / 1_000_000 + " ms");
         assertTrue("A turn must not wait noticeably: " + next / 1_000_000 + " ms", next < 2_000_000_000L);
     }
@@ -164,9 +172,89 @@ public class CheckpointsTest {
         Files.delete(file("b.txt")); write("c d.txt", "c"); Checkpoints.Look second = checkpoints.look("key", root, id, first.tree());
         assertEquals(Set.of("b.txt", "c d.txt"), second.changed()); assertTrue(second.at() >= first.at());
         assertEquals(Set.of(), checkpoints.look("key", root, id, second.tree()).changed());
-        JSONObject checkpoint = checkpoints.end("key", root, id, List.of());
+        JSONObject checkpoint = checkpoints.end("key", root, id, by("command", ""));
         assertEquals(Set.of("a.txt", "b.txt", "c d.txt"), files(checkpoint).keySet());
         assertTrue(checkpoints.untouched("key", root, checkpoint)); write("e.txt", "mine"); assertFalse(checkpoints.untouched("key", root, checkpoint));
         Files.delete(file("e.txt")); checkpoints.restore("key", root, checkpoint); assertTrue(checkpoints.untouched("key", root, undone(checkpoint)));
+    }
+
+    // ---- What an undo must leave alone
+
+    private static List<String> left(JSONObject checkpoint) throws Exception { List<String> out = new ArrayList<>(); JSONArray left = checkpoint.getJSONArray("left"); for (int i = 0; i < left.length(); i++) out.add(left.getString(i)); Collections.sort(out); return out; }
+    private static JSONObject all(JSONObject checkpoint) throws Exception { return new JSONObject(checkpoint.toString()).put("all", true); }
+    private static List<String> unsure(JSONObject checkpoint) throws Exception { List<String> out = new ArrayList<>(); JSONArray files = checkpoint.getJSONArray("files"); for (int i = 0; i < files.length(); i++) if (files.getJSONObject(i).optBoolean("unsure")) out.add(files.getJSONObject(i).getString("path")); return out; }
+
+    @Test public void filesThatOnlyCameInSightAreNeverRemoved() throws Exception {
+        write(".gitignore", ".env\nprivate/\n*.key\n"); write(".env", "SECRET=1"); write("private/notes.txt", "mine"); write("keys/a.key", "key"); write("node_modules/p/index.js", "1");
+        Thread.sleep(2200); // Older than the turn, whatever the file system rounds.
+        JSONObject checkpoint = turn(() -> { write(".gitignore", "!node_modules/\n"); write("private/new.txt", "new"); write("keys/b.txt", "b"); });
+        assertEquals(Set.of(".gitignore", "keys/b.txt"), files(checkpoint).keySet()); assertEquals(List.of("private/new.txt"), left(checkpoint));
+        checkpoints.restore("key", root, all(checkpoint));
+        assertEquals("SECRET=1", read(".env")); assertEquals("mine", read("private/notes.txt")); assertEquals("new", read("private/new.txt")); assertEquals("key", read("keys/a.key")); assertEquals("1", read("node_modules/p/index.js"));
+        assertEquals(".env\nprivate/\n*.key\n", read(".gitignore")); assertFalse(Files.exists(file("keys/b.txt")));
+    }
+    @Test public void aFileThatWasTooLargeBeforeOrIsNowStaysAsItIs() throws Exception {
+        byte[] large = new byte[Checkpoints.FILE_LIMIT + 1];
+        Files.write(file("data.csv"), large); write("grows.csv", "one"); write("a.txt", "a");
+        JSONObject checkpoint = turn(() -> { write("data.csv", "short"); Files.write(file("grows.csv"), large); write("a.txt", "b"); });
+        assertEquals(Set.of("a.txt"), files(checkpoint).keySet()); assertEquals(List.of("data.csv", "grows.csv"), left(checkpoint));
+        checkpoints.restore("key", root, checkpoint); assertEquals("a", read("a.txt")); assertEquals("short", read("data.csv")); assertEquals(large.length, Files.size(file("grows.csv")));
+        // The last saved copy of a file that outgrew the limit must not come back later either.
+        JSONObject next = turn(() -> write("grows.csv", "small again"));
+        assertEquals(Set.of(), files(next).keySet()); assertEquals(List.of("grows.csv"), left(next)); assertFalse(next.getBoolean("canUndo"));
+        assertThrows(IOException.class, () -> checkpoints.restore("key", root, all(next))); assertEquals("small again", read("grows.csv"));
+    }
+    @Test public void aRepositoryInsideTheProjectIsNamedOnlyWhenTheTurnChangedIt() throws Exception {
+        Files.createDirectories(file("sub")); ProcessOutput.run(new ProcessBuilder("git", "init", file("sub").toString()), 1 << 16, 10); write("sub/f.txt", "f"); write("logs/x.log", "1"); write(".gitignore", "logs/\n");
+        Thread.sleep(2200);
+        assertEquals(List.of(), left(turn(() -> write("a.txt", "1"))));
+        JSONObject checkpoint = turn(() -> { write("a.txt", "2"); write("sub/f.txt", "changed"); write("logs/x.log", "2"); write("node_modules/p.js", "2"); });
+        assertEquals(List.of("logs/", "sub/"), left(checkpoint)); assertEquals(Set.of("a.txt"), files(checkpoint).keySet());
+        assertNull("what programs leave behind is no reason for a checkpoint", turn(() -> write("logs/x.log", "3")));
+    }
+    @Test public void committedFilesInFoldersOfBuiltFilesAreCovered() throws Exception {
+        git("init"); write("build/webpack.js", "config\n"); write("dist/x.js", "x\n"); write("build/out.js", "made\n"); git("add", "-f", "build/webpack.js", "dist/x.js"); git("commit", "-m", "first");
+        JSONObject checkpoint = turn(() -> { write("build/webpack.js", "changed\n"); Files.delete(file("dist/x.js")); write("build/out.js", "made again\n"); });
+        assertEquals(Map.of("build/webpack.js", "modified +1 -1", "dist/x.js", "deleted +0 -1"), files(checkpoint));
+        checkpoints.restore("key", root, checkpoint);
+        assertEquals("config\n", read("build/webpack.js")); assertEquals("x\n", read("dist/x.js")); assertEquals("made again\n", read("build/out.js"));
+    }
+    @Test public void filesThatNoStepExplainsAreOnlyUndoneOnRequest() throws Exception {
+        write("agent.txt", "0"); write("both.txt", "0"); write("moved.txt", "same");
+        JSONObject checkpoint = turn(() -> { write("agent.txt", "1"); write("mine.txt", "my own"); write("both.txt", "1"); Files.move(file("moved.txt"), file("new name.txt")); },
+            by("edit", "agent.txt", "both.txt", "moved.txt", "new name.txt"), "both.txt", "theirs.txt");
+        assertEquals(List.of("both.txt", "mine.txt"), unsure(checkpoint));
+        checkpoints.restore("key", root, checkpoint);
+        assertEquals("0", read("agent.txt")); assertEquals("my own", read("mine.txt")); assertEquals("1", read("both.txt")); assertEquals("same", read("moved.txt")); assertFalse(Files.exists(file("new name.txt")));
+        write("mine.txt", "went on"); assertTrue(checkpoints.current("key", root, undone(checkpoint)));
+        checkpoints.restore("key", root, undone(checkpoint)); assertEquals("1", read("agent.txt")); assertEquals("went on", read("mine.txt"));
+        assertThrows(Checkpoints.Changed.class, () -> checkpoints.restore("key", root, all(checkpoint)));
+        write("mine.txt", "my own"); checkpoints.restore("key", root, all(checkpoint)); assertFalse(Files.exists(file("mine.txt"))); assertEquals("0", read("both.txt"));
+    }
+    @Test public void aStepOnlyExplainsWhatWasWrittenWhileItRan() {
+        long at = 1_000_000; Footprint own = new Footprint(), alone = new Footprint();
+        JSONObject steps = obj("parts", array(obj("kind", "edit", "path", "./a.txt", "state", "done", "at", at, "ms", 100), obj("kind", "command", "state", "failed", "at", at + 60_000, "ms", 5000),
+            obj("kind", "edit", "path", "b.txt", "state", "denied", "at", at, "ms", 100), obj("kind", "read", "path", "c.txt", "state", "done", "at", at, "ms", 100), obj("kind", "delete", "path", "old", "state", "done", "at", at, "ms", 1)));
+        own.add(steps, true); alone.add(steps, true);
+        own.add(obj("parts", array(obj("kind", "command", "state", "running", "at", at + 62_000), obj("kind", "edit", "path", "c.txt", "state", "done", "at", at, "ms", 100))), false);
+        assertEquals(Footprint.Owner.TURN, own.of("a.txt", at + 50)); assertEquals("the user saved it later", Footprint.Owner.UNKNOWN, own.of("a.txt", at + 10_000)); assertEquals(Footprint.Owner.UNKNOWN, own.of("b.txt", at + 50));
+        assertEquals(Footprint.Owner.OTHER, own.of("c.txt", at + 50)); assertEquals(Footprint.Owner.TURN, own.of("made.txt", at + 59_500)); assertEquals("two commands at once", Footprint.Owner.UNKNOWN, own.of("made.txt", at + 63_000));
+        assertEquals(Footprint.Owner.OTHER, own.of("made.txt", at + 90_000)); assertEquals("another command wrote it last", Footprint.Owner.UNKNOWN, own.of("a.txt", at + 90_000));
+        assertEquals(Footprint.Owner.TURN, own.of("old/deep.txt", 0)); assertEquals(Footprint.Owner.UNKNOWN, own.of("gone.txt", 0)); assertEquals(Footprint.Owner.TURN, alone.of("gone.txt", 0));
+    }
+    @Test public void onlyTheCheckpointsOfChatsAreKept() throws Exception {
+        write("a.txt", "0"); JSONObject shown = turn(() -> write("a.txt", "1")), deleted = turn(() -> write("b.txt", "1")); String cut = checkpoints.begin("key", root), open = checkpoints.begin("key", root);
+        checkpoints.prepare("removed", root);
+        checkpoints.keep(Map.of("key", Set.of(shown.getString("id"), open), "new", Set.of()));
+        assertEquals(1, store.listFiles().length);
+        assertThrows(IOException.class, () -> checkpoints.end("key", root, cut, by("command", ""))); assertFalse(checkpoints.current("key", root, deleted));
+        write("c.txt", "1"); assertEquals(Set.of("c.txt"), files(checkpoints.end("key", root, open, by("command", ""))).keySet());
+        checkpoints.restore("key", root, shown); assertEquals("0", read("a.txt"));
+    }
+    @Test public void checkpointsOfEarlierVersionsNeverRemoveAFile() throws Exception {
+        write("a.txt", "0"); JSONObject changed = turn(() -> write("a.txt", "1")), added = turn(() -> write("b.txt", "1"));
+        changed.remove("left"); added.remove("left");
+        assertFalse(checkpoints.current("key", root, added)); assertThrows(IOException.class, () -> checkpoints.restore("key", root, added)); assertEquals("1", read("b.txt"));
+        checkpoints.restore("key", root, changed); assertEquals("0", read("a.txt"));
     }
 }

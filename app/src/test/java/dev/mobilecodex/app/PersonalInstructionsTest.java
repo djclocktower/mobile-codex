@@ -61,15 +61,14 @@ public class PersonalInstructionsTest {
         engine.io.shutdownNow(); reopened.io.shutdownNow();
     }
     @Test public void savingInstructionsForcesTheSameThreadToResumeInTheNextServer() throws Exception {
-        File sessions = new File(context.getFilesDir(), "sessions.json");
-        dev.mobilecodex.app.core.Utf8Files.write(sessions.toPath(), array(obj("id", "thread", "title", "Existing", "workspaceKey", "", "messages", array(), "imageHistoryVersion", 1)).toString());
+        SavedChats.old(context, array(obj("id", "thread", "title", "Existing", "workspaceKey", "", "messages", array(), "imageHistoryVersion", 1)).toString());
         Engine engine = new Engine(context); java.util.ArrayList<String> calls = new java.util.ArrayList<>();
         engine.setTestTransport((method, params) -> { calls.add(method); assertEquals("thread/resume", method); return obj(); });
         open(engine, "thread");
         OnEngine.start(engine); assertEquals(1, calls.size());
         handle(engine, "instructions.save", obj("content", "Use concise British English."));
         OnEngine.start(engine); assertEquals(2, calls.size());
-        engine.io.shutdownNow(); sessions.delete();
+        engine.io.shutdownNow(); SavedChats.clear(context);
     }
 
 }

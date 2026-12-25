@@ -33,8 +33,12 @@ public final class Checkpoints {
     private static final long TOTAL_LIMIT = 512L * 1024 * 1024, OUTPUT_LIMIT = 16 * 1024 * 1024;
     private static final String REFS = "refs/ensemble/";
     /** Added after the project's own .gitignore files, which therefore win. */
-    private static final String GENERATED = String.join("\n", "node_modules/", ".gradle/", ".venv/", "venv/", "__pycache__/",
-        ".cache/", ".next/", ".turbo/", "build/", "dist/", "target/", "Pods/", "DerivedData/", ".DS_Store", "Thumbs.db", "");
+    private static final List<String> GENERATED = List.of("node_modules/", ".gradle/", ".venv/", "venv/", "__pycache__/",
+        ".cache/", ".next/", ".turbo/", "build/", "dist/", "target/", "Pods/", "DerivedData/", ".DS_Store", "Thumbs.db");
+    /** How many files are looked at to find out what changed where no snapshot goes, and how many of them are named. */
+    private static final int LOOKED_AT = 5000, NAMED = 50;
+    /** Some file systems only keep every second second. */
+    private static final long ROUNDED = 2000;
 
     private record Entry(String mode, String oid) {
         boolean link() { return "120000".equals(mode); }
@@ -55,33 +59,60 @@ public final class Checkpoints {
 
     /** Brings the private index up to date, so that the snapshot before the next turn is quick. */
     public void prepare(String key, File root) throws Exception { synchronized (lock(key)) { snapshot(key, root); } }
+    /** When a checkpoint was begun. */
+    public static long began(String id) { return Long.parseLong(id.substring(0, id.indexOf('-')), 36); }
     /** Records the folder before a turn and returns the checkpoint's id. */
     public String begin(String key, File root) throws Exception {
         synchronized (lock(key)) {
-            String tree = snapshot(key, root), id = Long.toString(System.currentTimeMillis(), 36) + "-" + UUID.randomUUID().toString().substring(0, 8);
-            run(key, root, "update-ref", REFS + id + "/before", tree);
+            String id = Long.toString(System.currentTimeMillis(), 36) + "-" + UUID.randomUUID().toString().substring(0, 8);
+            record(key, root, id, "/before");
             return id;
         }
     }
     /**
-     * Records the folder after the turn. Null when nothing changed.
-     * {@code others} are files another agent edited meanwhile; they belong to its own checkpoint.
+     * Records the folder after the turn. Null when nothing changed. Files that someone else changed meanwhile are left out,
+     * and {@code unsure} marks those that no step of the turn explains.
+     * {@code left} names what changed but cannot be put back, because its earlier or its new content is not known.
      */
-    public JSONObject end(String key, File root, String id, Collection<String> others) throws Exception {
+    public JSONObject end(String key, File root, String id, Footprint footprint) throws Exception {
         synchronized (lock(key)) {
-            run(key, root, "update-ref", REFS + valid(id) + "/after", snapshot(key, root));
+            Path base = root.toPath().toRealPath(); long began = began(valid(id)) - ROUNDED;
+            Set<String> before = skipped(key, id, "/before"), after = record(key, root, id, "/after"), left = new LinkedHashSet<>();
             known.remove(id); // A team that went on ends the same checkpoint twice.
-            List<Change> changes = changes(key, id, others);
-            if (changes.isEmpty()) { drop(key, id); return null; }
             JSONArray files = new JSONArray(); int additions = 0, deletions = 0;
-            for (Change change : changes) {
-                files.put(obj("path", change.path, "status", change.status(), "additions", change.additions, "deletions", change.deletions));
-                additions += change.additions; deletions += change.deletions;
+            for (Change change : changes(key, id)) {
+                boolean there = attributes(base, change.path) != null; long written = there ? written(base.resolve(change.path)) : 0;
+                if (written < began) written = 0;
+                Footprint.Owner owner = footprint.of(change.path, written);
+                if (owner == Footprint.Owner.OTHER) continue;
+                if (change.before == null && covers(before, change.path)) { if (written > 0) left.add(change.path); continue; } // Else it only came in sight.
+                if (change.after == null && there && covers(after, change.path)) { left.add(change.path); continue; }
+                JSONObject file = obj("path", change.path, "status", change.status(), "additions", change.additions, "deletions", change.deletions);
+                if (owner == Footprint.Owner.UNKNOWN) file.put("unsure", true);
+                files.put(file); additions += change.additions; deletions += change.deletions;
             }
-            JSONObject result = obj("id", id, "files", files, "additions", additions, "deletions", deletions, "undone", false, "canUndo", true);
-            if (!others.isEmpty()) result.put("others", new JSONArray(others));
+            for (String path : footprint.edited()) if (covers(after, path) || covers(before, path) && attributes(base, path) == null) left.add(path);
+            if (files.length() == 0 && left.isEmpty()) { drop(key, id); return null; }
+            int[] budget = {LOOKED_AT};
+            for (String path : after) {
+                long written = written(base, path, budget);
+                if (written >= began && footprint.of(path, written) == Footprint.Owner.TURN && left.stream().noneMatch(name -> name.startsWith(path))) left.add(path);
+            }
+            for (String path : before) if (attributes(base, path) == null && footprint.of(path, 0) == Footprint.Owner.TURN && left.size() < NAMED) left.add(path);
             tidy(key);
-            return result;
+            return obj("id", id, "files", files, "additions", additions, "deletions", deletions, "undone", false, "canUndo", files.length() > 0,
+                "left", new JSONArray(left.stream().limit(NAMED).toList()));
+        }
+    }
+    /** Keeps the checkpoints that chats still show, by project, and forgets the others. */
+    public void keep(Map<String, Set<String>> used) throws Exception {
+        Map<String, String> keys = new HashMap<>(); File[] found = store.listFiles();
+        for (String key : used.keySet()) keys.put(repository(key).getName(), key);
+        for (File repository : found == null ? new File[0] : found) {
+            String key = keys.get(repository.getName());
+            if (key != null) synchronized (lock(key)) {
+                for (String id : new LinkedHashSet<>(refs(key, ""))) if (!used.get(key).contains(id)) drop(key, id);
+            } else if (new File(repository, "HEAD").isFile()) remove(repository.toPath());
         }
     }
     /**
@@ -111,48 +142,53 @@ public final class Checkpoints {
         synchronized (lock(key)) {
             known.remove(id);
             if (!repository(key).isDirectory()) return;
-            for (String side : List.of("/before", "/after")) run(key, store, "update-ref", "-d", REFS + valid(id) + side);
+            for (String side : List.of("/before", "/after")) { run(key, store, "update-ref", "-d", REFS + valid(id) + side); Files.deleteIfExists(list(key, id, side)); }
         }
     }
     /** Forgets everything recorded for a project that was removed from the app. */
     public void forget(String key) throws IOException {
         synchronized (lock(key)) {
-            Path root = repository(key).toPath();
             known.clear();
-            if (!Files.exists(root)) return;
-            Files.walkFileTree(root, new SimpleFileVisitor<>() {
-                @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                    file.toFile().setWritable(true); Files.delete(file); return FileVisitResult.CONTINUE;
-                }
-                @Override public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
-                    Files.delete(directory); return FileVisitResult.CONTINUE;
-                }
-            });
+            if (repository(key).exists()) remove(repository(key).toPath());
         }
+    }
+    private static void remove(Path root) throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                file.toFile().setWritable(true); Files.delete(file); return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+                Files.delete(directory); return FileVisitResult.CONTINUE;
+            }
+        });
     }
     public String diff(String key, JSONObject checkpoint, String path) throws Exception {
         synchronized (lock(key)) {
             String id = valid(checkpoint.getString("id"));
-            if (changes(key, id, others(checkpoint)).stream().noneMatch(change -> change.path.equals(path)))
+            if (!listed(checkpoint, true).contains(path))
                 throw new IOException(t("This file is not part of the changes."));
             return new String(run(key, store, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
                 REFS + id + "/before", REFS + id + "/after", "--", path), StandardCharsets.UTF_8);
         }
     }
-    /** True while every file of the turn is still as the turn (or its undo) left it. */
+    /** True while every file that an undo (or bringing it back) would replace is still as the turn (or its undo) left it. */
     public boolean current(String key, File root, JSONObject checkpoint) {
         synchronized (lock(key)) {
-            try { requireCurrent(root.toPath().toRealPath(), changes(key, valid(checkpoint.getString("id")), others(checkpoint)), checkpoint.optBoolean("undone")); return true; }
+            boolean undone = checkpoint.optBoolean("undone"), all = undone ? checkpoint.optBoolean("all") : listed(checkpoint, false).isEmpty();
+            try { requireCurrent(root.toPath().toRealPath(), chosen(key, checkpoint, all), undone); return true; }
             catch (Exception changed) { return false; }
         }
     }
-    /** Puts back the files as they were before the turn or, after an undo, as the turn left them. */
+    /**
+     * Puts back the files as they were before the turn or, after an undo, as the turn left them.
+     * Those the turn may not have changed itself stay as they are, unless the checkpoint says {@code all}.
+     */
     public void restore(String key, File root, JSONObject checkpoint) throws Exception {
         synchronized (lock(key)) {
             boolean undone = checkpoint.optBoolean("undone");
             Path base = root.toPath().toRealPath();
             List<Change> changes;
-            try { changes = changes(key, valid(checkpoint.getString("id")), others(checkpoint)); }
+            try { changes = chosen(key, checkpoint, checkpoint.optBoolean("all")); }
             catch (IOException missing) { throw new IOException(t("The saved copy of these changes is no longer available."), missing); }
             requireCurrent(base, changes, undone);
             // Removals first: a folder may have to make room for a file of the same name.
@@ -181,14 +217,75 @@ public final class Checkpoints {
         if (!id.matches("[a-z0-9]+-[a-f0-9]{8}")) throw new IOException(t("This checkpoint is not available."));
         return id;
     }
-    private static Set<String> others(JSONObject checkpoint) {
-        Set<String> paths = new HashSet<>(); JSONArray list = checkpoint.optJSONArray("others");
-        for (int i = 0; list != null && i < list.length(); i++) paths.add(list.optString(i));
+    private static Set<String> listed(JSONObject checkpoint, boolean all) {
+        Set<String> paths = new HashSet<>(); JSONArray files = checkpoint.optJSONArray("files");
+        for (int i = 0; files != null && i < files.length(); i++) if (all || !files.optJSONObject(i).optBoolean("unsure")) paths.add(files.optJSONObject(i).optString("path"));
         return paths;
     }
+    private List<Change> chosen(String key, JSONObject checkpoint, boolean all) throws Exception {
+        Set<String> paths = listed(checkpoint, all);
+        List<Change> changes = changes(key, valid(checkpoint.getString("id"))).stream().filter(change -> paths.contains(change.path)).collect(Collectors.toList());
+        // Checkpoints of earlier versions do not tell a new file from one that was only left out before.
+        if (paths.isEmpty() || !checkpoint.has("left") && !checkpoint.optBoolean("undone") && changes.stream().anyMatch(change -> change.before == null)) throw new IOException("Nothing can be put back");
+        return changes;
+    }
 
-    /** Writes the folder as a Git tree and returns its id. Only files that changed since the last one are read. */
-    private String snapshot(String key, File root) throws Exception {
+    private Path list(String key, String id, String side) { return new File(repository(key), "skipped/" + id + side.replace('/', '-')).toPath(); }
+    /** The files and folders a snapshot left out. All of them when that is not known. */
+    private Set<String> skipped(String key, String id, String side) {
+        try { return new LinkedHashSet<>(List.of(Utf8Files.read(list(key, id, side)).split("\0"))); } catch (IOException unknown) { return Set.of("/"); }
+    }
+    private static boolean covers(Set<String> skipped, String path) {
+        if (skipped.contains(path) || skipped.contains("/")) return true;
+        for (int at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) if (skipped.contains(path.substring(0, at + 1))) return true;
+        return false;
+    }
+    /** Keeps the folder as it is now as one side of a checkpoint, together with what is left out of it. */
+    private Set<String> record(String key, File root, String id, String side) throws Exception {
+        Set<String> skipped = new TreeSet<>(); String tree = snapshot(key, root, skipped);
+        for (String path : split(run(key, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"))) if (!path.isEmpty()) skipped.add(path);
+        // Git also names the folders around an ignored file, but other files in there are not ignored.
+        for (String path : List.copyOf(skipped)) for (int at = path.lastIndexOf('/', path.length() - 2); at > 0; at = path.lastIndexOf('/', at - 1)) skipped.remove(path.substring(0, at + 1));
+        Files.createDirectories(list(key, id, side).getParent());
+        Utf8Files.write(list(key, id, side), String.join("\0", skipped));
+        run(key, root, "update-ref", REFS + id + side, tree);
+        return skipped;
+    }
+    /** When a file, or anything in a folder that is not made by programs, last changed. 0 when it is gone. */
+    private static long written(Path base, String path, int[] budget) {
+        String name = path.substring(path.lastIndexOf('/', path.length() - 2) + 1); long[] last = {0};
+        if (GENERATED.contains(name) || attributes(base, path) == null) return 0;
+        if (!path.endsWith("/")) return written(base.resolve(path));
+        try {
+            Files.walkFileTree(base.resolve(path), new SimpleFileVisitor<>() {
+                @Override public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+                    String folder = directory.getFileName() + "/"; return folder.equals(".git/") || GENERATED.contains(folder) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+                @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                    last[0] = Math.max(last[0], written(file)); return --budget[0] > 0 ? FileVisitResult.CONTINUE : FileVisitResult.TERMINATE;
+                }
+                @Override public FileVisitResult visitFileFailed(Path file, IOException unreadable) { return FileVisitResult.CONTINUE; }
+            });
+        } catch (IOException gone) { /* Then what was found counts. */ }
+        return last[0];
+    }
+    /** A copied or unpacked file can carry an old date, but not where the system also notes when it was put there. */
+    private static long written(Path file) {
+        try { return ((FileTime) Files.getAttribute(file, "unix:ctime", LinkOption.NOFOLLOW_LINKS)).toMillis(); }
+        catch (IOException | UnsupportedOperationException | IllegalArgumentException elsewhere) {
+            try {
+                BasicFileAttributes times = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                return Math.max(times.lastModifiedTime().toMillis(), times.creationTime().toMillis());
+            } catch (IOException gone) { return 0; }
+        }
+    }
+
+    private String snapshot(String key, File root) throws Exception { return snapshot(key, root, new HashSet<>()); }
+    /**
+     * Writes the folder as a Git tree and returns its id. Only files that changed since the last one are read.
+     * @param skipped gets what is not in there although Git would take it: large and unreadable files, and repositories inside the project
+     */
+    private String snapshot(String key, File root, Set<String> skipped) throws Exception {
         if (unsuitable.contains(key)) throw new TooLarge();
         File repository = repository(key);
         if (!new File(repository, "HEAD").isFile()) {
@@ -198,16 +295,21 @@ public final class Checkpoints {
         // Written every time: the lists may change with an update of the app. Attributes keep every byte as it is.
         Utf8Files.write(new File(repository, "info/attributes").toPath(), "* -text !eol !filter !ident !working-tree-encoding !diff\n");
         File ownExcludes = new File(root, ".git/info/exclude");
-        Utf8Files.write(new File(repository, "info/exclude").toPath(), GENERATED + (ownExcludes.isFile() ? Utf8Files.read(ownExcludes.toPath()) : ""));
+        Utf8Files.write(new File(repository, "info/exclude").toPath(), String.join("\n", GENERATED) + "\n" + (ownExcludes.isFile() ? Utf8Files.read(ownExcludes.toPath()) : ""));
         new File(repository, "index.lock").delete();
         try {
             Path base = root.toPath().toRealPath();
             StringBuilder added = new StringBuilder(), removed = new StringBuilder(); long total = 0; int count = 0;
-            for (String path : new LinkedHashSet<>(split(run(key, root, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")))) {
-                if (path.isEmpty() || path.endsWith("/")) continue; // A repository inside the project keeps its own history.
+            Set<String> paths = new LinkedHashSet<>(split(run(key, root, "ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard")));
+            paths.addAll(kept(key, root, base));
+            for (String path : paths) {
+                if (path.isEmpty()) continue;
+                if (path.endsWith("/")) { skipped.add(path); continue; } // A repository inside the project keeps its own history.
                 BasicFileAttributes file = attributes(base, path);
-                if (file == null || file.isDirectory()) removed.append("0 ").append("0".repeat(40)).append('\t').append(path).append('\0');
-                else if (file.isSymbolicLink() || file.isRegularFile() && file.size() <= FILE_LIMIT && Files.isReadable(base.resolve(path))) {
+                boolean there = file != null && !file.isDirectory(), fits = there && (file.isSymbolicLink() || file.isRegularFile() && file.size() <= FILE_LIMIT && Files.isReadable(base.resolve(path)));
+                // A file that outgrew the limit goes too: its last saved copy says nothing about it any more.
+                if (!fits) { removed.append("0 ").append("0".repeat(40)).append('\t').append(path).append('\0'); if (there) skipped.add(path); }
+                else {
                     added.append(path).append('\0'); total += file.size();
                     if (++count > FILES_LIMIT || total > TOTAL_LIMIT) throw new TooLarge();
                 }
@@ -216,6 +318,15 @@ public final class Checkpoints {
             if (added.length() > 0) feed(key, root, added.toString(), "update-index", "--add", "--remove", "--replace", "-z", "--stdin");
             return new String(run(key, root, "write-tree"), StandardCharsets.UTF_8).trim();
         } catch (TooLarge error) { unsuitable.add(key); throw error; }
+    }
+    /** Files the project's own repository keeps although they would be left out, such as a committed "build" folder. */
+    private Set<String> kept(String key, File root, Path base) {
+        try {
+            Set<String> paths = new LinkedHashSet<>(split(run(null, root, "ls-files", "-z", "--cached", "--ignored",
+                "--exclude-from=" + new File(repository(key), "info/exclude"), "--exclude-per-directory=.gitignore")));
+            paths.removeIf(path -> { BasicFileAttributes file = attributes(base, path); return path.isEmpty() || file == null || file.isDirectory(); });
+            return paths.size() > FILES_LIMIT / 4 ? Set.of() : paths;
+        } catch (Exception noRepository) { return Set.of(); }
     }
     /** Without following links: null when the file is missing or lies behind a link. */
     private static BasicFileAttributes attributes(Path base, String path) {
@@ -226,7 +337,7 @@ public final class Checkpoints {
             return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException | InvalidPathException missing) { return null; }
     }
-    private List<Change> changes(String key, String id, Collection<String> others) throws Exception {
+    private List<Change> changes(String key, String id) throws Exception {
         List<Change> all = known.get(id);
         if (all == null) {
             List<String> fields = split(run(key, store, "diff", "--raw", "--numstat", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
@@ -241,7 +352,7 @@ public final class Checkpoints {
             }
             known.put(id, all);
         }
-        return others.isEmpty() ? all : all.stream().filter(change -> !others.contains(change.path)).collect(Collectors.toList());
+        return all;
     }
     private static Entry entry(String mode, String oid) { return mode.equals("000000") ? null : new Entry(mode, oid); }
     private static int count(String value) { return value.equals("-") ? 0 : Integer.parseInt(value); }
@@ -305,18 +416,24 @@ public final class Checkpoints {
     /** Old checkpoints go, and Git packs the rest once there are many loose files. */
     private void tidy(String key) {
         try {
-            List<String> ids = new ArrayList<>();
-            for (String name : new String(run(key, store, "for-each-ref", "--format=%(refname:lstrip=2)", REFS + "*/after"), StandardCharsets.UTF_8).split("\n"))
-                if (!name.isEmpty()) ids.add(name.substring(0, name.indexOf('/')));
+            List<String> ids = refs(key, "*/after");
             for (String id : ids.subList(0, Math.max(0, ids.size() - KEEP))) drop(key, id);
             run(key, store, "-c", "gc.auto=3000", "-c", "gc.autoDetach=false", "-c", "gc.pruneExpire=now", "gc", "--auto", "--quiet");
         } catch (Exception ignored) { } // Housekeeping is tried again after the next turn.
     }
+    /** The ids of the checkpoints with such a ref, oldest first. */
+    private List<String> refs(String key, String pattern) throws Exception {
+        List<String> ids = new ArrayList<>();
+        for (String name : new String(run(key, store, "for-each-ref", "--format=%(refname:lstrip=2)", REFS + pattern), StandardCharsets.UTF_8).split("\n"))
+            if (!name.isEmpty()) ids.add(name.substring(0, name.indexOf('/')));
+        return ids;
+    }
     private static List<String> split(byte[] output) { return List.of(new String(output, StandardCharsets.UTF_8).split("\0")); }
 
+    /** @param key whose private repository to use, or null for the one the folder itself is in, which is only read */
     private Process start(String key, File directory, List<String> arguments) throws Exception {
         List<String> all = new ArrayList<>(List.of("--literal-pathspecs", "-c", "core.hooksPath=" + new File(store, "no-hooks"), "-c", "core.fsmonitor=false",
-            "-c", "core.quotePath=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.bare=false", "-c", "core.longpaths=true"));
+            "-c", "core.quotePath=false", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.bare=false", "-c", "core.longpaths=true", "-c", "safe.directory=*"));
         all.addAll(arguments);
         store.mkdirs();
         ProcessBuilder builder = git.command(directory, all);
@@ -325,7 +442,7 @@ public final class Checkpoints {
         File nothing = new File(store, "no-config");
         environment.put("GIT_CONFIG_GLOBAL", nothing.getAbsolutePath()); environment.put("GIT_CONFIG_SYSTEM", nothing.getAbsolutePath());
         environment.put("GIT_CONFIG_NOSYSTEM", "1"); environment.put("GIT_TERMINAL_PROMPT", "0"); environment.put("GIT_CEILING_DIRECTORIES", store.getAbsolutePath());
-        if (!arguments.get(0).equals("init")) {
+        if (key != null && !arguments.get(0).equals("init")) {
             environment.put("GIT_DIR", repository(key).getAbsolutePath());
             environment.put("GIT_WORK_TREE", directory.getAbsolutePath());
         }

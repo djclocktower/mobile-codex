@@ -29,7 +29,7 @@ explain, it does not belong on the main screen.
 
 | Layer | Where | Job |
 | --- | --- | --- |
-| Screen | `assets/web` | Preact + htm ES modules, no build step. Draws `state`, sends actions. Holds no truth of its own except drafts and layout. |
+| Screen | `assets/web` | Preact + htm ES modules, no build step. Draws `state`, sends actions. Holds no truth of its own except drafts and layout. Android's WebView may be as old as version 88 (`UpdateWebViewActivity` asks for an update below that), so newer CSS only refines and `older.js` adds the few missing functions. |
 | Bridge | `window.Native.postMessage`, `window.mobileCodexEvent` | JSON messages. Android: a WebView interface. PC: `desktop/shim.js` over loopback HTTP. |
 | Engine | `Engine.java` and collaborators | Sessions, accounts, approvals, teams, checkpoints. The only source of truth. |
 | Runner | `assets/rooms` | Node service that owns the Claude and Gemini CLI processes and the MCP tools they get. |
@@ -42,6 +42,7 @@ explain, it does not belong on the main screen.
 | Event | Data |
 | --- | --- |
 | `state` | The full snapshot below. Sent whenever anything but streaming text changes. |
+| `checkpoint.changed` | `{threadId, checkpoint}`: also for messages older than those in `state`. |
 | `message.delta` | `{threadId, id, partId, delta}`: append to one text part. A part that does not exist yet is created at the end. |
 | `step.delta` | `{threadId, id, partId, delta}`: append to one step's `output`. |
 | `notice` | `{message, tone}`: a toast. `tone`: `info`, `success`, `error`. |
@@ -68,7 +69,7 @@ for the floating chat and tests.
   draft: {members: [agentId], lead: agentId, access: 'read'|'ask'|'full'},   // used for a new chat
   approvals: [Approval],            // every thread, oldest first
   permissions: {allFilesAccess: bool}, phone: {connected, enabled, …},
-  recovery: {copy, chats},          // only when the list of chats is damaged, see session-recovery.md
+  recovery: {reason: 'chats'|'list'|'space', copy, chats, damaged: [title]},   // only when chats cannot be read, see session-recovery.md
 }
 ```
 
@@ -115,9 +116,12 @@ Part = {id, type: 'text', text}
         title,                      // the command, path or query itself: "npm test", "src/app.js"
         state: 'running'|'done'|'failed'|'denied', at, ms,
         output, exitCode,           // output is capped at 16 KB, tail kept
-        path, additions, deletions, diff}       // unified diff for edits, capped at 64 KB
-Checkpoint = {id, files: [{path, status: 'added'|'modified'|'deleted', additions, deletions}],
-              additions, deletions, undone: bool, canUndo: bool}
+        path, to, additions, deletions, diff}       // unified diff for edits, capped at 64 KB
+Checkpoint = {id, files: [{path, status: 'added'|'modified'|'deleted', additions, deletions,
+                      unsure: bool}],        // no step of the turn explains this change: undone only with `all`
+              additions, deletions, undone: bool, canUndo: bool,
+              all: bool,                      // whether the undo took the unsure files along
+              left: [path]}                   // changed too, but never touched by an undo
 ```
 
 ```js
@@ -148,7 +152,7 @@ Approval = {
 | Action | Args | Effect |
 | --- | --- | --- |
 | `state` | | Returns the snapshot. |
-| `sessions.recover` | `copy` | Brings back the last good copy of the chats that `recovery` offered. |
+| `sessions.recover` | `copy` | Brings back the good copies that `recovery` offered, or tries again for `space`. |
 | `connect.start` | `agent, add` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. |
 | `connect.open` | `agent, manual` | Opens the sign-in page again. `manual: true` = "the browser did not come back": sets `needsCode`. |
 | `connect.code` | `agent, code` | Only when `needsCode`. Accepts a code or a whole callback URL. |
@@ -162,13 +166,13 @@ Approval = {
 | `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
 | `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
-| `chat.rename`, `chat.delete`, `chat.fork` | `id, title / id / id, messageId` | |
+| `chat.rename`, `chat.delete`, `chat.fork` | `id, title / id, keep / id, messageId` | Deleting also removes the chat's pictures and files, unless another chat has them. `keep`: attachments of unsent messages. |
 | `chat.history` | `beforeId` | `{messages, hasMore, beforeId}` |
 | `team.stopTask`, `team.retryTask` | `runId, taskId` | The rest of the team goes on. Retrying also works after the run has ended or the app was restarted: the run goes on. |
 | `team.note` | `runId, to, text` | The user talks to the team while it works. |
 | `approval.respond` | `id, decision: 'once'|'always'|'deny', answers: {questionId: [value]}, note` | |
 | `checkpoint.diff` | `id, path` | `{diff}` |
-| `checkpoint.undo`, `checkpoint.redo` | `id` | Restores the files as they were before / after the turn. |
+| `checkpoint.undo`, `checkpoint.redo` | `id, all / id` | Restores the files as they were before / after the turn. Files that are `unsure` only with `all: true`. |
 | `project.pick`, `project.create`, `project.open`, `project.rename`, `project.remove` | | |
 | `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}], askScripts}`. `askScripts`: the project has scripts of its own that a commit would run (hooks, filters, signing), and the user was not asked yet. |
 | `git.diff` | `path` | `{diff}` |
@@ -258,6 +262,17 @@ storage, with the project as its work tree. A snapshot before and after each tur
 gives an exact diff and undo, whoever changed the files and however, in projects
 with or without Git. The user's own repository, index and history are never
 touched. The method follows T3 Code's hidden-ref checkpoints.
+
+An undo never deletes or replaces content that it cannot give back, and never takes away someone else's work silently:
+
+- Files Git ignores, files over 4 MB, unreadable files and repositories inside the project are not in a snapshot. Each
+  snapshot keeps a list of them, so that a file which only came in sight (or shrank) is not taken for a new one. When the
+  turn changed such a file it is named in `left`. Files the project's own repository tracks are always in the snapshot,
+  also in folders such as `build/`.
+- `Footprint` compares when a file was last written with the steps of the turn and of everyone else in the project. A file
+  only others changed is left out, and one that nothing explains is `unsure`.
+- A message carries the checkpoint's id as `snapshot` until its turn is settled. After the app was killed in the middle of
+  a turn, the next start finishes the checkpoint. Checkpoints that no chat shows any more are removed then.
 
 ## Screen
 

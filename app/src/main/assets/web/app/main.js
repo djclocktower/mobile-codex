@@ -1,4 +1,5 @@
 /* Lays the areas out and routes between them. */
+import './older.js';
 import {html, render, useEffect, useErrorBoundary} from '../vendor/preact.js';
 import {boot, connected, get, setUi, useStore} from './store.js';
 import {on} from './bridge.js';

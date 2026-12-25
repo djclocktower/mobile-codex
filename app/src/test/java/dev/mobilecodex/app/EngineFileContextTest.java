@@ -34,8 +34,7 @@ public class EngineFileContextTest {
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();
-        new File(context.getFilesDir(), "sessions.json").delete();
-        new File(context.getFilesDir(), "sessions.json.tmp").delete();
+        SavedChats.clear(context);
         engine = new Engine(context);
         source = new File(new File(context.getFilesDir(), "workspace"), "file-context-test.txt");
         Files.write(source.toPath(), "original".getBytes(StandardCharsets.UTF_8));
@@ -45,8 +44,7 @@ public class EngineFileContextTest {
         java.lang.reflect.Field field = Engine.class.getDeclaredField("timer"); field.setAccessible(true);
         ((ScheduledExecutorService) field.get(engine)).shutdownNow();
         Files.deleteIfExists(source.toPath());
-        new File(context.getFilesDir(), "sessions.json").delete();
-        new File(context.getFilesDir(), "sessions.json.tmp").delete();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();

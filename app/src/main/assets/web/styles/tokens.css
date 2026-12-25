@@ -1,6 +1,7 @@
 /* Ensemble design tokens.
    The interface is ink on paper: neutral surfaces, no accent colour of its own.
-   Colour always means an agent. Never use an agent colour for anything else. */
+   Colour always means an agent. Never use an agent colour for anything else.
+   Colours are plain sRGB: older versions of Android's WebView draw nothing for oklch(). */
 @font-face { font-family: 'Hanken Grotesk'; src: url('../fonts/hanken-grotesk.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: block; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'Hanken Grotesk'; src: url('../fonts/hanken-grotesk-ext.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+A720-A7FF; }
 @font-face { font-family: 'Hanken Grotesk'; src: url('../fonts/hanken-grotesk-italic.woff2') format('woff2'); font-weight: 100 900; font-style: italic; font-display: swap; }
@@ -22,36 +23,36 @@
   /* A finger needs 44 px; a mouse does not. */
   --control: 2.75rem; --control-sm: 2.25rem; --row: 2.75rem;
 
-  --bg: oklch(.988 .002 265);          /* page */
-  --panel: oklch(.968 .003 265);       /* sidebar, side panel */
-  --surface: oklch(1 0 0);             /* composer, cards, menus */
-  --sunken: oklch(.955 .004 265);      /* code, inputs, wells */
-  --tint: oklch(.25 .02 265 / .055);
+  --bg: #fafbfc;          /* page */
+  --panel: #f3f4f6;       /* sidebar, side panel */
+  --surface: #ffffff;     /* composer, cards, menus */
+  --sunken: #eff0f3;      /* code, inputs, wells */
+  --tint: rgb(29 34 43 / .055);
   --hover: var(--tint);
-  --press: oklch(.25 .02 265 / .1);
-  --line: oklch(.25 .02 265 / .11);
-  --line-strong: oklch(.25 .02 265 / .2);
-  --text: oklch(.235 .012 265);
-  --text-2: oklch(.455 .014 265);      /* secondary, 4.5:1 on --bg and --panel */
-  --text-3: oklch(.525 .013 265);      /* hints and timestamps, 4.5:1 on every surface */
-  --ink: oklch(.235 .012 265);         /* primary button */
-  --on-ink: oklch(.985 .002 265);
-  --focus: oklch(.55 .02 265);
+  --press: rgb(29 34 43 / .1);
+  --line: rgb(29 34 43 / .11);
+  --line-strong: rgb(29 34 43 / .2);
+  --text: #1b1e24;
+  --text-2: #53575f;      /* secondary, 4.5:1 on --bg and --panel */
+  --text-3: #676a72;      /* hints and timestamps, 4.5:1 on every surface */
+  --ink: #1b1e24;         /* primary button */
+  --on-ink: #f9fafb;
+  --focus: #6c727e;
 
-  --ok: oklch(.5 .12 152);
-  --bad: oklch(.52 .19 26); --bad-bg: oklch(.955 .025 26);
-  --warn: oklch(.52 .11 75); --warn-bg: oklch(.955 .045 85);
+  --ok: #1a763f;
+  --bad: #be2327; --bad-bg: #ffeae7;
+  --warn: #8d5e00; --warn-bg: #feefcf;
 
   /* Agents: --x for marks and lines, --x-text for words, --x-bg for tints. */
-  --claude: oklch(.67 .145 42); --claude-text: oklch(.5 .13 42); --claude-bg: oklch(.955 .025 50);
-  --codex: oklch(.62 .115 168); --codex-text: oklch(.46 .09 168); --codex-bg: oklch(.955 .025 168);
-  --gemini: oklch(.6 .165 262); --gemini-text: oklch(.49 .17 262); --gemini-bg: oklch(.955 .022 262);
-  --local: oklch(.6 .02 265); --local-text: oklch(.46 .015 265); --local-bg: oklch(.95 .004 265);
+  --claude: #dd7348; --claude-text: #9e441d; --claude-bg: #ffece2;
+  --codex: #269c79; --codex-text: #0a684e; --codex-bg: #e1f6ed;
+  --gemini: #467be1; --gemini-text: #2559bf; --gemini-bg: #e8f1ff;
+  --local: #7a808d; --local-text: #545861; --local-bg: #edeef1;
 
-  --shadow-1: 0 1px 2px oklch(.2 .02 265 / .06);
-  --shadow-2: 0 1px 2px oklch(.2 .02 265 / .05), 0 6px 20px -6px oklch(.2 .02 265 / .12);
-  --shadow-3: 0 2px 6px oklch(.2 .02 265 / .06), 0 24px 60px -16px oklch(.2 .02 265 / .28);
-  --scrim: oklch(.2 .015 265 / .36);
+  --shadow-1: 0 1px 2px rgb(18 22 31 / .06);
+  --shadow-2: 0 1px 2px rgb(18 22 31 / .05), 0 6px 20px -6px rgb(18 22 31 / .12);
+  --shadow-3: 0 2px 6px rgb(18 22 31 / .06), 0 24px 60px -16px rgb(18 22 31 / .28);
+  --scrim: rgb(19 22 29 / .36);
 
   --ease: cubic-bezier(.2, .8, .2, 1);
   --fast: 120ms; --med: 220ms; --slow: 340ms;
@@ -65,31 +66,31 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: oklch(.185 .006 265);
-  --panel: oklch(.16 .006 265);
-  --surface: oklch(.225 .007 265);
-  --sunken: oklch(.15 .006 265);
-  --tint: oklch(.95 .01 265 / .06);
-  --press: oklch(.95 .01 265 / .11);
-  --line: oklch(.95 .01 265 / .095);
-  --line-strong: oklch(.95 .01 265 / .18);
-  --text: oklch(.945 .004 265);
-  --text-2: oklch(.735 .01 265);
-  --text-3: oklch(.635 .012 265);
-  --ink: oklch(.945 .004 265);
-  --on-ink: oklch(.2 .01 265);
-  --focus: oklch(.75 .02 265);
-  --ok: oklch(.78 .14 152);
-  --bad: oklch(.74 .15 24); --bad-bg: oklch(.285 .06 24);
-  --warn: oklch(.82 .12 82); --warn-bg: oklch(.29 .045 80);
-  --claude: oklch(.72 .135 42); --claude-text: oklch(.8 .1 45); --claude-bg: oklch(.285 .04 42);
-  --codex: oklch(.74 .12 168); --codex-text: oklch(.82 .1 168); --codex-bg: oklch(.275 .035 168);
-  --gemini: oklch(.69 .145 262); --gemini-text: oklch(.8 .1 262); --gemini-bg: oklch(.285 .05 262);
-  --local: oklch(.7 .015 265); --local-text: oklch(.8 .01 265); --local-bg: oklch(.28 .008 265);
-  --shadow-1: 0 1px 2px oklch(0 0 0 / .3);
-  --shadow-2: 0 1px 2px oklch(0 0 0 / .3), 0 8px 24px -8px oklch(0 0 0 / .5);
-  --shadow-3: 0 2px 8px oklch(0 0 0 / .35), 0 28px 70px -16px oklch(0 0 0 / .7);
-  --scrim: oklch(.08 .005 265 / .6);
+  --bg: #111315;
+  --panel: #0c0d10;
+  --surface: #1a1c1f;
+  --sunken: #0a0b0e;
+  --tint: rgb(235 238 245 / .06);
+  --press: rgb(235 238 245 / .11);
+  --line: rgb(235 238 245 / .095);
+  --line-strong: rgb(235 238 245 / .18);
+  --text: #ebedef;
+  --text-2: #a6a9b0;
+  --text-3: #878b92;
+  --ink: #ebedef;
+  --on-ink: #14161b;
+  --focus: #a8aebb;
+  --ok: #6ad18a;
+  --bad: #fb817c; --bad-bg: #431d1b;
+  --warn: #ebbc63; --warn-bg: #37290f;
+  --claude: #ea865e; --claude-text: #f4a988; --claude-bg: #3b231a;
+  --codex: #4fc39c; --codex-text: #7fd9b8; --codex-bg: #152d24;
+  --gemini: #6999f5; --gemini-text: #9bbeff; --gemini-bg: #1c2a43;
+  --local: #9a9ea8; --local-text: #babec4; --local-bg: #27292d;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .3);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / .3), 0 8px 24px -8px rgb(0 0 0 / .5);
+  --shadow-3: 0 2px 8px rgb(0 0 0 / .35), 0 28px 70px -16px rgb(0 0 0 / .7);
+  --scrim: rgb(1 2 2 / .6);
 }
 /* A mouse or trackpad: tighter controls. */
 @media (hover: hover) and (pointer: fine) {
