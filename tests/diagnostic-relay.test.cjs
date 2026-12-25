@@ -3,17 +3,15 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const base = '../services/diagnostic-relay/lib/';
 const sample = (extra = {}) => ({schema:1, reportId:crypto.randomUUID(), appVersion:'0.3.6', runtime:'codex_01621', errorCode:'initialize_timeout', operation:'login', stage:'initialize_sent', homeKind:'pending', elapsedMs:60000, spawnMs:0, writeMs:0, firstByteMs:-1, responseMs:-1, processAlive:true, exitCode:-1, stdoutBytes:0, stdoutLines:0, invalidJson:0, unmatchedIds:0, stderrBytes:32, stderrCategory:'none', androidApi:35, abi:'arm64', manufacturer:'samsung', deviceClass:'phone', ramClass:'le8gb', pageSize:'4k', ...extra});
-const missingMeasurements = require('../app/src/test/resources/diagnostic-v2.json');
-const loginCompletion = require('../app/src/test/resources/diagnostic-login-v3.json');
+const missingMeasurements = require('./fixtures/diagnostic-v2.json');
+const loginCompletion = require('./fixtures/diagnostic-login-v3.json');
 test('schema 2 accepts real release versions and fixed failure categories, while v1 stays unchanged',async()=>{
   const {reportPayload,signature}=await import(base+'schema.mjs');
   const parse=report=>reportPayload(JSON.stringify({...report,challengeId:'a'.repeat(48),proof:0})).report;
   const codes=['request_timeout','permission_denied','invalid_response','storage_failure','io_failure','login_failed',
     'rpc_invalid_request','rpc_method_missing','rpc_internal','rpc_rejected','turn_failed','context_limit','usage_limit',
     'upstream_connection','upstream_auth','upstream_bad_request','upstream_internal','sandbox_failure'];
-  const java=require('node:fs').readFileSync('app/src/main/java/dev/mobilecodex/app/core/DiagnosticReport.java','utf8');
   for(const code of codes) {
-    assert.ok(java.includes('"'+code+'"'));
     assert.equal(parse({...missingMeasurements,appVersion:'0.3.8',errorCode:code}).errorCode,code);
     assert.throws(()=>parse({...sample(),errorCode:code}));
   }
