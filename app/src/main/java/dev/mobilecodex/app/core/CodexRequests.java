@@ -51,7 +51,8 @@ public final class CodexRequests {
         boolean yes = decision.allowed();
         return switch (method) {
             case "item/commandExecution/requestApproval", "item/fileChange/requestApproval" ->
-                obj("decision", yes ? decision.always() ? "acceptForSession" : "accept" : decision.cancelled() ? "cancel" : "decline");
+                // "Always" is remembered by this app. If Codex kept it, it would stop asking, and nobody could keep two agents apart.
+                obj("decision", yes ? "accept" : decision.cancelled() ? "cancel" : "decline");
             case "item/permissions/requestApproval" -> obj("permissions", yes ? params.optJSONObject("permissions") : obj(), "scope", decision.always() ? "session" : "turn");
             case "item/tool/requestUserInput" -> {
                 JSONObject answers = obj();

@@ -23,6 +23,9 @@ public final class Json {
     public static void put(JSONObject target, String name, Object value) {
         try { target.put(name, value == null ? JSONObject.NULL : value); } catch (JSONException e) { throw new IllegalArgumentException(e); }
     }
+    public static void put(JSONArray target, int at, Object value) {
+        try { target.put(at, value); } catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
     /** A copy that shares nothing that can change, so it may cross to another thread. */
     public static JSONObject copy(JSONObject value) {
         JSONObject out = new JSONObject();

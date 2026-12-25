@@ -26,8 +26,10 @@ final class Turns {
         final String id, local, agent, key, access;
         /** The message it answers, and what it is told instead of that message's text when a team asks. */
         final String question, brief;
-        /** Turns that Codex runs without being asked by this class: spoken ones, and those of the former group chats. */
+        /** Turns that Codex runs without being asked by this class, such as spoken ones. */
         final boolean foreign;
+        /** What it does in a team, or null. */
+        Teams.Member member;
         JSONObject message;
         Activity activity;
         /** Answers this turn already closed because the user added something in between. */
@@ -35,12 +37,15 @@ final class Turns {
         final Set<String> known = new HashSet<>();
         final Map<String, Object> granted = new HashMap<>();
         final Map<String, HostCommand> commands = new HashMap<>();
+        /** The files of the patches Codex announced, by item. */
+        final Map<String, List<String>> patches = new HashMap<>();
         /** Others that worked in the same project at the same time. */
         final Set<Turn> beside = new HashSet<>();
         CompletableFuture<String> snapshot = CompletableFuture.completedFuture("");
         /** Called once when the turn is over. */
         Consumer<Turn> done = turn -> {};
         String codexTurn = "";
+        AgentErrors.Kind failure = AgentErrors.Kind.OTHER;
         long resetsAt;
         boolean ended, retried, unseen;
         Turn(String id, String local, String agent, String key, String access, String question, String brief, boolean foreign) {
@@ -49,6 +54,7 @@ final class Turns {
         String status() { return message.optString("status"); }
     }
     private final Engine engine;
+    final Teams teams;
     final Approvals approvals = new Approvals();
     private final Map<String, Turn> turns = new LinkedHashMap<>();
     /** Codex conversations the running service has open. */
@@ -60,12 +66,13 @@ final class Turns {
     private final Map<List<String>, StringBuilder> deltas = new LinkedHashMap<>();
     private boolean sending;
 
-    Turns(Engine engine) { this.engine = engine; }
+    Turns(Engine engine) { this.engine = engine; teams = new Teams(engine, this); }
 
-    boolean idle() { return turns.isEmpty(); }
-    /** The turn a chat waits for, or null. */
-    Turn running(String local) { for (Turn turn : turns.values()) if (turn.local.equals(local)) return turn; return null; }
-    boolean working(String key) { return turns.values().stream().anyMatch(turn -> turn.key.equals(key)); }
+    boolean idle() { return turns.isEmpty() && teams.idle(); }
+    /** Whether an agent or a team is at work in this chat. */
+    boolean busy(String local) { return running(local) != null || teams.working(local); }
+    private Turn running(String local) { for (Turn turn : turns.values()) if (turn.local.equals(local)) return turn; return null; }
+    boolean working(String key) { return turns.values().stream().anyMatch(turn -> turn.key.equals(key)) || teams.inProject(key); }
     static String name(String agent) { return AgentGroup.name(agent); }
 
     // ---- What the user sends --------------------------------------------------------------------
@@ -84,13 +91,14 @@ final class Turns {
         engine.requireFolder(chat);
         local = chat.optString("id");
         JSONObject row = obj("id", UUID.randomUUID().toString(), "text", text, "to", new JSONArray(to), "attachments", files, "createdAt", System.currentTimeMillis());
-        Turn turn = running(local);
-        if (turn == null) ask(chat, row);
-        else if (!args.optBoolean("now")) {
+        boolean now = args.optBoolean("now");
+        if (!busy(local)) ask(chat, row);
+        else if (teams.hears(local, row, to, now)) engine.publish();
+        else if (!now) {
             JSONArray queued = list(chat, "queued");
             if (queued.length() >= QUEUE) throw new IOException(t("Up to 20 messages can wait. Remove one first."));
             queued.put(row); engine.persist(); engine.publish();
-        } else if (!steer(turn, chat, row, to)) { stop(local); ask(chat, row); }
+        } else if (!steer(running(local), chat, row, to)) { stop(local); ask(chat, row); }
         return local;
     }
     boolean unqueue(String id) {
@@ -109,31 +117,26 @@ final class Turns {
         List<String> to = agents(row.optJSONArray("to")), members = engine.members(chat), here = new ArrayList<>(members);
         here.removeIf(agent -> Boolean.FALSE.equals(engine.connected(agent)));
         if (!here.isEmpty()) members = here;
-        if (to.isEmpty() && members.size() > 1) startTeam(local, question, members);
+        if (to.isEmpty() && members.size() > 1) teams.start(chat, question, members);
         else inTurn(local, question, to.isEmpty() ? members : to);
     }
     private static JSONObject question(JSONObject row) {
         return obj("id", row.optString("id"), "role", "user", "text", row.optString("text"), "to", row.optJSONArray("to"), "attachments", row.optJSONArray("attachments"),
             "createdAt", System.currentTimeMillis(), "status", "complete");
     }
-    /**
-     * The seam for teams: a message to a chat with several members that names none of them. TeamRun takes over here.
-     * Until then the members answer one after another, the lead first, and each sees what was said before.
-     */
-    private void startTeam(String local, JSONObject question, List<String> members) { inTurn(local, question, members); }
-
+    /** Those the message names answer one after another, and each sees what was said before. */
     private void inTurn(String local, JSONObject question, List<String> agents) {
         List<String> next = new ArrayList<>(agents.subList(1, agents.size()));
-        start(local, agents.get(0), question.optString("id"), "", obj(), turn -> {
+        start(local, agents.get(0), question.optString("id"), "", obj(), null, turn -> {
             if (turn.status().equals("interrupted")) return;
             if (!next.isEmpty()) inTurn(local, question, next);
             else if (turn.status().equals("complete")) next(local);
         });
     }
     /** Sends the message that waits longest. After a stop or an error the queue waits for the user. */
-    private void next(String local) {
+    void next(String local) {
         JSONObject chat = engine.session(local); JSONArray queued = chat == null ? null : chat.optJSONArray("queued");
-        if (queued == null || queued.length() == 0 || running(local) != null) return;
+        if (queued == null || queued.length() == 0 || busy(local)) return;
         ask(chat, (JSONObject) queued.remove(0));
     }
 
@@ -144,16 +147,19 @@ final class Turns {
      * @param question the id of the message to answer
      * @param brief what to tell the agent instead of that message's text, or empty
      * @param labels runId, taskId and phase of a team's turn
+     * @param member what the turn does in a team, or null
      */
-    Turn start(String local, String agent, String question, String brief, JSONObject labels, Consumer<Turn> done) {
+    Turn start(String local, String agent, String question, String brief, JSONObject labels, Teams.Member member, Consumer<Turn> done) {
         JSONObject chat = engine.session(local);
         Turn turn = new Turn(UUID.randomUUID().toString(), local, agent, chat.optString("workspaceKey"), engine.access(chat), question, brief, false);
-        turn.done = done; answer(turn, chat);
+        turn.done = done; turn.member = member; answer(turn, chat);
         for (Iterator<String> names = labels.keys(); names.hasNext();) { String name = names.next(); put(turn.message, name, labels.opt(name)); }
         for (Turn other : turns.values()) if (other.key.equals(turn.key)) { other.beside.add(turn); turn.beside.add(other); }
         turns.put(turn.id, turn);
         put(chat, "updatedAt", System.currentTimeMillis());
-        if (!turn.access.equals("read")) turn.snapshot = engine.rewind.begin(turn.key);
+        // The members of a team share one snapshot, from before the first of them started.
+        if (member != null) turn.snapshot = member.live.watch.since;
+        else if (!turn.access.equals("read")) turn.snapshot = engine.rewind.begin(turn.key);
         engine.persist(); engine.publish();
         turn.snapshot.thenRun(() -> engine.later(() -> launch(turn)));
         return turn;
@@ -171,14 +177,14 @@ final class Turns {
     private void launchRoom(Turn turn) throws Exception {
         String provider = turn.agent.equals("gemini") ? "agy" : turn.agent; boolean read = turn.access.equals("read");
         JSONObject chat = engine.session(turn.local), memory = memory(chat, turn.agent), choice = engine.choice(turn.agent);
-        JSONObject question = question(chat, turn);
+        JSONObject question = question(chat, turn); boolean fresh = !knows(turn, chat);
         String mode = read ? "read" : "write", approval = turn.access.equals("full") ? "allow-all" : "ask", session = memory.optString("session");
-        String prompt = engine.withWorkspace(turn.key, () -> { engine.documents.requireWorkspaceAvailable(); return prompt(turn, chat, question, !session.isEmpty()) + files(turn, question); });
-        engine.roomLeases.put(turn.id, obj("runId", turn.id, "roomId", turn.local, "projectKey", turn.key, "mode", mode, "approvalMode", approval));
+        String prompt = engine.withWorkspace(turn.key, () -> { engine.documents.requireWorkspaceAvailable(); return prompt(turn, chat, question, !session.isEmpty()) + (fresh ? files(turn, question) : ""); });
+        engine.roomLeases.put(turn.id, obj("runId", turn.id, "roomId", turn.local, "projectKey", turn.key, "mode", mode, "approvalMode", approval, "team", turn.member != null));
         engine.context.startForegroundService(new Intent(engine.context, EngineService.class));
         engine.agentRequest("agents.run", obj("runId", turn.id, "sessionId", turn.local, "memberId", turn.agent, "provider", provider, "model", choice.optString("model"),
             "effort", choice.optString("effort"), "mode", mode, "projectKey", turn.key, "approvalMode", approval, "nativeSession", session, "prompt", prompt,
-            "images", engine.attachments.roomImages(list(question, "attachments"))),
+            "team", turn.member != null, "images", fresh ? engine.attachments.roomImages(list(question, "attachments")) : new JSONArray()),
             (result, error) -> { if (error != null) engine.later(() -> fail(turn, Engine.unwrap(error))); });
         told(turn);
     }
@@ -189,10 +195,10 @@ final class Turns {
         String model = engine.resolvedModel(choice.optString("model"));
         JSONObject started = engine.withWorkspace(turn.key, () -> {
             engine.documents.requireWorkspaceAvailable();
-            JSONObject limits = codexLimits(turn.access);
-            boolean remembers = resume(chat, model, limits);
+            JSONObject limits = codexLimits(turn.access, turn.member != null);
+            boolean remembers = resume(chat, model, limits, turn.member != null);
             JSONArray input = array(obj("type", "text", "text", prompt(turn, chat, question, remembers), "text_elements", new JSONArray()));
-            addFiles(input, question);
+            if (!knows(turn, chat)) addFiles(input, question);
             JSONObject params = obj("threadId", chat.optString("codexThreadId"), "input", input, "cwd", engine.projectDirectory().getAbsolutePath(),
                 "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "sandboxPolicy", limits.opt("sandboxPolicy"));
             if (!model.isEmpty()) put(params, "model", model);
@@ -204,17 +210,25 @@ final class Turns {
         if (turn.codexTurn.isEmpty()) throw new IOException(t("Codex did not start. Try again."));
         engine.runningTurns.put(turn.local, turn.codexTurn);
         told(turn); engine.syncCurrentTurn(); engine.persist(); engine.publish();
+        if (turn.member != null) teams.deliver(turn.member);
     }
-    /** Codex enforces the chat's access itself: with its sandbox, and by asking before anything it does not know to be harmless. */
-    static JSONObject codexLimits(String access) {
-        return access.equals("full") ? obj("sandbox", "danger-full-access", "approvalPolicy", "never", "sandboxPolicy", obj("type", "dangerFullAccess"))
+    /**
+     * Codex enforces the chat's access itself: with its sandbox, and by asking before anything it does not know to be harmless.
+     * In a team it always asks before it changes a file, because a teammate may be working on it.
+     */
+    static JSONObject codexLimits(String access, boolean team) {
+        return access.equals("full") ? obj("sandbox", "danger-full-access", "approvalPolicy", team ? "untrusted" : "never", "sandboxPolicy", obj("type", "dangerFullAccess"))
             : obj("sandbox", "read-only", "approvalPolicy", access.equals("read") ? "never" : "untrusted", "sandboxPolicy", obj("type", "readOnly", "networkAccess", false));
     }
     /** Opens the chat's Codex conversation, or a new one. True when Codex still remembers the chat. */
-    private boolean resume(JSONObject chat, String model, JSONObject limits) throws Exception {
-        String remote = engine.codexThreadId(chat);
+    private boolean resume(JSONObject chat, String model, JSONObject limits, boolean team) throws Exception {
+        String remote = engine.codexThreadId(chat), old = "";
+        // A conversation keeps the tools it began with. One that cannot talk to a team is replaced; the chat tells the new one what happened.
+        if (team && !remote.isEmpty() && !chat.optBoolean("codexTeamTools")) { engine.restoreImageHistory(chat); old = remote; remote = ""; }
         if (open.contains(remote)) return true;
+        boolean teamTools = team || engine.members(chat).size() > 1;
         JSONObject params = engine.threadStartParams(model);
+        if (teamTools) for (JSONArray more = ToolCatalog.team(); more.length() > 0;) params.getJSONArray("dynamicTools").put(more.remove(0));
         put(params, "sandbox", limits.opt("sandbox")); put(params, "approvalPolicy", limits.opt("approvalPolicy")); put(params, "approvalsReviewer", "user");
         if (!remote.isEmpty()) try {
             JSONObject resumed = copy(params); resumed.remove("dynamicTools"); resumed.remove("model");
@@ -224,7 +238,8 @@ final class Turns {
             return true;
         } catch (Exception error) { if (!(Engine.unwrap(error) instanceof DiagnosticFailure.RpcFailure)) throw error; }
         remote = engine.call("thread/start", params).getJSONObject("thread").getString("id");
-        put(chat, "codexThreadId", remote); put(chat, "imageHistoryVersion", 1); open.add(remote);
+        put(chat, "codexThreadId", remote); put(chat, "codexTeamTools", teamTools); put(chat, "imageHistoryVersion", 1); open.add(remote);
+        if (!old.isEmpty()) { open.remove(old); try { engine.call("thread/delete", obj("threadId", old)); } catch (Exception gone) { /* Nothing uses it any more. */ } }
         return false;
     }
     /** What an agent keeps of a chat between its turns: its own session, and the last message it was told about. */
@@ -243,7 +258,14 @@ final class Turns {
         put(all, agent, own = obj("session", before == null ? "" : before.optString("nativeSession"), "seen", seen));
         return own;
     }
-    private void told(Turn turn) { put(memory(engine.session(turn.local), turn.agent), "seen", turn.question); }
+    private static int seen(JSONObject chat, String agent) { return Handoff.indexOf(list(chat, "messages"), memory(chat, agent).optString("seen")); }
+    /** A teammate gets several turns for the same message, but its files only once. */
+    private static boolean knows(Turn turn, JSONObject chat) { return turn.member != null && seen(chat, turn.agent) >= Handoff.indexOf(list(chat, "messages"), turn.question); }
+    private void told(Turn turn) {
+        JSONObject chat = engine.session(turn.local);
+        // A task tried again belongs to an older message than the last one the agent knows.
+        if (seen(chat, turn.agent) < Handoff.indexOf(list(chat, "messages"), turn.question)) put(memory(chat, turn.agent), "seen", turn.question);
+    }
     private static JSONObject question(JSONObject chat, Turn turn) {
         JSONArray messages = list(chat, "messages"); int at = Handoff.indexOf(messages, turn.question);
         return at < 0 ? obj() : messages.optJSONObject(at);
@@ -296,7 +318,7 @@ final class Turns {
 
     /** Adds the message to what Codex is doing right now. False when that is not possible and the turn has to be replaced. */
     private boolean steer(Turn turn, JSONObject chat, JSONObject row, List<String> to) throws Exception {
-        if (!turn.agent.equals("codex") || turn.codexTurn.isEmpty() || !(to.isEmpty() || to.equals(List.of("codex")))) return false;
+        if (turn == null || turn.member != null || !turn.agent.equals("codex") || turn.codexTurn.isEmpty() || !(to.isEmpty() || to.equals(List.of("codex")))) return false;
         JSONObject question = question(row);
         try {
             engine.withWorkspace(turn.key, () -> {
@@ -318,9 +340,10 @@ final class Turns {
     }
     /** Ends what this chat is doing. Its answer keeps what was already done. */
     boolean stop(String local) {
+        boolean team = teams.stop(local);
         List<Turn> found = new ArrayList<>(); for (Turn turn : turns.values()) if (turn.local.equals(local)) found.add(turn);
         for (Turn turn : found) stop(turn);
-        return !found.isEmpty();
+        return team || !found.isEmpty();
     }
     void stop(Turn turn) {
         if (turn.ended) return;
@@ -330,7 +353,7 @@ final class Turns {
         else if (!remote.isEmpty()) try { engine.call("turn/interrupt", obj("threadId", engine.codexThreadId(chat), "turnId", remote), 10); }
             catch (Exception gone) { /* It ended by itself, or the service did. */ }
     }
-    void stopAll() { for (Turn turn : new ArrayList<>(turns.values())) stop(turn); }
+    void stopAll() { teams.stopAll(); for (Turn turn : new ArrayList<>(turns.values())) stop(turn); }
     /** The Codex service is gone, and its turns with it. */
     void codexGone(String error) {
         open.clear();
@@ -340,6 +363,7 @@ final class Turns {
 
     private void fail(Turn turn, Throwable error) { fail(turn, error.getMessage()); }
     private void fail(Turn turn, String message) {
+        turn.failure = AgentErrors.kind(message);
         finish(turn, "error", AgentErrors.explain(name(turn.agent), message, turn.agent.equals("codex") ? engine.codexResetsAt() : turn.resetsAt, System.currentTimeMillis(), ZoneId.systemDefault()));
     }
     private void finish(Turn turn, String status, String error) {
@@ -356,15 +380,18 @@ final class Turns {
             JSONArray messages = list(chat, "messages");
             Activity.trimOlder(messages);
             put(chat, "updatedAt", System.currentTimeMillis());
-            if (!turn.local.equals(engine.threadId) && !status.equals("interrupted")) put(chat, "news", status.equals("error") ? "error" : "unread");
-            settle(turn);
+            if (turn.member == null) {
+                if (!turn.local.equals(engine.threadId) && !status.equals("interrupted")) put(chat, "news", status.equals("error") ? "error" : "unread");
+                settle(turn);
+            }
         }
         engine.syncCurrentTurn();
         turn.done.accept(turn);
-        if (running(turn.local) == null && !status.equals("interrupted") && !turn.foreign)
-            engine.taskNotification(status.equals("error") ? "failed" : "completed", chat == null ? t("Reply complete") : chat.optString("title"), status.equals("error") ? error : name(turn.agent) + " is done.", turn.local, "");
+        if (!busy(turn.local) && !status.equals("interrupted") && !turn.foreign && turn.member == null)
+            engine.taskNotification(status.equals("error") ? "failed" : "completed", chat == null ? t("Reply complete") : chat.optString("title"), conclusion(turn), turn.local, "");
         engine.persist(); engine.publish(); engine.stopServiceIfIdle();
     }
+    static String conclusion(Turn turn) { return turn.status().equals("error") ? turn.message.optString("error") : name(turn.agent) + " is done."; }
     /** Notes which files the turn changed, once everything it started has ended. */
     private void settle(Turn turn) {
         Set<String> own = edited(turn), others = new HashSet<>();
@@ -373,14 +400,14 @@ final class Turns {
         String message = turn.message.optString("id"); List<HostCommand> commands = new ArrayList<>(turn.commands.values());
         turn.snapshot.thenAccept(id -> engine.rewind.end(turn.key, id, others, commands, checkpoint -> {
             JSONObject chat = engine.session(turn.local); int at = chat == null ? -1 : Handoff.indexOf(list(chat, "messages"), message);
-            if (at < 0) return;
+            if (at < 0 || checkpoint == null) return;
             put(list(chat, "messages").optJSONObject(at), "checkpoint", checkpoint);
             engine.persist(); engine.publish(); engine.event("files.changed", obj("projectKey", turn.key));
             // This turn may have changed files that an earlier one could still undo.
             engine.rewind.refresh(chat);
         }));
     }
-    private static Set<String> edited(Turn turn) {
+    static Set<String> edited(Turn turn) {
         Set<String> paths = new HashSet<>(); JSONArray parts = turn.message.optJSONArray("parts");
         for (int i = 0; parts != null && i < parts.length(); i++) if (Set.of("edit", "create", "delete").contains(parts.optJSONObject(i).optString("kind"))) paths.add(parts.optJSONObject(i).optString("path"));
         return paths;
@@ -405,8 +432,8 @@ final class Turns {
                 put(memory(engine.session(turn.local), turn.agent), "session", data.optString("sessionId"));
                 turn.activity.flush();
                 // The final text repeats what was streamed, unless the agent streams nothing.
-                String said = turn.message.optString("text").trim();
-                if (!text.isBlank() && !text.trim().endsWith(said) && !said.endsWith(text.trim()) || said.isEmpty()) turn.activity.text("text", "", text);
+                String said = turn.message.optString("text").replaceAll("\\s+", " ").trim(), all = text.replaceAll("\\s+", " ").trim();
+                if (!all.isEmpty() && !all.endsWith(said) && !said.endsWith(all) || said.isEmpty()) turn.activity.text("text", "", text);
                 if (turn.activity.empty()) finish(turn, "error", name(turn.agent) + " gave an empty answer. Try again."); else finish(turn, "complete", "");
             }
             case "error" -> {
@@ -447,6 +474,7 @@ final class Turns {
                 JSONObject image = engine.withWorkspace(turn.key, () -> engine.image(item, completed));
                 boolean shown = CodexItems.apply(where(turn, id), item, completed, root(turn));
                 if (image != null) { String part = shown ? id + "-image" : id; where(turn, part).image(part, image); turn.known.add(part); }
+                if (turn.member != null && item != null) teamwork(turn, item, completed);
                 if (!shown && image == null) return;
                 if (turn.known.add(id) && !known) turn.unseen = true;
                 if (completed) engine.persistSoon();
@@ -462,6 +490,16 @@ final class Turns {
                 for (int i = 0; changes != null && i < changes.length(); i++) step(turn, i == 0 ? id : id + "#" + i, CodexItems.edit(changes.optJSONObject(i), root(turn)));
             }
             default -> {}
+        }
+    }
+    /** Keeps the team up to date on what Codex changes with its own tools. */
+    private void teamwork(Turn turn, JSONObject item, boolean completed) {
+        String id = item.optString("id");
+        if (item.optString("type").equals("fileChange")) {
+            List<String> paths = CodexItems.paths(item, root(turn)); turn.patches.put(id, paths);
+            if (completed) teams.changed(turn.member, item.optString("status").equals("completed") ? paths : List.of(), paths);
+        } else if (item.optString("type").equals("commandExecution") && !CodexItems.onlyReads(item)) {
+            if (completed) teams.commandEnded(turn.member); else teams.commandStarted(turn.member);
         }
     }
     /** Shows a turn that Codex runs on its own as one more answer. */
@@ -540,7 +578,7 @@ final class Turns {
         JSONObject chat = engine.session(turn.local); String now = turn.foreign || chat == null ? turn.access : engine.access(chat);
         return List.of("read", "ask", "full").indexOf(now) < List.of("read", "ask", "full").indexOf(turn.access) ? now : turn.access;
     }
-    private static boolean harmless(String tool) { return ToolCatalog.READ.contains(tool) || LOOKING.contains(tool); }
+    private static boolean harmless(String tool) { return ToolCatalog.READ.contains(tool) || LOOKING.contains(tool) || ToolCatalog.TEAM.contains(tool); }
 
     /** Whether a tool call may go ahead: at once, after the user agreed, or not at all. */
     void permit(Turn turn, String tool, JSONObject args, String call, Consumer<Approvals.Decision> then) {
@@ -551,6 +589,7 @@ final class Turns {
         Object grant = "";
         if (kind.equals("command")) view = obj("kind", "command", "title", "Run a command", "command", args.optString("command"));
         else if (ToolCatalog.WRITE.contains(tool)) try {
+            if (turn.member != null) teams.claim(turn.member, ToolSteps.changes(tool, args));
             DocumentStore.Mutation change = engine.withWorkspace(turn.key, () -> engine.documents.prepare(tool, args));
             grant = change; view = obj("kind", "edit", "title", view.optString("title"), "path", args.optString("path"), "diff", diff(change), "detail", tool.equals("mobile_delete") ? "Deletes it" : "");
         } catch (Exception impossible) {
@@ -585,20 +624,34 @@ final class Turns {
     void tool(Turn turn, String tool, JSONObject args, String call, Engine.Reply reply) {
         step(turn, call, with(ToolSteps.tool(tool, args), "state", "running"));
         Engine.Reply shown = (result, error) -> engine.later(() -> {
-            turn.commands.remove(call);
-            if (!turn.ended) step(turn, call, error != null ? obj("state", "failed", "output", Engine.unwrap(error).getMessage()) : outcome(tool, result));
-            reply.complete(result, error);
+            HostCommand command = turn.commands.get(call);
+            if (!turn.ended) {
+                step(turn, call, error != null ? obj("state", "failed", "output", Engine.unwrap(error).getMessage()) : outcome(tool, result));
+                if (turn.member != null && command != null) teams.commandEnded(turn.member);
+            }
+            if (command != null) turn.commands.remove(call);
+            String notes = turn.member == null || turn.ended ? "" : teams.notes(turn.member);
+            if (notes.isEmpty()) reply.complete(result, error);
+            else if (error != null) reply.complete(null, new IOException(Engine.unwrap(error).getMessage() + "\n\n" + notes));
+            else reply.complete(with(copy(result), "teamNotes", notes), null);
         });
         try {
             Object grant = turn.granted.remove(signature(tool, args)); String access = access(turn);
             if (grant instanceof Exception refused) throw refused;
             if (!harmless(tool) && !access.equals("full") && (access.equals("read") || grant == null)) throw new IOException(access.equals("read") ? "This chat is read-only." : "The user has not allowed this.");
+            if (ToolCatalog.TEAM.contains(tool)) {
+                if (turn.member == null) throw new IOException("No team is working on this message. Do it yourself.");
+                shown.complete(teams.tool(turn.member, tool, args), null); return;
+            }
             if (tool.equals("mobile_exec")) { exec(turn, args.optString("command"), call, shown); return; }
             shown.complete(engine.withWorkspace(turn.key, () -> {
                 engine.documents.requireWorkspaceAvailable();
                 if (!ToolCatalog.WRITE.contains(tool)) return PhoneToolCatalog.NAMES.contains(tool) ? PhoneUseService.execute(engine.context, tool, args) : engine.look(tool, args);
+                List<String> paths = ToolSteps.changes(tool, args);
+                if (turn.member != null) teams.claim(turn.member, paths);
                 DocumentStore.Mutation change = grant instanceof DocumentStore.Mutation agreed ? agreed : engine.documents.prepare(tool, args);
                 JSONObject result = engine.documents.commit(change);
+                if (turn.member != null) teams.changed(turn.member, paths, paths);
                 step(turn, call, obj("diff", diff(change))); engine.event("files.changed", obj("projectKey", turn.key, "path", args.optString("path")));
                 return result;
             }), null);
@@ -608,9 +661,11 @@ final class Turns {
         if (command.isBlank() || command.length() > 8000) throw new IOException("Give a command of up to 8,000 characters.");
         File folder = engine.documents.directory(turn.key);
         if (folder == null) throw new IOException(t("Running commands requires a project folder this device can access directly."));
+        if (turn.member != null) teams.commandStarted(turn.member);
         turn.commands.put(call, new HostCommand(engine.commandBuilder(folder), command, engine.timer, text -> engine.later(() -> { if (!turn.ended) output(turn, call, text); }), reply));
     }
     private static JSONObject outcome(String tool, JSONObject result) {
+        if (ToolCatalog.TEAM.contains(tool)) return obj("state", "done", "output", result.optString("teamText"));
         if (tool.equals("mobile_exec")) return obj("state", result.optInt("exitCode") == 0 ? "done" : "failed", "exitCode", result.optInt("exitCode"), "output", result.optString("output"));
         List<String> lines = new ArrayList<>(); JSONArray rows = result.optJSONArray(tool.equals("mobile_grep") ? "matches" : "entries");
         for (int i = 0; rows != null && i < Math.min(200, rows.length()); i++) {
@@ -640,16 +695,34 @@ final class Turns {
         if (turn.activity != null) for (int i = 0; where(turn, item).has(i == 0 ? item : item + "#" + i); i++) steps.add(where(turn, item).part(i == 0 ? item : item + "#" + i));
         JSONObject view = CodexRequests.view(method, p, steps);
         if (view == null) return false;
+        if (turn.member != null && Set.of("item/fileChange/requestApproval", "item/commandExecution/requestApproval").contains(method)) {
+            List<String> paths = turn.patches.getOrDefault(item, List.of());
+            try { teams.claim(turn.member, paths); }
+            catch (IllegalArgumentException taken) {
+                answer.accept(CodexRequests.answer(method, p, new Approvals.Decision(false, false, obj(), "", false))); tell(turn, taken.getMessage());
+                return true;
+            }
+            Consumer<JSONObject> settled = answer;
+            answer = reply -> { if (reply.optString("decision").equals("accept")) teams.changing(turn.member, paths); settled.accept(reply); };
+            if (access(turn).equals("full")) { answer.accept(CodexRequests.answer(method, p, Approvals.Decision.ALLOWED)); return true; }
+        }
+        Consumer<JSONObject> respond = answer;
         // The folder only matters where it is not the project itself.
         if (view.optString("detail").equals(root(turn))) put(view, "detail", "");
         request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p), decision -> {
-            answer.accept(CodexRequests.answer(method, p, decision));
+            respond.accept(CodexRequests.answer(method, p, decision));
             // Codex only learns that it was declined. What the user wants instead reaches it as an addition to the turn.
-            if (!decision.allowed() && !decision.note().isEmpty() && !turn.ended) try {
-                engine.call("turn/steer", obj("threadId", p.optString("threadId"), "expectedTurnId", turn.codexTurn, "input", array(obj("type", "text", "text", decision.refusal(), "text_elements", new JSONArray()))));
-            } catch (Exception over) { /* The turn ended meanwhile. */ }
+            if (!decision.allowed() && !decision.note().isEmpty()) tell(turn, decision.refusal());
         });
         return true;
+    }
+    /** Says something to an agent that is working. False when it cannot hear it now: only Codex can. */
+    boolean tell(Turn turn, String text) {
+        if (turn.ended || turn.codexTurn.isEmpty()) return false;
+        try {
+            engine.call("turn/steer", obj("threadId", engine.codexThreadId(engine.session(turn.local)), "expectedTurnId", turn.codexTurn, "input", array(obj("type", "text", "text", text, "text_elements", new JSONArray()))));
+            return true;
+        } catch (Exception over) { return false; }
     }
     private static String codexSource(Turn turn, Object request) { return turn.id + "/" + request; }
     void codexSettled(Object request) {
@@ -682,6 +755,7 @@ final class Turns {
             if (!message.optString("status").equals("streaming")) continue;
             put(message, "status", "interrupted"); new Activity(message).close(false, t("Image generation did not finish. Please try again."));
         }
+        if (chat != null) Teams.recover(chat);
     }
     static JSONArray list(JSONObject owner, String name) {
         JSONArray list = owner.optJSONArray(name);

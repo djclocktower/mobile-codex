@@ -179,7 +179,7 @@ public final class Engine {
     private Set<File> mountedProjects = Collections.emptySet();
     private boolean voiceStartup;
     private AgentBridge agentBridge;
-    private final Connections connections;
+    final Connections connections;
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
     /** Tool permission keyed by a unique agent turn, never shared between participants. */
     final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
@@ -1656,7 +1656,7 @@ public final class Engine {
         turnId = threadId.isBlank() ? "" : runningTurns.getOrDefault(threadId, "");
         GroupRun run = group;
         String speaking = run != null && !threadId.isBlank() && run.local.equals(threadId) ? run.current : "";
-        busy = !turnId.isBlank() || groupRunning(threadId) || !threadId.isBlank() && turns.running(threadId) != null;
+        busy = !turnId.isBlank() || groupRunning(threadId) || !threadId.isBlank() && turns.busy(threadId);
         status = busy ? (!speaking.isBlank() && !speaking.equals(AgentGroup.CODEX) ? AgentGroup.name(speaking) + " · " + t("Responding") : t("Working")) : (ready ? t("Connected") : status);
     }
     void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
@@ -1673,7 +1673,7 @@ public final class Engine {
     private void ensureSessionIdle(String id) throws IOException {
         if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
         JSONObject target = session(id);
-        if (runningTurns.containsKey(id) || groupRunning(id) || turns.running(id) != null)
+        if (runningTurns.containsKey(id) || groupRunning(id) || turns.busy(id))
             throw new IOException(t("Stop the current task in this conversation first."));
         if (target != null && target.optJSONObject("proOperation") != null)
             throw new IOException(t("Stop the conversation waiting for GPT-6-Pro before continuing."));
@@ -2162,7 +2162,7 @@ public final class Engine {
     }
     /** What Codex may do in the open chat when it is not told so for a single turn. */
     private JSONObject openLimits() {
-        return active != null && active.has("access") ? Turns.codexLimits(chats.access(active)) : obj("sandbox", permissionMode, "approvalPolicy", approvalPolicy());
+        return active != null && active.has("access") ? Turns.codexLimits(chats.access(active), false) : obj("sandbox", permissionMode, "approvalPolicy", approvalPolicy());
     }
     private String approvalPolicy() { return "allow-all".equals(approvalMode) ? "never" : "on-request"; }
     private String approvalsReviewer() { return "auto-review".equals(approvalMode) ? "auto_review" : "user"; }
@@ -3061,7 +3061,7 @@ public final class Engine {
     String access(JSONObject chat) { return chats.access(chat); }
     /** What the app-wide settings before the choice per chat allow. */
     String legacyAccess() { return permissionMode.equals("read-only") ? "read" : fullTeamAccess || approvalMode.equals("allow-all") ? "full" : "ask"; }
-    boolean working(String id) { return turns.running(id) != null || runningTurns.containsKey(id) || groupRunning(id); }
+    boolean working(String id) { return turns.busy(id) || runningTurns.containsKey(id) || groupRunning(id); }
     boolean speaking() { return !liveRemote.isBlank(); }
     /** Whether an agent can be used; null while that is not known yet. */
     Boolean connected(String agent) {
@@ -3122,11 +3122,15 @@ public final class Engine {
             message.remove("invocationId");message.remove("checkpoint");
             copied.put(message);
         }
+        JSONArray runs=new JSONArray(),before=source.optJSONArray("runs");
+        for(int i=0;before!=null&&i<before.length();i++)if(Handoff.indexOf(copied,before.optJSONObject(i).optString("messageId"))>=0){
+            JSONObject run=copy(before.optJSONObject(i));run.remove("checkpoint");runs.put(run);
+        }
         String id="local-"+UUID.randomUUID(),title=source.optString("title",t("Conversation"));
         if(title.length()>72)title=title.substring(0,72);
         JSONObject fork=obj("id",id,"sessionVersion",2,"codexThreadId","","title",title+" "+t("(fork)"),
             "workspaceKey",source.optString("workspaceKey"),"workspace",source.optString("workspace"),"model",source.optString("model"),
-            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
+            "fastMode",source.optBoolean("fastMode"),"effort",source.optString("effort"),"codexName",source.optString("codexName","Codex"),"codexAlias",source.optString("codexAlias"),"messages",copied,"runs",runs,"imageHistoryVersion",1,"phoneToolsVersion",1,"consultToolsVersion",1,
             "members",new JSONArray(members(source)),"lead",members(source).get(0),"access",access(source),"updatedAt",System.currentTimeMillis(),"forkContextPending",copied.length()>0,"forkedFrom",obj("sessionId",sourceId,"messageId",until));
         JSONArray agents=source.optJSONArray("agents"),freshAgents=new JSONArray();
         if(agents!=null)for(int i=0;i<agents.length();i++){
@@ -3527,7 +3531,7 @@ public final class Engine {
             String requestWorkspaceKey = requestSession.optString("workspaceKey");
             String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
             if (turns.codexTool(requestThreadId, p, (result, error) -> {
-                try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : PhoneToolCatalog.NAMES.contains(tool) ? result : ToolCatalog.result(true, result.toString())); }
+                try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : ToolCatalog.result(result)); }
                 catch (IOException gone) { /* Codex ended meanwhile. */ }
             })) return;
             if(requestSession.optBoolean("codexReviewSandbox")&&(ToolCatalog.WRITE.contains(tool)||tool.equals("mobile_phone_action")))
@@ -3813,7 +3817,7 @@ public final class Engine {
                         reply.complete(obj("argv",new JSONArray(builder.command())),null);
                     }
                     case "host.tools" -> {
-                        JSONObject lease=requireRoomLease(p);reply.complete(obj("tools",roomTools(lease.optString("mode"),true)),null);
+                        JSONObject lease=requireRoomLease(p);reply.complete(obj("tools",roomTools(lease.optString("mode"),lease.optBoolean("team"))),null);
                     }
                     case "host.tool" -> {
                         JSONObject lease=requireRoomLease(p);
@@ -3846,16 +3850,17 @@ public final class Engine {
         if(p.has("projectKey")&&!p.optString("projectKey").equals(lease.optString("projectKey")))throw new IOException("Room project changed");
         return lease;
     }
-    private JSONArray roomTools(String mode,boolean mcp) throws Exception {
+    private JSONArray roomTools(String mode,boolean team) throws Exception {
         JSONArray out=new JSONArray();if(mode.equals("chat"))return out;
         JSONArray all=ToolCatalog.all();
-        all.put(obj("type","function","name","mobile_exec","description","Run one shell command in the selected project. Requires write mode, the participant approval policy and the project write slot.",
+        all.put(obj("type","function","name","mobile_exec","description","Run one shell command in the selected project. A command may run for up to 10 minutes; its output comes back when it ends.",
             "inputSchema",obj("type","object","properties",obj("command",obj("type","string","maxLength",8000)),"required",array("command"),"additionalProperties",false)));
+        if(team)for(JSONArray more=ToolCatalog.team();more.length()>0;)all.put(more.remove(0));
         for(int i=0;i<all.length();i++){
             JSONObject tool=all.getJSONObject(i);String name=tool.optString("name");
             if(name.equals("mobile_consult_pro"))continue;
-            if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(name))continue;
-            out.put(mcp?obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")):tool);
+            if(mode.equals("read")&&!ToolCatalog.READ.contains(name)&&!ToolCatalog.TEAM.contains(name)&&!Set.of("mobile_phone_status","mobile_phone_apps","mobile_phone_screen").contains(name))continue;
+            out.put(obj("name",name,"description",tool.optString("description"),"inputSchema",tool.getJSONObject("inputSchema")));
         }
         return out;
     }

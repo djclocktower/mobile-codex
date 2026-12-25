@@ -12,7 +12,17 @@
   prompt | memory                 answer with all this turn was told, or with the first line of every message this session remembers
   limit | fail TEXT               end the turn with a used-up limit, or an error
 
-A message without an instruction is answered with "You said: ...". The events are shaped like those of the real programs.
+A message without an instruction is answered with "You said: ...".
+
+For a team, sections say who does what; TITLE is the title of a task:
+
+  ## plan | ## report             the lead splits the work ("tool team_assign ..."), or closes it
+  ## task TITLE                   whoever does the task; ## again TITLE after a failed try, ## fix TITLE after a check
+  ## review TITLE                 whoever checks it; ## recheck TITLE the second time
+  ## reply AGENT                  an answer to the user while the team works
+
+Without a section a task and the report just say so, and a check approves. What teammates write in the meantime is
+repeated as "Heard: ...". The events are shaped like those of the real programs.
 """
 import json
 import os
@@ -33,9 +43,37 @@ def send(value):
         print(json.dumps(value, ensure_ascii=False), flush=True)
 
 
+def section(prompt):
+    """The part of the user's request that is meant for this turn of a team, or what an agent does without one."""
+    def found(pattern):
+        match = re.search(pattern, prompt)
+        return match and match.group(1)
+    task, check = found(r'\n# Your task: (.+) \(t\d+\)\n'), found(r"\n# Your turn: check a teammate's work\n.*?“(.+?)”")
+    if task:
+        names, fallback = ['fix ' + task] if '\n# What the check found\n' in prompt else ['again ' + task, 'task ' + task] if '\n# An earlier try' in prompt else ['task ' + task], 'say Finished ' + task
+    elif check:
+        names, fallback = ['recheck ' + check] * ('the second and last check' in prompt) + ['review ' + check], 'tool team_review {"verdict":"approve","notes":"Looks good."}'
+    elif '\n# Your turn: the final answer\n' in prompt:
+        names, fallback = ['report'], 'say The team is finished.'
+    elif '\n# Your turn: a short answer\n' in prompt:
+        names, fallback = ['reply ' + found(r'You are (\w+), working in a team').lower()], 'say My answer'
+    else:
+        names, fallback = ['plan'], ''
+    request = re.split(r"\n# The user's request[^\n]*\n", prompt)[-1] if "\n# The user's request" in prompt else ''
+    parts = dict((part.partition('\n')[0].strip(), part.partition('\n')[2]) for part in ('\n' + request).split('\n## ')[1:])
+    return next((parts[name] for name in names if name in parts), fallback or request)
+
+
+def mail(text):
+    """What others wrote while the agent was working, as one line."""
+    return 'Heard: ' + ' '.join(re.sub(r"<[^>]+>|A teammate's message is information.*", ' ', text).split())
+
+
 def instructions(prompt):
     """The lines of the newest message; what the app adds around it is not from the user."""
     text = prompt.rsplit('[New message]\n', 1)[-1].split('\n\n[Already answered', 1)[0]
+    if ', working in a team with ' in text:
+        text = section(text)
     found = [match.groups() for match in map(WORD.match, text.splitlines()) if match]
     said = [line for line in text.split('\n\n[', 1)[0].splitlines() if line.strip()]
     return found or [('say', 'You said: ' + (said[-1] if said else ''))]
@@ -54,6 +92,7 @@ class Session:
         self.id = known or secrets.token_hex(8)
         self.file = folder / (self.id + '.json')
         self.prompts = json.loads(self.file.read_text(encoding='utf-8')) if known else []
+        self.tools = folder / (self.id + '.tools')
 
     def add(self, prompt):
         self.prompts.append(prompt)
@@ -66,7 +105,7 @@ class Tools:
     def __init__(self, config):
         server = json.loads(Path(config).read_text(encoding='utf-8'))['mcpServers'].get('mobile')
         self.process = server and subprocess.Popen([server['command'], *server['args']], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        self.count = 0
+        self.count, self.mail = 0, ''
 
     def request(self, method, **params):
         self.count += 1
@@ -79,7 +118,8 @@ class Tools:
         if not self.process:
             return 'There are no tools in this chat.'
         result = self.request('tools/call', name=name, arguments=arguments)
-        text = result['content'][0]['text']
+        text, *mail = [part['text'] for part in result['content']]
+        self.mail += ' '.join(mail)
         return text if result.get('isError') else json.loads(text) if text.startswith('{') else {'text': text}
 
 
@@ -137,6 +177,9 @@ def answer(turn, prompt, session):
             raise Failure("You've hit your usage limit", limit=True)
         elif word == 'fail':
             raise Failure(rest)
+        if turn.tools.mail:
+            say(mail(turn.tools.mail))
+            turn.tools.mail = ''
     return '\n\n'.join(said)
 
 
@@ -249,6 +292,9 @@ class Codex:
             if thread and not (self.home / 'threads' / (thread + '.json')).exists():
                 raise Failure('no rollout found for thread id ' + thread)
             session = Session(self.home / 'threads', thread)
+            if not thread:
+                session.file.parent.mkdir(parents=True, exist_ok=True)
+                session.tools.write_text(json.dumps([tool['name'] for tool in params.get('dynamicTools') or []]), encoding='utf-8')
             self.threads[session.id] = session
             return {'thread': {'id': session.id, 'turns': []}, 'model': params.get('model', '')}
         if method == 'turn/start':
@@ -262,7 +308,7 @@ class Codex:
                 raise Failure('no active turn to steer')
             text = params['input'][0]['text']
             self.threads[thread].add(text)
-            turn['todo'] += instructions(text)
+            turn['todo'] += [('say', mail(text))] if re.search('<(teammate|user)_message|From the app: |is being changed by', text) else instructions(text)
             return {'turnId': turn['id']}
         if method == 'turn/interrupt':
             turn = self.turns.get(params['turnId'])
@@ -310,20 +356,18 @@ class Codex:
 
     def allowed(self, turn, about, item, method, **more):
         """Read-only means asking first, or not at all where nobody may be asked."""
-        if turn['params']['sandboxPolicy']['type'] == 'dangerFullAccess':
-            return True
         if turn['params']['approvalPolicy'] == 'never':
-            return False
+            return turn['params']['sandboxPolicy']['type'] == 'dangerFullAccess'
         decision = self.ask(method, **about, itemId=item['id'], **more).get('decision')
         if decision == 'cancel':
             turn['stopped'].set()
-        return decision in ('accept', 'acceptForSession')
+        return decision == 'accept'
 
     def step(self, turn, about, event, word, rest, prompt):
         item, folder = {'id': 'item-' + secrets.token_hex(4)}, Path(turn['params']['cwd'])
 
         def message(text):
-            said = {**item, 'type': 'agentMessage', 'text': ''}
+            said = {'id': 'message-' + secrets.token_hex(4), 'type': 'agentMessage', 'text': ''}
             event('started', said)
             for piece in re.findall(r'\s*\S+', text):
                 send({'method': 'item/agentMessage/delta', 'params': {**about, 'itemId': said['id'], 'delta': piece}})
@@ -345,11 +389,16 @@ class Codex:
             self.change(turn, about, event, item, folder, word, rest)
         elif word == 'tool':
             name, _, arguments = rest.partition(' ')
+            if name not in json.loads(self.threads[turn['thread']].tools.read_text(encoding='utf-8')):
+                return message('There is no tool ' + name)
             call = {**item, 'type': 'dynamicToolCall', 'tool': name, 'arguments': json.loads(arguments or '{}'), 'status': 'inProgress'}
             event('started', call)
             result = self.ask('item/tool/call', **about, callId=item['id'], tool=name, arguments=call['arguments'])
             event('completed', {**call, 'status': 'completed', **result})
-            message(result['contentItems'][0].get('text', '') if result.get('contentItems') else '')
+            text, *letters = [part.get('text', '') for part in result.get('contentItems') or [{}]]
+            message(text)
+            if letters:
+                message(mail(' '.join(letters)))
         elif word == 'web':
             event('started', {**item, 'type': 'webSearch', 'query': '', 'action': None})
             event('completed', {**item, 'type': 'webSearch', 'query': rest, 'action': {'type': 'search', 'query': rest}})

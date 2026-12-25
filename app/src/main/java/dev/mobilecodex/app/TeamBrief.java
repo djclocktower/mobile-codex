@@ -34,7 +34,9 @@ final class TeamBrief {
         out.append("# Your turn: decide how this gets done\n")
             .append("If you can answer or finish the request quickly yourself, such as a question or a small fix, do exactly that and do not mention the team.\n\n")
             .append("Otherwise look at the project only as far as you need to split the work well, then call team_assign once with all tasks.\n\nThe team:\n");
-        for (String agent : run.alive()) out.append("- ").append(agent).append(agent.equals(self) ? " (you)" : "").append(": good at ").append(STRENGTHS.getOrDefault(agent, "general work")).append('\n');
+        for (String agent : run.alive()) out.append("- ").append(agent).append(agent.equals(self) ? " (you)" : "").append(": good at ").append(STRENGTHS.getOrDefault(agent, "general work"))
+            .append(run.facts.containsKey(agent) ? "; " + run.facts.get(agent) : "").append('\n');
+        if (!run.facts.isEmpty()) out.append("Give a member whose limit is nearly used up only something small.\n");
         out.append("""
 
             A good split:

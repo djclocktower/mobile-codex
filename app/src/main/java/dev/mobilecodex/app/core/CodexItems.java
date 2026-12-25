@@ -97,6 +97,22 @@ public final class CodexItems {
         else if (!diff.startsWith("---") && !diff.isBlank()) diff = "--- a/" + path + "\n+++ b/" + path + "\n" + diff;
         return obj("kind", type.equals("add") ? "create" : type.equals("delete") ? "delete" : "edit", "title", title, "path", path, "diff", diff);
     }
+    /** Every file a patch touches, also the new name of a moved one. */
+    public static List<String> paths(JSONObject item, String root) {
+        List<String> out = new ArrayList<>(); JSONArray changes = item.optJSONArray("changes");
+        for (int i = 0; changes != null && i < changes.length(); i++) {
+            JSONObject change = changes.optJSONObject(i), kind = change.optJSONObject("kind");
+            out.add(ToolSteps.relative(root, change.optString("path")));
+            if (kind != null && !text(kind, "move_path").isBlank()) out.add(ToolSteps.relative(root, kind.optString("move_path")));
+        }
+        return out;
+    }
+    /** True for a command that Codex itself recognizes as only reading. */
+    public static boolean onlyReads(JSONObject item) {
+        JSONArray actions = item.optJSONArray("commandActions");
+        for (int i = 0; actions != null && i < actions.length(); i++) if (!Set.of("read", "listFiles", "search").contains(actions.optJSONObject(i).optString("type"))) return false;
+        return actions != null && actions.length() > 0;
+    }
     private static String text(JSONObject value, String name) { return value.isNull(name) ? "" : value.optString(name); }
     private static String join(JSONArray lines) {
         List<String> out = new ArrayList<>();

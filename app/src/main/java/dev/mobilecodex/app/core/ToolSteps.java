@@ -28,7 +28,21 @@ public final class ToolSteps {
             case "mobile_phone_screen" -> obj("kind", "phone", "title", "Look at the screen");
             case "mobile_phone_apps" -> obj("kind", "phone", "title", "List the apps");
             case "mobile_phone_status" -> obj("kind", "phone", "title", "Check phone access");
+            case "team_assign" -> obj("kind", "tool", "title", "Split up the work");
+            case "team_board" -> obj("kind", "tool", "title", "Look at the team’s tasks");
+            case "team_note" -> obj("kind", "tool", "title", "Write to " + (args.optString("to").equals("all") ? "the team" : words(args.optString("to", "a teammate"))));
+            case "team_review" -> obj("kind", "tool", "title", args.optString("verdict").equals("approve") ? "Approve the work" : "Ask for changes");
             default -> obj("kind", "tool", "title", words(name.replaceFirst("^mobile_", "")));
+        };
+    }
+    /** The files a call of one of the app's tools changes. Creating a folder is in nobody's way. */
+    public static List<String> changes(String name, JSONObject args) {
+        String path = args.optString("path"); int slash = path.lastIndexOf('/');
+        return switch (name) {
+            case "mobile_edit", "mobile_write", "mobile_create", "mobile_delete" -> List.of(path);
+            case "mobile_rename" -> List.of(path, path.substring(0, slash + 1) + args.optString("name"));
+            case "mobile_move" -> List.of(path, args.optString("destination") + "/" + path.substring(slash + 1));
+            default -> List.of();
         };
     }
     /** "create_issue" of the server "github" reads "Create issue (github)". */

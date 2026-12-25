@@ -7,7 +7,7 @@ import org.json.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
+import java.util.function.*;
 
 /** Takes the snapshots around each turn and goes back to them. Git works on its own thread, so the engine never waits for it. */
 final class Rewind {
@@ -39,12 +39,19 @@ final class Rewind {
         });
     }
     /** Completes with the checkpoint's id, or empty when there is none. */
-    CompletableFuture<String> begin(String key) {
+    CompletableFuture<String> begin(String key) { return begin(key, null); }
+    /** @param earlier a checkpoint to go on with, if nothing else changed in the project since then, or null */
+    CompletableFuture<String> begin(String key, JSONObject earlier) {
+        JSONObject former = earlier == null ? null : copy(earlier);
         CompletableFuture<String> ready = new CompletableFuture<>();
         File root = engine.documents.directory(key);
         if (root == null) { ready.complete(""); return ready; }
         worker.execute(() -> {
-            try { String id = checkpoints.begin(key, root); if (!ready.complete(id)) checkpoints.drop(key, id); }
+            try {
+                boolean same = former != null && checkpoints.untouched(key, root, former);
+                String id = same ? former.optString("id") : checkpoints.begin(key, root);
+                if (!ready.complete(id) && !same) checkpoints.drop(key, id);
+            }
             catch (Exception unavailable) { ready.complete(""); }
         });
         engine.timer.schedule(() -> ready.complete(""), PATIENCE, TimeUnit.SECONDS);
@@ -53,7 +60,7 @@ final class Rewind {
     /**
      * @param others files that other agents changed in the meantime
      * @param settled commands of the turn that may still be ending
-     * @param done gets the finished checkpoint on the engine's thread, unless nothing changed
+     * @param done gets the finished checkpoint on the engine's thread, or null when nothing changed
      */
     void end(String key, String id, Set<String> others, Collection<HostCommand> settled, Consumer<JSONObject> done) {
         File root = engine.documents.directory(key);
@@ -62,8 +69,28 @@ final class Rewind {
             try {
                 for (HostCommand command : settled) command.await(3);
                 JSONObject checkpoint = checkpoints.end(key, root, id, others);
-                if (checkpoint != null) engine.later(() -> done.accept(checkpoint));
+                engine.later(() -> done.accept(checkpoint));
             } catch (Exception unavailable) { /* The turn stays without an undo. */ }
+        });
+    }
+    /** Follows a project while several agents change it. Only the worker touches {@code last}. */
+    static final class Watch {
+        final String key; final CompletableFuture<String> since;
+        private Checkpoints.Look last = new Checkpoints.Look("", System.currentTimeMillis(), Set.of());
+        Watch(String key, CompletableFuture<String> since) { this.key = key; this.since = since; }
+    }
+    /**
+     * Finds out which files changed since the last look.
+     * @param settled commands that may still be ending
+     * @param done gets the files on the engine's thread, with the time each was written (0 when it is gone), and the time of that last look; none when it cannot be told
+     */
+    void look(Watch watch, Collection<HostCommand> settled, BiConsumer<Map<String, Long>, Long> done) {
+        File root = engine.documents.directory(watch.key); String id = watch.since.getNow("");
+        worker.execute(() -> {
+            Map<String, Long> changed = new LinkedHashMap<>(); long before = watch.last.at();
+            if (root != null && !id.isEmpty()) try { for (HostCommand command : settled) command.await(3); watch.last = checkpoints.look(watch.key, root, id, watch.last.tree()); for (String path : watch.last.changed()) changed.put(path, new File(root, path).lastModified()); }
+            catch (Exception unavailable) { /* Then nobody is told. */ }
+            engine.later(() -> done.accept(changed, before));
         });
     }
     /** Finds out again which turns of this chat can be undone. */

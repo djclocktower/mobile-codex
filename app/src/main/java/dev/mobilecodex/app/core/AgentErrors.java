@@ -14,7 +14,14 @@ public final class AgentErrors {
         TOO_LONG = pattern("context.?window|prompt is too long|too many tokens|maximum context"),
         IN = pattern("(?:reset|again|retry)\\D{0,24}?(?=\\d)(?:(\\d+)d)?\\s*(?:(\\d+)h)?\\s*(?:(\\d+)m)?\\s*(?:(\\d+)(?:\\.\\d+)?s)?(?=\\W|$)"),
         AT = pattern("resets?(?: at)? ([^·\\n.()]{2,40})");
+    /** Whether trying again can help: not before a limit is renewed, and not before someone signs in. */
+    public enum Kind { LIMIT, SIGNED_OUT, OTHER }
     private AgentErrors() {}
+
+    public static Kind kind(String message) {
+        String text = message == null ? "" : message;
+        return LIMIT.matcher(text).find() ? Kind.LIMIT : SIGNED_OUT.matcher(text).find() ? Kind.SIGNED_OUT : Kind.OTHER;
+    }
 
     /** `resetsAt` is when a used-up limit is renewed, in milliseconds, or 0 when the service did not say. */
     public static String explain(String name, String message, long resetsAt, long now, ZoneId zone) {

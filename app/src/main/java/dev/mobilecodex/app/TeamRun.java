@@ -77,6 +77,8 @@ final class TeamRun {
     JSONObject checkpoint;
     /** Members that cannot work in this run any more, and why. */
     final Map<String, String> out = new LinkedHashMap<>();
+    /** For the lead's plan: which model each member uses and how much of its limit is left. */
+    final Map<String, String> facts = new HashMap<>();
     final Map<String, Turn> turns = new LinkedHashMap<>();
     private final Map<String, List<Mail>> inbox = new HashMap<>();
     private final Map<String, Integer> strikes = new HashMap<>();
@@ -204,6 +206,11 @@ final class TeamRun {
     String takeNotes(String turnId) {
         Turn turn = turn(turnId);
         return turn == null ? "" : TeamBrief.mail(takeMail(turn.agent));
+    }
+    /** The same without taking it, for a connection that may refuse it. */
+    String unread(String turnId) {
+        Turn turn = turn(turnId);
+        return turn == null ? "" : TeamBrief.mail(inbox.getOrDefault(turn.agent, List.of()));
     }
     /** The user talks to the team: to one member or, with "all", to everyone. */
     List<Command> userNote(String to, String text, long now) {

@@ -87,10 +87,11 @@ public final class ToolCatalog {
     public static JSONObject result(boolean success, String text) {
         return obj("success", success, "contentItems", array(obj("type", "inputText", "text", text)));
     }
-    /** A tool result that also carries what teammates said since the last one. */
-    public static JSONObject result(boolean success, String text, String notes) {
-        JSONObject out = result(success, text);
-        if (!notes.isBlank()) out.optJSONArray("contentItems").put(obj("type", "inputText", "text", notes));
+    /** What a tool returned, as Codex reads it: in a team also what teammates said since the last result. */
+    public static JSONObject result(JSONObject value) {
+        JSONObject rest = copy(value); Object notes = rest.remove("teamNotes");
+        JSONObject out = rest.has("contentItems") ? rest : result(true, rest.has("teamText") ? rest.optString("teamText") : rest.toString());
+        if (notes != null) out.optJSONArray("contentItems").put(obj("type", "inputText", "text", notes));
         return out;
     }
     public static final String INSTRUCTIONS = "You are Codex running on the user's Android device. Reply in the user's language. " +

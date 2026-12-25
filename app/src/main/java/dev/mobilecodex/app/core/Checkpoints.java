@@ -70,6 +70,7 @@ public final class Checkpoints {
     public JSONObject end(String key, File root, String id, Collection<String> others) throws Exception {
         synchronized (lock(key)) {
             run(key, root, "update-ref", REFS + valid(id) + "/after", snapshot(key, root));
+            known.remove(id); // A team that went on ends the same checkpoint twice.
             List<Change> changes = changes(key, id, others);
             if (changes.isEmpty()) { drop(key, id); return null; }
             JSONArray files = new JSONArray(); int additions = 0, deletions = 0;
@@ -81,6 +82,29 @@ public final class Checkpoints {
             if (!others.isEmpty()) result.put("others", new JSONArray(others));
             tidy(key);
             return result;
+        }
+    }
+    /**
+     * @param tree the folder at this moment
+     * @param at when that was
+     * @param changed the files that differ from the look before
+     */
+    public record Look(String tree, long at, Set<String> changed) {}
+    /** What changed since an earlier look, or since the checkpoint began when {@code before} is empty. */
+    public Look look(String key, File root, String id, String before) throws Exception {
+        synchronized (lock(key)) {
+            long at = System.currentTimeMillis(); String tree = snapshot(key, root);
+            Set<String> changed = new LinkedHashSet<>(split(run(key, store, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", before.isEmpty() ? REFS + valid(id) + "/before" : before, tree)));
+            changed.remove("");
+            return new Look(tree, at, changed);
+        }
+    }
+    /** Whether the folder is exactly as this checkpoint, or its undo, left it. */
+    public boolean untouched(String key, File root, JSONObject checkpoint) throws Exception {
+        synchronized (lock(key)) {
+            String side = REFS + valid(checkpoint.getString("id")) + (checkpoint.optBoolean("undone") ? "/before" : "/after");
+            try { return new String(run(key, store, "rev-parse", side), StandardCharsets.UTF_8).trim().equals(snapshot(key, root)); }
+            catch (IOException gone) { return false; }
         }
     }
     public void drop(String key, String id) throws Exception {
