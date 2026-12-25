@@ -13,7 +13,14 @@ public class CodexRequestsTest {
 
     @Test public void aCommandIsShownAsTyped() throws Exception {
         JSONObject asked = obj("command", "/bin/bash -lc 'npm test'", "cwd", "/work", "reason", JSONObject.NULL), view = CodexRequests.view(COMMAND, asked, List.of());
-        assertEquals("npm test", view.getString("command")); assertEquals("", view.getString("reason")); assertEquals("command:npm test", CodexRequests.rule(COMMAND, asked, false));
+        assertEquals("npm test", view.getString("command")); assertEquals("", view.getString("reason")); assertEquals("command:/work\nnpm test", CodexRequests.rule(COMMAND, asked, false));
+        String always = CodexRequests.rule(COMMAND, asked, false);
+        for (String same : List.of("npm test", "bash -lc 'npm test'", "/usr/bin/zsh -c 'npm test'")) assertEquals(always, CodexRequests.rule(COMMAND, obj("command", same, "cwd", "/work"), false));
+        assertNotEquals("another folder is another command", always, CodexRequests.rule(COMMAND, obj("command", "npm test", "cwd", "/work/vendor"), false));
+        for (String shell : List.of("/work/tools/bash", "./bash", "tools/sh", "/tmp/bin/bash", "../bin/sh")) {
+            JSONObject other = obj("command", shell + " -lc 'npm test'", "cwd", "/work"); assertNotEquals(shell, always, CodexRequests.rule(COMMAND, other, false));
+            assertEquals("the card shows the shell", shell + " -lc 'npm test'", CodexRequests.view(COMMAND, other, List.of()).getString("command"));
+        }
         assertEquals("accept", CodexRequests.answer(COMMAND, asked, yes(false)).getString("decision")); assertEquals("the app remembers it itself", "accept", CodexRequests.answer(COMMAND, asked, yes(true)).getString("decision"));
         assertEquals("decline", CodexRequests.answer(COMMAND, asked, NO).getString("decision")); assertEquals("cancel", CodexRequests.answer(COMMAND, asked, Approvals.Decision.CANCELLED).getString("decision"));
         JSONObject network = obj("command", "curl", "networkApprovalContext", obj("host", "example.com", "protocol", "https"));

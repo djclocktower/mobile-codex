@@ -606,7 +606,7 @@ final class Turns {
         String access = access(turn);
         if (harmless(tool) || access.equals("full")) { then.accept(Approvals.Decision.ALLOWED); return; }
         if (access.equals("read")) { then.accept(new Approvals.Decision(false, false, obj(), "This chat is read-only.", false)); return; }
-        JSONObject view = ToolSteps.tool(tool, args); String kind = view.optString("kind"), rule = tool.equals("mobile_exec") ? "command:" + args.optString("command") : ToolCatalog.WRITE.contains(tool) ? "edit" : kind.equals("phone") ? "phone" : "tool:" + tool;
+        JSONObject view = ToolSteps.tool(tool, args); String kind = view.optString("kind"), rule = tool.equals("mobile_exec") ? "command:" + root(turn) + "\n" + args.optString("command") : ToolCatalog.WRITE.contains(tool) ? "edit" : kind.equals("phone") ? "phone" : "tool:" + tool;
         Object grant = "";
         if (kind.equals("command")) view = obj("kind", "command", "title", "Run a command", "command", args.optString("command"));
         else if (ToolCatalog.WRITE.contains(tool)) try {
