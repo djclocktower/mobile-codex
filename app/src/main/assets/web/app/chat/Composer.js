@@ -56,7 +56,7 @@ export function Composer() {
   const closeSuggestions = () => setDismissed(at ? at.start : -1);
 
   /** On a computer the keyboard comes back here, unless it is used elsewhere by now. */
-  const focus = () => { const now = document.activeElement; if (pc && !covered() && (now === document.body || root.current?.contains(now))) box.current.focus({preventScroll: true}); };
+  const focus = () => { const now = document.activeElement; if (pc && !covered() && (now === document.body || root.current?.contains(now))) box.current?.focus({preventScroll: true}); };
   useEffect(() => { field = box.current; if (pc && !covered()) box.current.focus({preventScroll: true}); setCaret(text.length); return () => { field = null; }; }, [key]);
   // On a computer, typing goes to the composer when nothing else has the focus.
   useEffect(() => {

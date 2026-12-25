@@ -18,6 +18,8 @@ import static dev.mobilecodex.app.core.Json.obj;
  */
 final class TeamRun {
     static final int MAX_TASKS = 8, MAX_REVIEWS = 2, MAX_TURNS = 30;
+    /** A member with less of its limit left, in percent, gets work only when nobody else can do it or the lead asks for it. */
+    static final int LOW = 25;
     private static final int MAX_TRIES = 2, MAX_ANSWERS = 6, MAX_NOTES = 60, MAX_FILES = 200;
 
     enum End { COMPLETED, FAILED, QUOTA, LOST, STOPPED }
@@ -41,6 +43,8 @@ final class TeamRun {
         final Set<String> files = new LinkedHashSet<>(), planned = new LinkedHashSet<>(), messageIds = new LinkedHashSet<>();
         /** open: any idle member may take it. fix: a review sent it back. byUser: the user stopped it. */
         boolean open, fix, byUser;
+        /** The lead found it too small for a check by a teammate. */
+        boolean small;
         int rounds, tries, failedReviews;
         long startedAt, endedAt;
         boolean settled() { return Set.of("done", "failed", "skipped").contains(status); }
@@ -79,6 +83,8 @@ final class TeamRun {
     final Map<String, String> out = new LinkedHashMap<>();
     /** For the lead's plan: which model each member uses and how much of its limit is left. */
     final Map<String, String> facts = new HashMap<>();
+    /** How much of its limit each member had left at the start, in percent. */
+    final Map<String, Integer> left = new HashMap<>();
     final Map<String, Turn> turns = new LinkedHashMap<>();
     private final Map<String, List<Mail>> inbox = new HashMap<>();
     private final Map<String, Integer> strikes = new HashMap<>();
@@ -277,15 +283,18 @@ final class TeamRun {
             int rank = -1;
             for (String agent : idle) {
                 int value = (agent.equals(task.reviewer) ? 4 : 0) + (tasks.stream().anyMatch(t -> t.owner.equals(agent) && ready(t)) ? 0 : 2) + (strikes.containsKey(agent) ? 0 : 1);
-                if (!agent.equals(task.owner) && value > rank) { best = agent; rank = value; }
+                if (!agent.equals(task.owner) && !spared(agent, task.owner) && value > rank) { best = agent; rank = value; }
             }
             if (!best.isEmpty()) { begin(best, "review", task, now); return true; }
         }
         for (Task task : tasks) if (ready(task) && idle.contains(task.owner)) { begin(task.owner, "task", task, now); return true; }
-        for (Task task : tasks) if (ready(task) && task.open) { task.owner = idle.get(0); begin(task.owner, "task", task, now); return true; }
+        for (Task task : tasks) if (ready(task) && task.open) for (String agent : idle) if (!spared(agent, "")) { task.owner = agent; begin(agent, "task", task, now); return true; }
         for (String agent : idle) if (inbox(agent).stream().anyMatch(this::wantsAnswer)) { begin(agent, "reply", null, now); return true; }
         return false;
     }
+    /** Whether this member's limit is low and somebody else, now or in a moment, can do it instead. */
+    private boolean spared(String agent, String except) { return low(agent) && alive().stream().anyMatch(other -> !other.equals(except) && !low(other)); }
+    private boolean low(String agent) { return left.getOrDefault(agent, 100) < LOW; }
     private boolean ready(Task task) {
         return task.status.equals("changes") || task.status.equals("waiting") && task.after.stream().allMatch(id -> task(id).status.equals("done"));
     }
@@ -309,6 +318,7 @@ final class TeamRun {
         if (done) {
             task.summary = said; task.trouble = ""; task.fix = false;
             if (task.files.isEmpty()) settle(task, "done", said, "", now);
+            else if (task.small) settle(task, "done", said, "Not checked: a small change.", now);
             else if (task.rounds >= MAX_REVIEWS) settle(task, "done", said, task.reviewNote + "\n(Changed after this check and not checked again.)", now);
             else { task.status = "review"; task.endedAt = 0; }
             return;
@@ -414,6 +424,7 @@ final class TeamRun {
             if (old != null && (!old.lost() || old.byUser))
                 throw new IllegalArgumentException("There is already a task “" + old.title + "” (" + old.id + ", " + (old.byUser ? "stopped by the user" : TeamBrief.state(old)) + "). Assign only what is new, or a failed task again.");
             task.id = old != null ? old.id : "t" + (tasks.size() + ++fresh);
+            task.small = !row.optBoolean("check", true);
             JSONArray files = row.optJSONArray("files");
             for (int j = 0; files != null && j < files.length(); j++) task.planned.add(claims.canonical(files.optString(j)));
             plan.put(task.id, task);
@@ -552,7 +563,7 @@ final class TeamRun {
         String best = "";
         long least = Long.MAX_VALUE;
         for (String agent : alive()) {
-            long load = tasks.stream().filter(task -> !task.settled() && agent.equals(task.owner)).count() * 2 + (agent.equals(lead) ? 1 : 0);
+            long load = tasks.stream().filter(task -> !task.settled() && agent.equals(task.owner)).count() * 2 + (agent.equals(lead) ? 1 : 0) + (low(agent) ? 100 : 0);
             if (!agent.equals(except) && load < least) { best = agent; least = load; }
         }
         return best;
@@ -588,7 +599,7 @@ final class TeamRun {
         for (Task t : tasks) rows.put(obj("id", t.id, "title", t.title, "brief", t.brief, "owner", t.owner, "reviewer", t.reviewer, "after", new JSONArray(t.after),
             "status", t.status, "summary", t.summary, "reviewNote", t.reviewNote, "verdict", t.verdict, "rounds", t.rounds, "files", new JSONArray(t.files),
             "startedAt", t.startedAt, "endedAt", t.endedAt, "messageIds", new JSONArray(t.messageIds),
-            "planned", new JSONArray(t.planned), "trouble", t.trouble, "open", t.open, "byUser", t.byUser));
+            "planned", new JSONArray(t.planned), "trouble", t.trouble, "open", t.open, "byUser", t.byUser, "small", t.small));
         for (Note n : notes) said.put(obj("id", n.id, "from", n.from, "to", n.to, "text", n.text, "taskId", task(n.taskId) == null ? "" : n.taskId, "verdict", n.verdict, "at", n.at));
         return obj("id", id, "messageId", messageId, "status", status(), "lead", lead, "members", new JSONArray(members), "startedAt", startedAt, "endedAt", endedAt,
             "note", note, "tasks", rows, "notes", said, "claims", claims.json(), "checkpoint", checkpoint, "request", request, "turnsUsed", turnsUsed);
@@ -609,7 +620,7 @@ final class TeamRun {
             t.status = row.optString("status"); t.summary = row.optString("summary"); t.reviewNote = row.optString("reviewNote"); t.verdict = row.optString("verdict"); t.trouble = row.optString("trouble");
             t.after.addAll(strings(row.optJSONArray("after"))); t.files.addAll(strings(row.optJSONArray("files")));
             t.planned.addAll(strings(row.optJSONArray("planned"))); t.messageIds.addAll(strings(row.optJSONArray("messageIds")));
-            t.open = row.optBoolean("open"); t.byUser = row.optBoolean("byUser"); t.rounds = row.optInt("rounds");
+            t.open = row.optBoolean("open"); t.byUser = row.optBoolean("byUser"); t.small = row.optBoolean("small"); t.rounds = row.optInt("rounds");
             t.startedAt = row.optLong("startedAt"); t.endedAt = row.optLong("endedAt");
             run.tasks.add(t);
         }

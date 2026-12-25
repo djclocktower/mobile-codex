@@ -3,7 +3,7 @@ import {html, useRef, useState} from '../../vendor/preact.js';
 import {act, AGENTS, NAMES, setUi} from '../store.js';
 import {Icon, Mark, Marks} from '../icons.js';
 import {Button, IconButton, Menu, MenuItem, Popover, Switch} from '../ui.js';
-import {effortName, modelOf, pickModel, tightest, tune} from '../agents.js';
+import {effortName, effortOf, modelOf, pickModel, tightest, tune} from '../agents.js';
 import {cls, list, resets} from '../format.js';
 
 const leadFirst = (members, lead) => [...members].sort((a, b) => (b === lead) - (a === lead));
@@ -35,7 +35,7 @@ function Crew({agents, setup}) {
 function AgentRow({agent, on, last, tuning, onToggle, onTune}) {
   const {id, name, state} = agent, model = modelOf(agent), low = tightest(agent);
   if (state !== 'connected') return html`<div class="who-row"><${ConnectRow} agent=${agent} on=${on} onRemove=${!last && onToggle}/></div>`;
-  const facts = [model?.label, model?.efforts?.length > 0 && agent.effort && effortName(agent.effort), agent.fast && model?.fast && 'Fast'].filter(Boolean).join(' · ');
+  const facts = [model?.label, model?.efforts?.length > 0 && effortOf(agent) && effortName(effortOf(agent)), agent.fast && model?.fast && 'Fast'].filter(Boolean).join(' · ');
   return html`<div class="who-row">
     <button type="button" class="who-toggle" role="checkbox" aria-checked=${String(on)} aria-disabled=${last ? 'true' : undefined} title=${last ? 'At least one agent has to work on it' : undefined} onClick=${onToggle}>
       <span class=${cls('who-tick', on && 'on')} data-agent=${id}>${on && html`<${Icon} name="check" size="sm"/>`}</span><${Mark} agent=${id}/>
@@ -47,7 +47,8 @@ function Tune({agent, model}) {
   const efforts = model?.efforts || [];
   return html`<div class="who-tune">
     <label class="tune-line"><span>Model</span><span class="tune-select"><select class="input" value=${model.id} onChange=${e => pickModel(agent, e.target.value)}>${agent.models.map(m => html`<option key=${m.id} value=${m.id} selected=${m.id === model.id}>${m.label}</option>`)}</select><${Icon} name="down" size="sm"/></span></label>
-    ${efforts.length > 0 && html`<div class="tune-line"><span>Effort</span><div class="segmented" role="radiogroup" aria-label=${agent.name + ' effort'}>${efforts.map(e => html`<button key=${e} type="button" role="radio" aria-checked=${String(e === agent.effort)} onClick=${() => tune(agent, {effort: e})}>${effortName(e)}</button>`)}</div></div>`}
+    ${model.hint && html`<p class="tune-hint">${model.hint}</p>`}
+    ${efforts.length > 0 && html`<div class="tune-line"><span>Effort</span><div class="segmented" role="radiogroup" aria-label=${agent.name + ' effort'}>${efforts.map(e => html`<button key=${e} type="button" role="radio" aria-checked=${String(e === effortOf(agent))} onClick=${() => tune(agent, {effort: e})}>${effortName(e)}</button>`)}</div></div>`}
     ${model.fast && html`<div class="tune-line"><span>Fast mode<small>Quicker answers, uses more of your plan</small></span><${Switch} checked=${agent.fast} label="Fast mode" onChange=${fast => tune(agent, {fast})}/></div>`}</div>`;
 }
 /** Connecting happens here too; only a sign-in that needs a code goes to its own page. */

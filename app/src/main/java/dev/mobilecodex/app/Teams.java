@@ -57,7 +57,7 @@ final class Teams {
         File root = engine.documents.directory(chat.optString("workspaceKey")); String request = question.optString("text");
         TeamRun run = new TeamRun("run-" + UUID.randomUUID().toString().substring(0, 13), question.optString("id"), request.isBlank() ? "See the attached files." : request,
             members.get(0), members, root == null ? "" : root.getPath(), System.currentTimeMillis());
-        run.facts.putAll(facts(engine.connections.snapshot(), members));
+        know(run);
         begin(chat, run, run.start(System.currentTimeMillis()), null);
     }
     private void begin(JSONObject chat, TeamRun run, List<TeamRun.Command> first, JSONObject earlier) {
@@ -66,16 +66,28 @@ final class Teams {
         lives.put(live.local, live);
         act(live, first);
     }
+    private void know(TeamRun run) {
+        JSONObject agents = engine.connections.snapshot();
+        run.facts.putAll(facts(agents, run.members)); run.left.putAll(left(agents, run.members));
+    }
+    /** How much of its limit each member has left, in percent, as far as it is known. */
+    static Map<String, Integer> left(JSONObject agents, List<String> members) {
+        Map<String, Integer> out = new HashMap<>();
+        for (String id : members) {
+            JSONArray usage = agents.optJSONObject(id) == null ? null : agents.optJSONObject(id).optJSONArray("usage");
+            for (int i = 0; usage != null && i < usage.length(); i++) out.merge(id, usage.optJSONObject(i).optInt("remaining"), Math::min);
+        }
+        return out;
+    }
     /** What the lead should know about each member when it splits the work. */
     static Map<String, String> facts(JSONObject agents, List<String> members) {
         Map<String, String> out = new HashMap<>();
         for (String id : members) {
-            JSONObject agent = agents.optJSONObject(id), least = null; List<String> facts = new ArrayList<>();
+            JSONObject agent = agents.optJSONObject(id); Integer left = left(agents, List.of(id)).get(id); List<String> facts = new ArrayList<>();
             if (agent == null) continue;
-            JSONArray models = agent.optJSONArray("models"), usage = agent.optJSONArray("usage");
+            JSONArray models = agent.optJSONArray("models");
             for (int i = 0; models != null && i < models.length(); i++) if (!agent.optString("model").isEmpty() && models.optJSONObject(i).optString("id").equals(agent.optString("model"))) facts.add("uses " + models.optJSONObject(i).optString("label", agent.optString("model")));
-            for (int i = 0; usage != null && i < usage.length(); i++) if (least == null || usage.optJSONObject(i).optInt("remaining") < least.optInt("remaining")) least = usage.optJSONObject(i);
-            if (least != null) facts.add(least.optInt("remaining") + "% of its usage limit is left");
+            if (left != null) facts.add(left + "% of its usage limit is left");
             if (!facts.isEmpty()) out.put(id, String.join(", ", facts));
         }
         return out;
@@ -121,7 +133,7 @@ final class Teams {
             engine.requireFolder(chat);
             File root = engine.documents.directory(chat.optString("workspaceKey"));
             TeamRun run = TeamRun.restore(copy(saved), root == null ? "" : root.getPath(), now);
-            run.facts.putAll(facts(engine.connections.snapshot(), run.members));
+            know(run);
             List<TeamRun.Command> first = run.retryTask(taskId, now);
             JSONObject earlier = run.checkpoint; run.checkpoint = null;
             begin(chat, run, first, earlier);

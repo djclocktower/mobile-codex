@@ -465,6 +465,38 @@ public class TeamRunTest {
         TeamRun run = new TeamRun("r", "m1", "Add weather alerts", "claude", TEAM, "/work/app", now); run.facts.putAll(facts);
         take(run.start(now)); String brief = prompt(turn(run, "claude"));
         assertTrue(brief, brief.contains("uses Big one, 7% of its usage limit is left"));
+        assertEquals(Map.of("claude", 7), Teams.left(obj("claude", obj("usage", array(obj("remaining", 40), obj("remaining", 7))), "codex", obj("usage", array())), TEAM));
+    }
+
+    @Test public void aMemberWhoseLimitIsLowIsSparedWhileOthersCanDoIt() {
+        TeamRun run = run(); run.left.putAll(Map.of("codex", 12, "gemini", 80));
+        tool(run, "claude", "team_assign", plan(job("A", "gemini"), job("B", "any"), job("C", "claude")));
+        assertEquals("nobody gave it to Codex", "idle", doing(run, "codex"));
+        done(run, "claude", ""); edits(run, "gemini", "a.js"); done(run, "gemini", "A done");
+        assertNotEquals("the check waits for Claude", "review t1", doing(run, "codex"));
+        for (int i = 0; i < 20 && finished() == null; i++) for (String agent : TEAM) {
+            assertEquals("idle", doing(run, "codex"));
+            if (doing(run, agent).startsWith("review")) tool(run, agent, "team_review", obj("verdict", "approve", "notes", "Good."));
+            if (!doing(run, agent).equals("idle")) done(run, agent, "ok");
+        }
+        assertEquals("done", finished().status()); assertEquals("claude", run.task("t1").reviewer);
+    }
+
+    @Test public void aMemberWhoseLimitIsLowStillHelpsWhenNobodyElseCan() {
+        TeamRun run = run("claude", "codex"); run.left.put("codex", 3);
+        tool(run, "claude", "team_assign", plan(job("A", "claude"), job("B", "codex")));
+        assertEquals("the lead asked for it", "task t2", doing(run, "codex"));
+        done(run, "codex", "B done"); done(run, "claude", ""); edits(run, "claude", "a.js"); done(run, "claude", "A done");
+        assertEquals("review t1", doing(run, "codex"));
+    }
+
+    @Test public void aSmallChangeNeedsNoCheck() throws Exception {
+        TeamRun run = run("claude", "codex");
+        tool(run, "claude", "team_assign", plan(job("A", "codex").put("check", false)));
+        done(run, "claude", ""); edits(run, "codex", "a.md"); done(run, "codex", "Fixed the text.");
+        assertEquals("done", run.task("t1").status); assertEquals("Not checked: a small change.", run.task("t1").reviewNote);
+        assertEquals("report", doing(run, "claude"));
+        assertTrue(TeamRun.restore(run.json(), "/work/app", now).task("t1").small);
     }
 
     @Test public void theJsonHasTheShapeTheScreenReads() {

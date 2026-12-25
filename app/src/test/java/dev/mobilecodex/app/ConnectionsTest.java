@@ -321,14 +321,14 @@ public class ConnectionsTest {
         assertEquals(List.of(page), host.opened); state("codex", "connecting", "waiting");
         host.codex = obj("authState", "signed_in", "account", obj("email", "sam@example.test", "planType", "pro"), "accounts",
             array(obj("key", "a", "email", "sam@example.test", "planType", "team", "active", true)),
-            "models", array(obj("id", "x", "model", "gpt-9", "displayName", "GPT-9", "isDefault", true, "fast", true, "supportedReasoningEfforts", array(obj("reasoningEffort", "high")))),
+            "models", array(obj("id", "x", "model", "gpt-9", "displayName", "GPT-9", "isDefault", true, "fast", true, "description", "For hard work.", "defaultReasoningEffort", "high", "supportedReasoningEfforts", array(obj("reasoningEffort", "high")))),
             "rateLimits", obj("rateLimits", obj("primary", obj("usedPercent", 12, "windowDurationMins", 300, "resetsAt", 4070908800L))));
         connections.codexFinished(true, "");
         state("codex", "connected", "");
         JSONObject codex = agent("codex");
         assertEquals("Pro", codex.getString("plan"));
         assertEquals("[{\"key\":\"a\",\"email\":\"sam@example.test\",\"plan\":\"Team\",\"active\":true}]", codex.getJSONArray("accounts").toString());
-        assertEquals("{\"id\":\"gpt-9\",\"label\":\"GPT-9\",\"efforts\":[\"high\"],\"default\":true,\"fast\":true}", codex.getJSONArray("models").getString(0));
+        assertEquals("{\"id\":\"gpt-9\",\"label\":\"GPT-9\",\"efforts\":[\"high\"],\"default\":true,\"fast\":true,\"defaultEffort\":\"high\",\"hint\":\"For hard work.\"}", codex.getJSONArray("models").getString(0));
         assertEquals("[{\"label\":\"Session\",\"remaining\":88,\"resetsAt\":4070908800000}]", codex.getJSONArray("usage").toString());
 
         start("codex");

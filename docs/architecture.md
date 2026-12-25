@@ -88,7 +88,8 @@ Agent = {
   // When connected:
   account: 'me@example.com', plan: 'Max',
   accounts: [{key, email, plan, active}],     // codex only; others []
-  models: [{id, label, efforts: ['low', …], default: bool, fast: bool}],
+  models: [{id, label, efforts: ['low', …], default: bool, fast: bool,
+    defaultEffort, hint}],          // codex only: the effort it has by itself, and what the model is for
   model, effort, fast,              // the choice for new turns
   usage: [{label, remaining: 0..100, resetsAt: ms|0}],
 }
@@ -214,13 +215,16 @@ only starts turns and carries messages.
    teammate reaches it with its next tool result.
 3. **Review.** A finished task that changed files goes to another member, which
    answers with `team_review`. `changes` sends it back once or twice at most.
+   The lead can mark a small task `check: false`; it is then not checked.
 4. **Report.** The lead gets the board and closes with one answer to the user.
 
 The run is bounded: at most 8 tasks, 2 review rounds per task and 30 agent turns.
 A turn may take as long as it needs; only ten minutes without any sign of life end
 it. A command may run for ten minutes and is then stopped, and the agent is told
 so. A member that fails or runs out of quota has its unfinished tasks given to
-another connected member. After a restart the run shows as stopped.
+another connected member. After a restart the run shows as stopped. A member with
+less than 25% of its limit left when the run starts checks work or takes an `any`
+task only when nobody else can.
 
 `Teams` connects this to the engine: it starts a run when a message without
 `@name` goes to a chat with two or more members, turns its commands into turns of
@@ -231,7 +235,7 @@ approval holds up only the one who asks.
 
 | Tool | Who | |
 | --- | --- | --- |
-| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files}]`. `owner: 'any'`: whoever is free first. |
+| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files, check}]`. `owner: 'any'`: whoever is free first. |
 | `team_board` | all | The board, notes and claims. |
 | `team_note` | all | `to, text`. A question to a teammate who has no turn left gets one short reply turn. |
 | `team_review` | reviewer | `verdict: 'approve'|'changes', notes` |
@@ -243,6 +247,21 @@ In a team chat Codex asks before every patch and command (`untrusted`), which th
 app answers itself where the access setting allows it: that is how it can refuse a
 file someone else is working on. Codex's own helper agents are switched off there.
 All of them reach the same `TeamRun`.
+
+## What Codex costs
+
+Measured with the real `codex` against a local stand-in for its service. Cached
+input costs 1/20 of new input and output five times as much, so what counts is the
+model, the effort, the length of the chat and the number of turns; the app's own
+tools and instructions (about 8,500 of 54,000 characters) hardly do. Therefore:
+
+- Every `turn/start` names the effort. Codex otherwise keeps that of the turn
+  before, even when the model changes.
+- `thread/start` and `thread/resume` set `model_auto_compact_token_limit` to
+  120,000, unless the user's `config.toml` sets it; Codex waits for about twice as
+  many. The first resume of a thread decides, later ones are ignored, so
+  `codexConfig` goes with all of them.
+- What was sent before is never changed, only added to, or the cache is lost.
 
 ## Projects are not trusted
 

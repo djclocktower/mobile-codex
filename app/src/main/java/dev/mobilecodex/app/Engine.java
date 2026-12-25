@@ -74,6 +74,8 @@ public final class Engine {
     private boolean stagedSwitchValidation;
     private String stagedSwitchKey = "";
     private JSONArray models = new JSONArray();
+    /** Tokens a Codex conversation may reach before it is summarized; by itself Codex waits for about twice as many. */
+    private static final int CODEX_MEMORY = 120_000;
     private JSONObject active;
     final ChatStore store;
     private final File workDir;
@@ -852,6 +854,25 @@ public final class Engine {
         }
         return "";
     }
+    /** The effort the catalog gives a model by itself, or empty. */
+    String defaultEffort(String model) {
+        for (int i = 0; i < models.length(); i++) {
+            JSONObject row = models.optJSONObject(i);
+            if (row != null && (model.equals(row.optString("model")) || model.equals(row.optString("id")))) return row.optString("defaultReasoningEffort");
+        }
+        return "";
+    }
+    /**
+     * How Codex keeps a conversation. Every step reads the whole conversation again, which counts against the plan, so it is
+     * summarized earlier than Codex would by itself. Whoever opens a conversation first decides: every start and resume needs this.
+     */
+    JSONObject codexConfig(boolean teamTools) {
+        JSONObject config = obj();
+        if (!configured(new File(processHome, "config.toml"), "model_auto_compact_token_limit\\b")) put(config, "model_auto_compact_token_limit", CODEX_MEMORY);
+        // Helpers that Codex starts by itself would work past the team, and nobody could keep them out of a teammate's files.
+        if (teamTools) for (String off : List.of("features.multi_agent", "features.multi_agent_v2", "agents.enabled")) put(config, off, false);
+        return config;
+    }
     /** Catalog-driven Fast selection. Do not infer support from a model id or display name. */
     String fastServiceTier(String model) throws IOException {
         JSONObject selected = null;
@@ -928,7 +949,8 @@ public final class Engine {
         documents.requireWorkspaceAvailable();
         JSONObject limits = Turns.codexLimits(chats.access(active), false);
         call("thread/resume", obj("threadId", remoteId, "excludeTurns", true, "cwd", projectDirectory().getAbsolutePath(),
-            "sandbox", limits.opt("sandbox"), "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "developerInstructions", workspaceInstructions(resolvedModel(active.optString("model")))));
+            "sandbox", limits.opt("sandbox"), "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "developerInstructions", workspaceInstructions(resolvedModel(active.optString("model"))),
+            "config", codexConfig(active.optBoolean("codexTeamTools") || members(active).size() > 1)));
         serverThreadId = remoteId;
         restoreImageHistory(active);
     }
@@ -1410,8 +1432,9 @@ public final class Engine {
         stopServiceIfIdle();
     }
     /** Whether a config still declares the retired Pro MCP server (table or dotted keys). */
-    static boolean retiredProBridgeConfigured(File config) {
-        try { return config.isFile() && java.util.regex.Pattern.compile("(?m)^\\s*\\[?\\s*mcp_servers\\.\"?mobile_codex_pro\\b").matcher(dev.mobilecodex.app.core.Utf8Files.read(config.toPath())).find(); }
+    static boolean retiredProBridgeConfigured(File config) { return configured(config, "\\[?\\s*mcp_servers\\.\"?mobile_codex_pro\\b"); }
+    private static boolean configured(File config, String line) {
+        try { return config.isFile() && java.util.regex.Pattern.compile("(?m)^\\s*" + line).matcher(dev.mobilecodex.app.core.Utf8Files.read(config.toPath())).find(); }
         catch (Exception e) { return false; }
     }
     File projectDirectory() { File dir = documents.directDirectory(); return dir == null ? workDir : dir; }

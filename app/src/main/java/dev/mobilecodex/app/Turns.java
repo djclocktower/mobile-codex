@@ -204,7 +204,9 @@ final class Turns {
             JSONObject params = obj("threadId", chat.optString("codexThreadId"), "input", input, "cwd", engine.projectDirectory().getAbsolutePath(),
                 "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "sandboxPolicy", limits.opt("sandboxPolicy"));
             if (!model.isEmpty()) put(params, "model", model);
-            if (!choice.optString("effort").isEmpty()) put(params, "effort", choice.optString("effort"));
+            // Always said: Codex would otherwise stay at the effort of the turn before, also after a change to a smaller model.
+            String effort = choice.optString("effort").isEmpty() ? engine.defaultEffort(model) : choice.optString("effort");
+            if (!effort.isEmpty()) put(params, "effort", effort);
             if (choice.optBoolean("fast")) try { put(params, "serviceTierForTurn", engine.fastServiceTier(model)); } catch (IOException onlyNormalSpeed) { /* Not every model has a fast mode. */ }
             return engine.call("turn/start", params).optJSONObject("turn");
         });
@@ -240,11 +242,8 @@ final class Turns {
         if (open.contains(remote)) return true;
         boolean teamTools = team || engine.members(chat).size() > 1;
         JSONObject params = engine.threadStartParams(model);
-        if (teamTools) {
-            for (JSONArray more = ToolCatalog.team(); more.length() > 0;) params.getJSONArray("dynamicTools").put(more.remove(0));
-            // Helpers that Codex starts by itself would work past the team, and nobody could keep them out of a teammate's files.
-            put(params, "config", obj("features.multi_agent", false, "features.multi_agent_v2", false, "agents.enabled", false));
-        }
+        put(params, "config", engine.codexConfig(teamTools));
+        if (teamTools) for (JSONArray more = ToolCatalog.team(); more.length() > 0;) params.getJSONArray("dynamicTools").put(more.remove(0));
         put(params, "sandbox", limits.opt("sandbox")); put(params, "approvalPolicy", limits.opt("approvalPolicy")); put(params, "approvalsReviewer", "user");
         if (!remote.isEmpty()) try {
             JSONObject resumed = copy(params); resumed.remove("dynamicTools"); resumed.remove("model");

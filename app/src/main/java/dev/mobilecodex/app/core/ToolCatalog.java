@@ -46,9 +46,10 @@ public final class ToolCatalog {
             "brief", text("Everything the owner needs: the goal, the files and functions involved, names and formats agreed with other tasks, and how to check it works. The owner sees only this and the user's request.", 6000),
             "owner", text("Member id (claude, codex or gemini), or any: whoever is free first", 40),
             "after", obj("type", "array", "maxItems", 8, "items", text("Title or id of a task", 120), "description", "Tasks that must be done first. Leave out whenever the task can start now."),
-            "files", obj("type", "array", "maxItems", 40, "items", text("Relative path", 1000), "description", "Files this task will create or change. Tasks that share a file run one after the other.")));
+            "files", obj("type", "array", "maxItems", 40, "items", text("Relative path", 1000), "description", "Files this task will create or change. Tasks that share a file run one after the other."),
+            "check", flag("Whether a teammate checks the result, true if left out. false only for a small change that is easy to see is right, such as texts or styles.")));
         JSONArray out = new JSONArray();
-        out.put(tool("team_assign", "Team lead only. Split the user's request into tasks for the team. Tasks start at once and run at the same time; every task that changes files is then checked by a teammate. Call it once with all tasks. A failed task can be assigned again under the same title.",
+        out.put(tool("team_assign", "Team lead only. Split the user's request into tasks for the team. Tasks start at once and run at the same time; every task that changes files is then checked by a teammate, unless its check is false. Call it once with all tasks. A failed task can be assigned again under the same title.",
             obj("tasks", obj("type", "array", "minItems", 1, "maxItems", 8, "items", task, "description", "1 to 8 tasks")), "tasks"));
         out.put(tool("team_board", "See the team's tasks and their state, recent notes, and who is changing which file.", obj()));
         out.put(tool("team_note", "Send a short note to a teammate who is working right now, for example an agreed name or format, or a question. It arrives with the teammate's next step. The answer to a question arrives with one of your next tool results; keep working meanwhile.",

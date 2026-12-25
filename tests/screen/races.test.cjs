@@ -14,6 +14,12 @@ screen('a chat works on while another one is read, and says when it is done', {s
   assert.equal(await page.locator('.timeline').innerText(), shown); assert.equal(await page.locator('.composer .stop-square').count(), 0);
   await row.locator('.chat-link').click(); await page.getByRole('heading', {name: 'Forecast timeout'}).waitFor(); assert.deepEqual(await called('chat.open', 2), {id: 'th1'});
 });
+screen('the first message of a chat is answered after its field made way for the chat', {scene: 'solo'}, async ({page, engine, field}) => {
+  const thread = await page.evaluate(() => window.__mock.state.thread); await engine('state.thread = null');
+  await page.locator('.timeline').waitFor({state: 'detached'}); await hold(page, 'chat.send'); await field.fill('First'); await field.press('Enter'); await page.waitForFunction(() => window.release);
+  await engine('state.thread = arg', thread); await page.locator('.timeline').waitFor();
+  await page.evaluate(() => { document.activeElement?.blur(); window.release(); }); await page.waitForTimeout(150);
+});
 screen('sending is quick to leave: the other chat keeps its text, and a failure goes back where it came from', {scene: 'solo'}, async ({page, field, calls}) => {
   await chat(page, 'Why is the build slow?').click(); await page.getByPlaceholder('Reply to Gemini').fill('Written for later');
   await chat(page, 'Forecast timeout').click(); await page.getByPlaceholder('Reply to Claude').fill('First'); await hold(page, 'chat.send');

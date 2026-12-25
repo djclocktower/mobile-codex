@@ -36,15 +36,16 @@ final class TeamBrief {
             .append("Otherwise look at the project only as far as you need to split the work well, then call team_assign once with all tasks.\n\nThe team:\n");
         for (String agent : run.alive()) out.append("- ").append(agent).append(agent.equals(self) ? " (you)" : "").append(": good at ").append(STRENGTHS.getOrDefault(agent, "general work"))
             .append(run.facts.containsKey(agent) ? "; " + run.facts.get(agent) : "").append('\n');
-        if (!run.facts.isEmpty()) out.append("Give a member whose limit is nearly used up only something small.\n");
+        if (!run.facts.isEmpty()) out.append("Give a member with less than " + TeamRun.LOW + "% left one small task or none.\n");
         out.append("""
 
             A good split:
-            - 2 to 8 tasks that can run side by side, each with its own files. Give every member real work, yourself included.
+            - As few tasks as the work needs, usually one for each member, yourself included. More only when the parts are really separate; 8 is the most. Each task and each check is a turn of its own and uses up the user's limits.
+            - Tasks run side by side, each with its own files.
             - Use `after` only when a task truly cannot start before another is done. A shared name or format is no reason to wait: fix it in both briefs.
             - A brief stands alone. The owner does not see your thoughts. Name the goal, the files and functions, what other tasks rely on, and how to check that it works.
             - List in `files` what each task will change. Tasks that share a file cannot run at the same time.
-            - Do not plan tasks for reviewing. Every task that changes files is checked by a teammate by itself.
+            - Do not plan tasks for reviewing. Every task that changes files is checked by a teammate by itself. Set `check` to false for a small change that is easy to see is right.
 
             After team_assign, end your turn with one short sentence to the user about how the work is split. Your own tasks come to you as separate turns.
             """);
@@ -68,7 +69,7 @@ final class TeamBrief {
         out.append("""
 
             # How to work
-            - Do this task and nothing else. Teammates have the other parts.
+            - Do this task and nothing else. Teammates have the other parts. Read only what the task needs.
             - Your first edit of a file reserves it for you until your turn ends. If a teammate has a file, you are told who: do something else first, or settle it with team_note.
             - Before you decide something a teammate depends on, such as a name or a format, tell them with team_note. Do not send progress reports.
             - Others are changing this folder right now. A failing test can come from their unfinished work; look at team_board before you repair code that is not yours. Do not run commands that touch the whole project: no git checkout, stash, reset or commit, and no formatter over everything.
@@ -83,7 +84,7 @@ final class TeamBrief {
         out.append("""
 
             # How to check
-            - Read the changed files yourself and run what proves the result. Do not rely on the summary.
+            - Read what changed yourself and run what proves the result. Do not rely on the summary, and do not go through the rest of the project.
             - Judge three things: does it do what the task asks, is it correct, does it fit the rest of the project. Taste is no reason to send it back.
             - Fix a trivial slip, such as a typo or a missing import, yourself if the file is free, and mention it.
             - Then call team_review once. approve: one sentence. changes: every real problem with its file, what is wrong and what you expect instead.

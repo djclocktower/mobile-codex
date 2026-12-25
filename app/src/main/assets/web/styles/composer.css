@@ -104,6 +104,7 @@
 .tune-line:has(> .switch) { grid-template-columns: minmax(0, 1fr) auto; }
 .tune-line small { display: block; color: var(--text-2); font-size: var(--t-xs); }
 .tune-line .segmented { display: flex; flex-wrap: wrap; } .tune-line .segmented button { flex: 1 0 auto; padding: 0 .4375rem; }
+.tune-hint { margin: 0; color: var(--text-2); font-size: var(--t-xs); }
 .tune-select { position: relative; display: block; } .tune-select select { appearance: none; padding-inline-end: 2rem; min-height: var(--control-sm); font-size: var(--t-sm); text-overflow: ellipsis; } .tune-select .icon { position: absolute; right: .625rem; top: 50%; translate: 0 -50%; color: var(--text-2); pointer-events: none; }
 .who-lead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); margin-top: var(--s1); padding: var(--s3) var(--s2) var(--s1); border-top: 1px solid var(--line); font-size: var(--t-sm); font-weight: 550; }
 .lead-pick { display: flex; flex-wrap: wrap; gap: .125rem; margin-inline: auto calc(-1 * var(--s1)); }

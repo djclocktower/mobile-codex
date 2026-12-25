@@ -110,6 +110,19 @@ public class ChatEngineTest {
     private String read(String path) throws Exception { return new String(Files.readAllBytes(new File(project, path).toPath()), StandardCharsets.UTF_8); }
     private String saved() throws Exception { return SavedChats.read(context).toString(); }
 
+    /** Codex takes these from whoever opens a conversation first, which is not always a turn. */
+    @Test public void aTeamsCodexChatKeepsItsSettingsHoweverItIsOpened() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex", "claude"), "lead", "codex"));
+        send("Hello", "threadId", "", "to", array("codex")); until(() -> count("turn/start") == 1);
+        JSONObject began = last("thread/start").getJSONObject("config");
+        assertEquals(120_000, began.getInt("model_auto_compact_token_limit")); assertFalse(began.getBoolean("features.multi_agent"));
+        call("resumeRemote", new Class<?>[0]);
+        assertEquals(began.toString(), last("thread/resume").getJSONObject("config").toString());
+        File config = new File(engine.processHomeForTest(), "config.toml"); config.getParentFile().mkdirs();
+        Files.write(config.toPath(), "model_auto_compact_token_limit = 200000\n".getBytes(StandardCharsets.UTF_8));
+        try { assertFalse("the user's own setting counts", engine.codexConfig(false).has("model_auto_compact_token_limit")); } finally { config.delete(); }
+    }
+
     // ---- One agent, no Codex
 
     @Test public void aChatWithOnlyClaudeStreamsItsAnswerAndSurvivesARestart() throws Exception {

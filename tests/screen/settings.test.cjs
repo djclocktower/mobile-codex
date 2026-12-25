@@ -21,6 +21,13 @@ check('a missing Gemini 4 Neon is explained, and another Google account is one p
   await page.getByRole('button', {name: 'Agents and usage'}).click(); await page.getByText('Gemini 4 Neon is missing').waitFor();
   await button('Use another account').click(); await button('Continue').click(); assert.deepEqual(await called('connect.signOut'), {agent: 'gemini'}); assert.deepEqual(await called('connect.start'), {agent: 'gemini'});
 });
+check('a model works at its own effort until one is chosen', {before: () => addEventListener('DOMContentLoaded', () => { window.__mock.state.agents.codex.effort = ''; })}, async ({page, called, button}) => {
+  await page.getByRole('button', {name: 'Agents and usage'}).click();
+  await button('Codex effort: Low').waitFor(); await page.getByText('Our most capable and intuitive model.').waitFor();
+  await button('Codex model: GPT Codex').click(); await page.getByRole('menuitemradio', {name: 'GPT Codex mini'}).click();
+  assert.deepEqual(await called('agent.set'), {agent: 'codex', model: 'gpt-codex-mini', effort: '', fast: false});
+  await button('Codex effort: Low').waitFor(); await page.getByText('Fast and affordable model for easier tasks.').waitFor();
+});
 check('nothing is said about Neon where Google offers it', {before: () => addEventListener('DOMContentLoaded', () => { window.__mock.state.agents.gemini.models.push({id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', efforts: []}); })}, async ({page, button}) => {
   await page.getByRole('button', {name: 'Agents and usage'}).click(); await button(/^Gemini model/).click(); await page.getByRole('menuitemradio', {name: 'Gemini 4 Neon (High)'}).waitFor(); assert.equal(await page.getByText('Neon is missing').count(), 0);
 });

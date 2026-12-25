@@ -400,7 +400,8 @@ public class EngineOfflineSessionTest {
     @Test public void exactRequestedModelIsVisibleInThreadInstructionsAndUpdatesOnChange() throws Exception {
         Engine engine = new Engine(context); loggedIn(engine);
         java.lang.reflect.Field models = Engine.class.getDeclaredField("models"); models.setAccessible(true);
-        models.set(engine, array(obj("model", "gpt-5.6-sol", "isDefault", true), obj("model", "gpt-6-astra")));
+        JSONArray efforts = array(obj("reasoningEffort", "low"), obj("reasoningEffort", "high"));
+        models.set(engine, array(obj("model", "gpt-5.6-sol", "isDefault", true, "defaultReasoningEffort", "low", "supportedReasoningEfforts", efforts), obj("model", "gpt-6-astra", "defaultReasoningEffort", "medium")));
         List<JSONObject> calls = Collections.synchronizedList(new ArrayList<>());
         engine.setTestTransport((method, params) -> {
             calls.add(obj("method", method, "params", new JSONObject(params.toString())));
@@ -409,13 +410,17 @@ public class EngineOfflineSessionTest {
             if (method.equals("turn/start")) return obj("turn", obj("id", "turn-" + calls.size()));
             throw new AssertionError(method);
         });
-        handle(engine, "agent.set", obj("agent", "codex", "model", "gpt-5.6-sol")); ask(engine, calls, obj("text", "which model"));
+        handle(engine, "agent.set", obj("agent", "codex", "model", "gpt-5.6-sol", "effort", "high"));
+        assertEquals("high", ask(engine, calls, obj("text", "which model")).getString("effort"));
         JSONObject started = calls.stream().filter(c -> c.optString("method").equals("thread/start")).findFirst().orElseThrow().getJSONObject("params");
         assertEquals("gpt-5.6-sol", started.getString("model"));
         assertTrue(started.getString("developerInstructions").contains("exact model requested for this thread is gpt-5.6-sol"));
         handle(engine, "chat.stop", obj("threadId", handle(engine, "state", obj()).getString("threadId")));
         handle(engine, "agent.set", obj("agent", "codex", "model", "gpt-6-astra"));
-        assertEquals("gpt-6-astra", ask(engine, calls, obj("text", "switch model")).getString("model"));
+        JSONObject switched = ask(engine, calls, obj("text", "switch model"));
+        assertEquals("gpt-6-astra", switched.getString("model"));
+        assertEquals("Codex would stay at high if nothing were said", "medium", switched.getString("effort"));
+        assertEquals("a long chat is summarized before every step gets expensive", 120_000, started.getJSONObject("config").getInt("model_auto_compact_token_limit"));
         engine.io.shutdownNow();
     }
     private java.util.Set<String> types(JSONArray input) throws Exception {

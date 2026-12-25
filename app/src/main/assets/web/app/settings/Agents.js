@@ -3,7 +3,7 @@ import {html, useEffect, useState} from '../../vendor/preact.js';
 import {AGENTS, NAMES, act, connected, toast, useStore} from '../store.js';
 import {Button, IconButton, Menu, MenuItem, Switch, ask, useNow} from '../ui.js';
 import {Icon} from '../icons.js';
-import {effortName, modelOf, pickModel, tune} from '../agents.js';
+import {effortName, effortOf, modelOf, pickModel, tune} from '../agents.js';
 import {cls, plural, resets} from '../format.js';
 import {Agent} from '../connect/Agent.js';
 import {Row, Section, Select} from './parts.js';
@@ -50,9 +50,9 @@ function Connected({id}) {
   const agent = useStore(s => s.engine.agents[id]), now = useNow(true, 60e3), model = modelOf(agent), efforts = model?.efforts || [];
   return html`<div class="agent-body set-agent">
     ${id === 'codex' && html`<${Accounts} accounts=${agent.accounts || []}/>`}
-    ${agent.models?.length > 0 && html`<${Row} label="Model"><${Select} label=${NAMES[id] + ' model'} value=${model?.id} options=${agent.models.map(m => ({value: m.id, label: m.label}))} onChange=${value => pickModel(agent, value)}/><//>`}
+    ${agent.models?.length > 0 && html`<${Row} label="Model" hint=${model?.hint}><${Select} label=${NAMES[id] + ' model'} value=${model?.id} options=${agent.models.map(m => ({value: m.id, label: m.label}))} onChange=${value => pickModel(agent, value)}/><//>`}
     ${id === 'gemini' && html`<${NoNeon} agent=${agent}/>`}
-    ${efforts.length > 0 && html`<${Row} label="Effort" hint="Higher thinks longer and uses more of your plan."><${Select} label=${NAMES[id] + ' effort'} value=${agent.effort} options=${efforts.map(e => ({value: e, label: effortName(e)}))} onChange=${effort => tune(agent, {effort})}/><//>`}
+    ${efforts.length > 0 && html`<${Row} label="Effort" hint="Higher thinks longer and uses more of your plan."><${Select} label=${NAMES[id] + ' effort'} value=${effortOf(agent)} options=${efforts.map(e => ({value: e, label: effortName(e)}))} onChange=${effort => tune(agent, {effort})}/><//>`}
     ${model?.fast && html`<${Row} label="Fast mode" hint="Quicker answers, uses more of your plan."><${Switch} label=${NAMES[id] + ' fast mode'} checked=${agent.fast} onChange=${fast => tune(agent, {fast})}/><//>`}
     <${Usage} usage=${agent.usage} now=${now}/>${id === 'codex' && html`<${Credits} key=${agent.account}/>`}
   </div>`;

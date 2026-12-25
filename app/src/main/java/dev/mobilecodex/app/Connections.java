@@ -569,7 +569,8 @@ final class Connections {
             String id = row.optString("model", row.optString("id"));
             JSONArray efforts = new JSONArray(), supported = row.optJSONArray("supportedReasoningEfforts");
             for (int j = 0; supported != null && j < supported.length(); j++) efforts.put(supported.optJSONObject(j).optString("reasoningEffort"));
-            out.put(obj("id", id, "label", row.optString("displayName", id), "efforts", efforts, "default", row.optBoolean("isDefault"), "fast", row.optBoolean("fast")));
+            out.put(obj("id", id, "label", row.optString("displayName", id), "efforts", efforts, "default", row.optBoolean("isDefault"), "fast", row.optBoolean("fast"),
+                "defaultEffort", text(row, "defaultReasoningEffort"), "hint", text(row, "description")));
         }
         return out;
     }

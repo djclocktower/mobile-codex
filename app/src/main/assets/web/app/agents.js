@@ -8,8 +8,10 @@ export const modelOf = agent => agent.models?.find(m => m.id === agent.model) ||
 export const tightest = agent => (agent?.usage || []).reduce((low, row) => !low || row.remaining < low.remaining ? row : low, null);
 /** Always sends the full choice, so the engine never has to guess the rest. */
 export const tune = (agent, patch) => act('agent.set', {agent: agent.id, model: modelOf(agent)?.id, effort: agent.effort, fast: !!agent.fast, ...patch});
-/** Another model keeps the effort and the speed where it has them. */
+/** What it works with: the chosen effort, or the one its model has by itself. */
+export const effortOf = agent => agent.effort || modelOf(agent)?.defaultEffort || '';
+/** Another model keeps the chosen effort and speed where it has them. Without a choice the model's own effort counts. */
 export function pickModel(agent, id) {
   const next = agent.models.find(m => m.id === id), known = next.efforts || [];
-  return tune(agent, {model: id, effort: known.includes(agent.effort) ? agent.effort : known.includes('medium') ? 'medium' : known[known.length - 1] || '', fast: !!agent.fast && !!next.fast});
+  return tune(agent, {model: id, effort: known.includes(agent.effort) ? agent.effort : next.defaultEffort ? '' : known.includes('medium') ? 'medium' : known[known.length - 1] || '', fast: !!agent.fast && !!next.fast});
 }
