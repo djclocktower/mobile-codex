@@ -61,6 +61,28 @@ export function useFocusTrap(ref, initial) {
   }, []);
 }
 
+/** Swipe something away with a finger, which it follows. `axis` 'x' | 'y', `way` 1 | -1. */
+export function useSwipe(ref, on, axis, way, close) {
+  const drag = useRef(null);
+  if (!on) return {};
+  const end = () => {
+    const at = drag.current, box = ref.current; drag.current = null; if (!at?.by) return;
+    box.style.transition = box.style.transform = '';
+    if (at.by * way > 64) close();
+  };
+  return {
+    onTouchStart: e => { drag.current = {x: e.touches[0].clientX, y: e.touches[0].clientY, by: 0, scrolls: axis === 'y' && ref.current.scrollTop > 0}; },
+    onTouchMove: e => {
+      const at = drag.current; if (!at || at.scrolls) return;
+      const dx = e.touches[0].clientX - at.x, dy = e.touches[0].clientY - at.y, along = axis === 'x' ? dx : dy, across = axis === 'x' ? dy : dx;
+      if (!at.by && (Math.abs(across) > Math.abs(along) || along * way < -6)) { at.scrolls = true; return; }
+      if (Math.abs(along) < 6 && !at.by) return;
+      at.by = way * Math.max(0, along * way); ref.current.style.transition = 'none'; ref.current.style.transform = `translate${axis.toUpperCase()}(${at.by}px)`;
+    },
+    onTouchEnd: end, onTouchCancel: end,
+  };
+}
+
 /** `full` keeps a tall height on phones. `foot` is a row of buttons. `onBack` puts a back button before the title. */
 export function Dialog({title, onClose, onBack, children, foot, width, full = false, class: extra = '', dismissable = true}) {
   const ref = useRef(), id = useId();
@@ -89,6 +111,7 @@ export function Popover({anchor, align = 'start', label, onClose, children, clas
   const ref = useRef();
   useLayer(true, onClose);
   useFocusTrap(ref, focus);
+  const swipe = useSwipe(ref, matchMedia('(max-width: 640px)').matches, 'y', 1, onClose);
   useLayoutEffect(() => {
     const place = () => {
       const box = ref.current, at = anchor.current?.getBoundingClientRect(); if (!box || !at) return;
@@ -109,7 +132,7 @@ export function Popover({anchor, align = 'start', label, onClose, children, clas
     items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? (now + 1) % items.length : (now <= 0 ? items.length : now) - 1].focus();
   };
   return createPortal(html`<div class="menu-scrim" onClick=${onClose} onContextMenu=${e => { e.preventDefault(); onClose(); }}/>
-    <div ref=${ref} class=${cls('menu', extra)} role=${role} aria-label=${label} tabindex="-1" onKeyDown=${move}>${children}</div>`, document.body);
+    <div ref=${ref} class=${cls('menu', extra)} role=${role} aria-label=${label} tabindex="-1" onKeyDown=${move} ...${swipe}>${children}</div>`, document.body);
 }
 /** `checked` draws a tick at the end; leave it out for a plain command. */
 export function MenuItem({icon, mark, hint, checked, danger, children, ...rest}) {

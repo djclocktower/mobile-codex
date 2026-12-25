@@ -80,27 +80,28 @@
   if (scene === 'solo') state.thread = thread(solo());
   if (scene === 'team' || scene === 'team-done') state.thread = thread([], {title: 'Weather alerts', members: ['claude', 'codex', 'gemini'], working: scene === 'team', ...team(scene === 'team-done')});
   if (scene === 'approval') { state.thread = thread([...solo(), user('Fix the geocoder too, then commit.'), running], {working: true}); state.approvals = [{id: 'ap1', threadId: 'th1', agent: 'claude', taskId: '', kind: 'command', title: 'Run a command', command: 'git commit -am "Add timeouts to weather requests"', detail: '', reason: 'Saves the change to your repository.', canAlways: true, questions: []}, {id: 'ap2', threadId: 'th1', agent: 'codex', taskId: '', kind: 'edit', title: 'Edit src/geocode.js', path: 'src/geocode.js', diff: diff.replaceAll('forecast', 'geocode'), detail: '', reason: '', canAlways: true, questions: []}]; }
-  if (scene === 'question') { state.thread = thread([user('Set up deployment.'), running], {working: true}); state.approvals = [{id: 'aq', threadId: 'th1', agent: 'codex', taskId: '', kind: 'question', title: 'Codex has a question', detail: '', canAlways: false, questions: [{id: 'q1', header: 'Host', question: 'Where should the site be deployed?', options: [{label: 'Cloudflare Pages', description: 'Free tier, already used by portfolio'}, {label: 'Vercel', description: 'Easiest previews'}, {label: 'My own server', description: 'Needs an SSH key'}], multiple: false, secret: false, other: true}]}]; }
+  if (scene === 'question') { state.thread = thread([user('Set up deployment.'), running], {working: true, members: ['claude', 'codex']}); state.approvals = [{id: 'aq', threadId: 'th1', agent: 'codex', taskId: '', kind: 'question', title: 'Codex has a question', detail: '', canAlways: false, questions: [{id: 'q1', header: 'Host', question: 'Where should the site be deployed?', options: [{label: 'Cloudflare Pages', description: 'Free tier, already used by portfolio'}, {label: 'Vercel', description: 'Easiest previews'}, {label: 'My own server', description: 'Needs an SSH key'}], multiple: false, secret: false, other: true}]}]; }
   if (scene === 'errors') state.thread = thread([user('Refactor the map layer.'), reply('codex', [step('command', 'npm run build', {state: 'failed', exitCode: 1, output: 'src/map.js:41\n    layer.addTo(\n                ^\nSyntaxError: missing ) after argument list\n'}), text('The build broke halfway.')], {status: 'error', error: 'Codex reached its weekly limit. It resets tomorrow at 9:00. Ask Claude or Gemini to continue.'}), user('Claude, take over please', {to: ['claude']}), reply('claude', [text('Picking it up from the failed build.')], {status: 'interrupted'})], {members: ['claude', 'codex']});
   if (scene === 'long') { const all = []; for (let i = 0; i < 60; i++) all.push(...solo()); state.thread = thread(all, {history: {hasMore: true, beforeId: all[0].id}}); }
 
   const send = (name, data) => window.mobileCodexEvent?.(name, JSON.parse(JSON.stringify(data)));
   const publish = () => send('state', state);
-  async function stream(message, words) {
+  async function stream(thread, message, words) {
     const part = {id: uid('p'), type: 'text', text: ''}; message.parts.push(part); publish();
-    for (const word of words.match(/\S+\s*/g) || []) { if (message.status !== 'streaming') return; part.text += word; message.text = part.text; send('message.delta', {threadId: state.thread.id, id: message.id, partId: part.id, delta: word}); await wait(28); }
+    for (const word of words.match(/\S+\s*/g) || []) { if (message.status !== 'streaming') return; part.text += word; message.text = part.text; send('message.delta', {threadId: thread.id, id: message.id, partId: part.id, delta: word}); await wait(28); }
   }
+  /** Works on in the background when another chat is opened. */
   async function answer(textIn, args) {
-    const who = args.to?.length ? args.to : state.thread.members, first = who[0] || 'claude';
-    state.thread.working = true; publish(); await wait(500);
-    const m = reply(first, [], {status: 'streaming', createdAt: Date.now(), endedAt: 0}); state.thread.messages.push(m);
-    await stream(m, 'Let me look at the project first.');
+    const here = state.thread, row = state.threads.find(t => t.id === here.id), who = args.to?.length ? args.to : here.members;
+    here.working = true; if (row) row.status = 'working'; publish(); await wait(500);
+    const m = reply(who[0] || 'claude', [], {status: 'streaming', createdAt: Date.now(), endedAt: 0}); here.messages.push(m);
+    await stream(here, m, 'Let me look at the project first.');
     const s = step('command', 'npm test', {state: 'running', at: Date.now(), ms: 0, output: ''}); m.parts.push(s); publish();
-    for (const line of ['ok 1 - parses\n', 'ok 2 - renders\n', '# pass 2\n']) { await wait(350); send('step.delta', {threadId: state.thread.id, id: m.id, partId: s.id, delta: line}); s.output += line; }
+    for (const line of ['ok 1 - parses\n', 'ok 2 - renders\n', '# pass 2\n']) { await wait(350); s.output += line; send('step.delta', {threadId: here.id, id: m.id, partId: s.id, delta: line}); }
     Object.assign(s, {state: 'done', ms: 1100, exitCode: 0}); publish();
-    await stream(m, 'Everything passes. You said: "' + textIn + '". This is the preview, so nothing was changed.');
+    await stream(here, m, 'Everything passes. You said: "' + textIn + '". This is the preview, so nothing was changed.');
     if (m.status === 'streaming') Object.assign(m, {status: 'complete', endedAt: Date.now()});
-    state.thread.working = false; publish();
+    here.working = false; if (row) row.status = state.thread === here ? 'idle' : 'unread'; publish();
   }
   /** `add`: another Codex account, while the one in use stays connected until the new one is. */
   async function connect(id, add) {
@@ -115,7 +116,7 @@
       Object.assign(a, ready[id], CLEAR, add && {account: 'new@example.com', accounts: [...before[id].accounts.map(x => ({...x, active: false})), {key: uid('k'), email: 'new@example.com', plan: 'Pro', active: true}]}); delete before[id]; if (!state.draft.members.includes(id)) state.draft.members.push(id); state.draft.lead ||= id; publish();
     } catch { /* cancelled */ }
   }
-  const CLEAR = {step: '', url: '', detail: '', progress: null, needsCode: false, code: ''}, before = {};
+  const CLEAR = {step: '', url: '', detail: '', progress: null, needsCode: false, code: ''}, before = {}, opened = {};
   const files = {'': [{name: 'src', path: 'src', type: 'directory'}, {name: 'test', path: 'test', type: 'directory'}, {name: 'package.json', path: 'package.json', type: 'file', size: 812}, {name: 'README.md', path: 'README.md', type: 'file', size: 2304}], src: [{name: 'alerts', path: 'src/alerts', type: 'directory'}, {name: 'forecast.js', path: 'src/forecast.js', type: 'file', size: 1290}, {name: 'errors.js', path: 'src/errors.js', type: 'file', size: 310}]};
   for (const row of Object.values(files).flat()) row.directory = row.type === 'directory';
   // One command at a time, like the engine. "ask" waits for an answer.
@@ -139,8 +140,8 @@
     state: () => state, 'connect.start': a => { connect(a.agent, a.add); }, 'connect.open': a => { if (a.manual) { state.agents[a.agent].needsCode = true; publish(); } }, 'connect.code': a => { state.agents[a.agent].code = a.code; }, 'connect.cancel': a => { Object.assign(state.agents[a.agent], CLEAR, before[a.agent] || {state: 'disconnected'}); delete before[a.agent]; publish(); },
     'connect.signOut': a => { state.agents[a.agent] = agent(a.agent, state.agents[a.agent].name); state.draft.members = state.draft.members.filter(m => m !== a.agent); publish(); }, 'connect.switch': a => { for (const row of state.agents.codex.accounts) row.active = row.key === a.key; publish(); },
     'agent.set': a => { Object.assign(state.agents[a.agent], Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'agent'))); publish(); },
-    'chat.new': a => { state.thread = null; if ('projectKey' in a) state.project = state.projects.find(p => p.key === a.projectKey) || null; publish(); },
-    'chat.open': a => { const row = state.threads.find(t => t.id === a.id); state.thread = a.id === 'th1' && scene.startsWith('team') ? thread([], {title: row.title, members: row.members, ...team(true)}) : thread(solo(), {id: a.id, title: row?.title, members: row?.members || ['claude'], projectKey: row?.projectKey}); if (row) row.status = 'idle'; publish(); },
+    'chat.new': a => { if (state.thread) opened[state.thread.id] = state.thread; state.thread = null; if ('projectKey' in a) state.project = state.projects.find(p => p.key === a.projectKey) || null; publish(); },
+    'chat.open': a => { const row = state.threads.find(t => t.id === a.id); if (state.thread) opened[state.thread.id] = state.thread; state.thread = opened[a.id] || (a.id === 'th1' && scene.startsWith('team') ? thread([], {title: row.title, members: row.members, ...team(true)}) : thread(solo(), {id: a.id, title: row?.title, members: row?.members || ['claude'], projectKey: row?.projectKey})); if (row?.status === 'unread') row.status = 'idle'; publish(); },
     'chat.setup': a => { Object.assign(target(), a); if (target().members.length && !target().members.includes(target().lead)) target().lead = target().members[0]; publish(); },
     'chat.send': a => { if (!state.thread) { state.thread = thread([], {id: uid('th'), title: a.text.slice(0, 48), members: [...state.draft.members], lead: state.draft.lead, access: state.draft.access}); state.threads.unshift({id: state.thread.id, title: state.thread.title, projectKey: state.project?.key || '', updatedAt: Date.now(), members: state.thread.members, status: 'working'}); }
       if (state.thread.working && !a.now) { state.thread.queued.push({id: uid('q'), text: a.text, to: a.to || []}); publish(); return; }

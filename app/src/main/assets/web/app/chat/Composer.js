@@ -1,12 +1,12 @@
 /* Where a message is written, for an open chat and for a new one. */
 import {html, useEffect, useMemo, useRef, useState} from '../../vendor/preact.js';
-import {act, AGENTS, connected, get, NAMES, setUi, setup, toast, useStore} from '../store.js';
+import {act, AGENTS, connected, NAMES, setUi, setup, toast, useStore} from '../store.js';
 import {call} from '../bridge.js';
 import {Icon, Mark} from '../icons.js';
 import {covered, IconButton} from '../ui.js';
 import {tightest} from '../agents.js';
 import {cls, list, resets} from '../format.js';
-import {draftKey, getDraft, setDraft, useDraft} from './drafts.js';
+import {draftKey, getDraft, openDraft, setDraft, useDraft} from './drafts.js';
 import {fileMention, insert, mentionBefore, mentionOf, recipients, Suggestions, tokens, trigger, useSuggestions, withAddress, withoutAddress} from './Mention.js';
 import {announce, Attachments, pasteFiles, pickFiles, useRecoveredFiles} from './Attachments.js';
 import {AccessPicker, TeamPicker} from './TeamPicker.js';
@@ -17,17 +17,16 @@ import {withKeys} from '../shell/Shortcuts.js';
 
 const NO_TASKS = [];
 let field = null;
-const here = () => { const {thread, project} = get().engine; return draftKey(thread, project); };
 const caretTo = at => requestAnimationFrame(() => { field?.focus({preventScroll: true}); field?.setSelectionRange(at, at); });
 /** Puts text in the composer that is on screen, for the user to finish and send. */
 export function compose(text) {
-  const key = here(), before = getDraft(key).text;
+  const key = openDraft(), before = getDraft(key).text;
   setDraft(key, {text}); caretTo(text.length);
   if (before.trim() && before !== text) toast('This replaced what you had written.', {action: {label: 'Undo', run: () => setDraft(key, {text: before})}});
 }
 /** Adds a file where the caret was. */
 export function mentionFile(path) {
-  const key = here(), {text} = getDraft(key), at = Math.min(text.length, field?.selectionEnd ?? text.length), before = text.slice(0, at);
+  const key = openDraft(), {text} = getDraft(key), at = Math.min(text.length, field?.selectionEnd ?? text.length), before = text.slice(0, at);
   const added = (!before || /\s$/.test(before) ? '' : ' ') + fileMention(path) + ' ';
   setDraft(key, {text: before + added + text.slice(at).replace(/^ /, '')}); caretTo(at + added.length);
 }
@@ -67,8 +66,8 @@ export function Composer() {
   }, [pc]);
 
   async function send(now = false) {
-    if (!ready) return;
     const before = getDraft(key);
+    if (!ready || !before.text.trim() && !before.files.length) return;   // a second press comes before the redraw
     setSent(key); setDraft(key, {text: '', files: []}); setDismissed(-1);
     try { await call('chat.send', {text: body, attachments: before.files.map(f => f.id), to, threadId, ...(now && working && {now: true})}); }
     catch (error) {

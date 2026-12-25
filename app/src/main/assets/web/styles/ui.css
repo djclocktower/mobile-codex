@@ -78,7 +78,7 @@ button.chip:hover { background: var(--hover); color: var(--text); } .chip[aria-e
 
 /* Menus: a popover beside its button; a sheet from the bottom edge on a phone. */
 .menu-scrim { position: fixed; inset: 0; z-index: 60; }
-.menu { position: fixed; z-index: 61; min-width: 13rem; max-width: min(22rem, calc(100vw - 1rem)); max-height: min(28rem, 70vh); overflow: auto; padding: .3125rem; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); animation: pop var(--fast) var(--ease); overscroll-behavior: contain; }
+.menu { position: fixed; z-index: 61; min-width: min(13rem, calc(100vw - 1rem)); max-width: min(22rem, calc(100vw - 1rem)); max-height: min(28rem, 70vh); overflow: auto; padding: .3125rem; border-radius: var(--r-lg); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); animation: pop var(--fast) var(--ease); overscroll-behavior: contain; }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(var(--pop, 4px)); } }
 .menu-item { display: flex; align-items: center; gap: .625rem; width: 100%; min-height: var(--row); padding: .375rem .625rem; border-radius: var(--r-md); color: var(--text); }
 .menu-item > .icon { color: var(--text-2); }
@@ -90,7 +90,7 @@ button.chip:hover { background: var(--hover); color: var(--text); } .chip[aria-e
 .menu-sep { height: 1px; margin: .3125rem .625rem; background: var(--line); }
 @media (max-width: 640px) {
   .menu-scrim { background: var(--scrim); animation: fade var(--fast); }
-  .menu { inset: auto 0 0 0 !important; max-width: none; max-height: 80vh; padding: var(--s2) var(--s2) calc(var(--s3) + var(--safe-b)); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: rise var(--med) var(--ease); }
+  .menu { inset: auto 0 0 0 !important; min-width: 0; max-width: none; max-height: 80vh; padding: var(--s2) var(--s2) calc(var(--s3) + var(--safe-b)); border-radius: var(--r-xl) var(--r-xl) 0 0; animation: rise var(--med) var(--ease); }
   .menu::before { content: ''; display: block; width: 2.25rem; height: .25rem; margin: .125rem auto .5rem; border-radius: 9px; background: var(--line-strong); }
   .menu-item { min-height: 3rem; font-size: var(--t-read); }
 }

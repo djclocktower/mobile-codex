@@ -2,7 +2,7 @@
 import {html, memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from '../../vendor/preact.js';
 import {AGENTS, NAMES, persist, saved, setUi, useStore} from '../store.js';
 import {tightest} from '../agents.js';
-import {Button, IconButton, Menu, MenuItem, MenuLabel, Popover, Spinner, useLayer, useNow} from '../ui.js';
+import {Button, IconButton, Menu, MenuItem, MenuLabel, Popover, Spinner, useLayer, useNow, useSwipe} from '../ui.js';
 import {Icon, Logo, Mark} from '../icons.js';
 import {ago, cls, resets} from '../format.js';
 import {useUpdates} from '../settings/updates.js';
@@ -114,28 +114,6 @@ function Resizer() {
     onPointerMove=${e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) set(e.clientX / rem()); }}/>`;
 }
 
-/** Swipe left to close. The drawer follows the finger. */
-function useSwipe(ref, on) {
-  const drag = useRef(null);
-  if (!on) return {};
-  const end = () => {
-    const at = drag.current, box = ref.current; drag.current = null; if (!at?.dx) return;
-    box.style.transition = box.style.transform = '';
-    if (at.dx < -64) setUi({sidebar: false});
-  };
-  return {
-    onTouchStart: e => { drag.current = {x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0}; },
-    onTouchMove: e => {
-      const at = drag.current; if (!at || at.scrolls) return;
-      const dx = e.touches[0].clientX - at.x, dy = e.touches[0].clientY - at.y;
-      if (!at.dx && Math.abs(dy) > Math.abs(dx)) { at.scrolls = true; return; }
-      if (Math.abs(dx) < 6 && !at.dx) return;
-      at.dx = Math.min(0, dx); ref.current.style.transition = 'none'; ref.current.style.transform = `translateX(${at.dx}px)`;
-    },
-    onTouchEnd: end, onTouchCancel: end,
-  };
-}
-
 /** "(2) Fix the build · Ensemble": how many chats wait for the user, in the window's title. */
 function useTitle() {
   const s = useStore(({engine}) => ({title: engine.thread?.title || '', waiting: engine.threads.filter(t => ATTENTION.includes(t.status) && (t.id !== engine.thread?.id || t.status === 'approval')).length}));
@@ -146,7 +124,7 @@ export function Sidebar({wide, open}) {
   const ref = useRef(), hidden = useStore(s => s.ui.sidebarHidden), shortcuts = useStore(s => s.ui.page?.name === 'shortcuts'), drawer = !wide;
   useTitle(); useShortcuts();
   useLayer(drawer && open, () => setUi({sidebar: false}));
-  const swipe = useSwipe(ref, drawer && open);
+  const swipe = useSwipe(ref, drawer && open, 'x', -1, () => setUi({sidebar: false}));
   useEffect(() => { if (!drawer || !open) return; const before = document.activeElement; ref.current.focus({preventScroll: true}); return () => { if (before?.isConnected && (document.activeElement === document.body || ref.current?.contains(document.activeElement))) before.focus({preventScroll: true}); }; }, [drawer, open]);
   return html`${shortcuts && html`<${Shortcuts}/>`}
     ${drawer && html`<div class=${cls('drawer-scrim', open && 'open')} onClick=${() => setUi({sidebar: false})}/>`}

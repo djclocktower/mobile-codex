@@ -238,7 +238,8 @@ web/
   vendor/     preact.js (preact + hooks + htm), marked.js, highlight.js
   fonts/
   styles/     tokens.css base.css + one file per area
-  app/        main.js store.js bridge.js ui.js icons.js format.js + one folder per area
+  app/        main.js store.js bridge.js ui.js icons.js format.js
+              agents.js work.js + one folder per area
 ```
 
 No inline styles or scripts (the page's CSP forbids them), no `innerHTML` with

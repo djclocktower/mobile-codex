@@ -153,7 +153,8 @@ export function boot() {
   on('viewport', data => setUi({keyboard: !!data.keyboardVisible}));
   start();
   applyTheme();
-  call('state').then(receive, error => toast(error.message, {tone: 'error'}));
+  const first = () => call('state').then(receive, error => toast(error.message || 'Ensemble could not start.', {tone: 'error', action: {label: 'Try again', run: first}, ms: 600e3}));
+  first();
 }
 
 /* Selections used in several places */
