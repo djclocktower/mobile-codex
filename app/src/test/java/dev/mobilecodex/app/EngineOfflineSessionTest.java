@@ -539,7 +539,6 @@ public class EngineOfflineSessionTest {
         try { handle(renamed, "chat.rename", obj("id", "s1", "title", "Changed")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
-            assertEquals("storage_failure", dev.mobilecodex.app.core.DiagnosticFailure.snapshot(expected.getCause(), new Object()).getString("errorCode"));
         }
         assertEquals("Original", session(handle(renamed, "state", new JSONObject()).getJSONArray("threads"), "s1").getString("title"));
         assertEquals("s1", handle(renamed, "state", new JSONObject()).getString("threadId"));
@@ -550,7 +549,6 @@ public class EngineOfflineSessionTest {
         try { handle(deleted, "chat.delete", obj("id", "s1")); fail("expected durable write failure"); }
         catch (ExecutionException expected) {
             assertTrue(expected.getCause().getMessage().contains("save"));
-            assertEquals("storage_failure", dev.mobilecodex.app.core.DiagnosticFailure.snapshot(expected.getCause(), new Object()).getString("errorCode"));
         }
         JSONObject state = handle(deleted, "state", new JSONObject());
         assertNotNull(session(state.getJSONArray("threads"), "s1"));

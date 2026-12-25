@@ -261,18 +261,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
         super.onConfigurationChanged(configuration); applyTheme(theme);
     }
     @Override public void event(String name, JSONObject data) {
-        if ("diagnostics.available".equals(name) || "diagnostics.cleared".equals(name)) {
-            try {
-                ErrorReports reports = ((MobileCodexApp) getApplication()).reports();
-                boolean previewInvalidated = false;
-                if ("diagnostics.available".equals(name)) reports.capture(data);
-                else previewInvalidated = reports.clear(data.optString("operation"), data.optString("_scope"));
-                JSONObject status = reports.status();
-                if (previewInvalidated) status.put("previewInvalidated", true);
-                event("reports.available", status);
-            } catch (Exception ignored) { } // Reporting must not replace the original operation.
-            return;
-        }
         runOnUiThread(() -> {
             if (isDestroyed()) return;
             if ("state".equals(name)) getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).commit();
@@ -465,25 +453,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 requestId = id;
                 JSONObject args = message.optJSONObject("args"); if (args == null) args = new JSONObject();
                 JSONObject parameters = args;
-                if (action.startsWith("reports.")) {
-                    ErrorReports reports = ((MobileCodexApp) getApplication()).reports();
-                    switch (action) {
-                        case "reports.invalidLoginResponse" -> {
-                            reports.invalidLoginResponse();
-                            event("reports.available", reports.status());
-                            respond(id, obj("ok", true), null);
-                        }
-                        case "reports.status" -> respond(id, reports.status(), null);
-                        case "reports.preview" -> respond(id, reports.preview(), null);
-                        case "reports.send" -> reports.send(parameters.optString("reportId"), parameters.optBoolean("consent"), value -> {
-                            event("reports.available", reports.status());
-                            respond(id, value, null);
-                        });
-                        case "reports.cancel" -> respond(id, reports.cancel(), null);
-                        default -> respond(id, obj("status", "failed"), null);
-                    }
-                    return;
-                }
                 if (action.equals("attachments.recover")) {
                     String saved = getSharedPreferences("attachment-result", 0).getString("pending", "");
                     respond(id, saved.isEmpty() ? obj("attachments", new org.json.JSONArray()) : new JSONObject(saved), null); return;

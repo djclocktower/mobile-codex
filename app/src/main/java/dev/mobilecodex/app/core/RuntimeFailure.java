@@ -10,21 +10,12 @@ public final class RuntimeFailure {
     public static final int MAX_TAIL_BYTES = 1024;
 
     public static String classify(String stderrTail) {
-        return switch (category(stderrTail)) {
-            case "native_link" -> t("Native dependency error");
-            case "panic" -> t("Internal runtime error");
-            case "memory" -> t("Out of memory");
-            case "config" -> t("Configuration format error");
-            default -> "";
-        };
-    }
-    public static String category(String stderrTail) {
         String value = stderrTail == null ? "" : stderrTail.toLowerCase(Locale.ROOT);
-        if (value.contains("cannot link executable") || value.contains("cannot locate symbol")) return "native_link";
-        if (value.contains("panicked at") || value.contains("thread 'main' panicked")) return "panic";
-        if (value.contains("out of memory") || value.contains("outofmemory") || value.contains("memory allocation")) return "memory";
-        if (value.contains("config parse") || value.contains("failed to parse config") || value.contains("toml parse")) return "config";
-        return "none";
+        if (value.contains("cannot link executable") || value.contains("cannot locate symbol")) return t("Native dependency error");
+        if (value.contains("panicked at") || value.contains("thread 'main' panicked")) return t("Internal runtime error");
+        if (value.contains("out of memory") || value.contains("outofmemory") || value.contains("memory allocation")) return t("Out of memory");
+        if (value.contains("config parse") || value.contains("failed to parse config") || value.contains("toml parse")) return t("Configuration format error");
+        return "";
     }
 
     /** Bounded, in-memory-only stderr tail. It is classified but never logged, persisted, or exposed. */
@@ -41,7 +32,6 @@ public final class RuntimeFailure {
             value = next;
         }
         public synchronized String diagnosis() { return classify(new String(value, StandardCharsets.UTF_8)); }
-        public synchronized String category() { return RuntimeFailure.category(new String(value, StandardCharsets.UTF_8)); }
         int bufferedBytesForTest() { return value.length; }
     }
 }

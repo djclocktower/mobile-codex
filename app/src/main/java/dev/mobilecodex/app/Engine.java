@@ -23,31 +23,6 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Owns one local app-server process, outside Activity/WebView lifecycle. */
 public final class Engine {
-    // Only used on the engine queue; each action/notification gets a fresh identity.
-    private Object diagnosticOperation = new Object();
-    private void publishDiagnostic(JSONObject value, String action) {
-        publishDiagnostic(value, action, threadId);
-    }
-    private void publishDiagnostic(JSONObject value, String action, String scope) {
-        try {
-            JSONObject diagnostic = ErrorReports.withOperation(value, action);
-            // Native correlation only; ErrorReports never includes this in a report.
-            if ("chat".equals(diagnostic.optString("operation"))) diagnostic.put("_scope", scope);
-            event("diagnostics.available", diagnostic);
-        } catch (Exception ignored) { /* Diagnostic handling must preserve the original failure. */ }
-    }
-    private void error(String action, JSONObject data) {
-        error(action, data, null);
-    }
-    private void error(String action, JSONObject data, Throwable failure) {
-        JSONObject diagnostic = DiagnosticFailure.snapshot(failure, diagnosticOperation);
-        if (failure == null) {
-            String code = action.equals("auth.login") ? "login_failed" : action.equals("sessions.save") ? "storage_failure" : "operation_failed";
-            diagnostic = obj("errorCode", code, "stage", "unknown", "homeKind", "unknown");
-        }
-        publishDiagnostic(diagnostic, action, data.has("threadId") ? data.optString("threadId") : threadId);
-        event("error", data);
-    }
     public interface Ui {
         void event(String name, JSONObject data);
     }
@@ -103,9 +78,8 @@ public final class Engine {
     private String authState = "unknown", authError = "";
     private long lastAccountCheckElapsed = -1, lastAgentCheckElapsed = -1;
     private boolean autoRestorePaused, loginInProgress;
-    // Only match elapsed time to its own sign-in request. The protocol ID never enters a diagnostic.
-    private record PendingLogin(String id, long began) {}
-    private PendingLogin pendingLogin;
+    /** The sign-in that Codex is waiting for, by its protocol id. */
+    private String pendingLogin = "";
     private JSONObject rateLimits = new JSONObject();
     private long codexQuotaObservedAt;
     /** Do not publish a staged target until account/rate-limit validation passes. */
@@ -365,12 +339,12 @@ public final class Engine {
     void persist() {
         persisting = false; turns.flush();
         try { persistSessions(sessions); }
-        catch (IOException e) { error("sessions.save", obj("message", t("Could not save conversation history."))); }
+        catch (IOException e) { event("error", obj("message", t("Could not save conversation history."))); }
     }
     /** Writes an already-staged session state. Mutating RPCs use this directly so they cannot report a durable success on I/O failure. */
     private void persistSessions(JSONArray value) throws IOException {
         try { sessionStore.save(value); }
-        catch (IOException e) { throw new DiagnosticFailure.StorageFailure(t(sessionStore.recoveryRequired()
+        catch (IOException e) { throw new IOException(t(sessionStore.recoveryRequired()
             ? "Chat history could not be loaded. The original is preserved. Restore it before continuing."
             : "Could not save conversation history."), e); }
     }
@@ -759,11 +733,9 @@ public final class Engine {
         // Installation cancellation must not queue behind a long Codex RPC.
         if (action.equals("linux.cancel")) { linux.cancel(); reply.complete(linux.status(), null); return; }
         io.execute(() -> {
-            Object previousOperation = diagnosticOperation;
-            diagnosticOperation = new Object();
             try {
                 if (sessionStore.recoveryRequired() && action.startsWith("chat.") && !action.equals("chat.stop"))
-                    throw new DiagnosticFailure.StorageFailure(t("Chat history cannot be saved until recovery. The original is preserved."), null);
+                    throw new IOException(t("Chat history cannot be saved until recovery. The original is preserved."));
                 if (Set.of("changes.restore", "recovery.restore").contains(action) && !roomLeases.isEmpty())
                     throw new IOException(t("Stop the agents' work before you change files."));
                 if (chats.handle(action, args, reply)) return;
@@ -786,7 +758,7 @@ public final class Engine {
                     case "delegation.status" -> reply.complete(delegationView(), null);
                     case "delegation.disable" -> { revokeDelegation("operator_disabled"); publish(); reply.complete(delegationView(), null); }
                     case "delegation.scan" -> { scanDelegation(); reply.complete(delegationView(), null); }
-                    case "runtime.start" -> { autoRestorePaused = false; start(); event("diagnostics.cleared", obj("operation", "start")); reply.complete(snapshot(), null); }
+                    case "runtime.start" -> { autoRestorePaused = false; start(); reply.complete(snapshot(), null); }
                     case "auth.refresh" -> { refreshAccount(); reply.complete(snapshot(), null); }
                     case "models.refresh" -> {
                         start();
@@ -971,10 +943,7 @@ public final class Engine {
                     default -> throw new IOException(t("Unsupported request: ") + action);
                 }
             } catch (Throwable e) {
-                publishDiagnostic(DiagnosticFailure.snapshot(e, diagnosticOperation), action);
                 reply.complete(null, unwrap(e));
-            } finally {
-                diagnosticOperation = previousOperation;
             }
         });
     }
@@ -1038,8 +1007,8 @@ public final class Engine {
         }
     }
     private void ensureEngineIdle() throws IOException {
-        if (!roomLeases.isEmpty()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
-        if (!turns.idle() || hasRunningTurns()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
+        if (!roomLeases.isEmpty()) throw new IOException(t("Stop the current task first."));
+        if (!turns.idle() || hasRunningTurns()) throw new IOException(t("Stop the current task first."));
     }
     private void ensureRuntimeSettingsIdle() throws IOException {
         ensureEngineIdle();
@@ -1080,12 +1049,10 @@ public final class Engine {
         start(restoreConversation, true);
     }
     private void start(boolean restoreConversation, boolean foregroundRuntime) throws Exception {
-        StartupDiagnostics diagnostic = new StartupDiagnostics();
         RuntimeFailure.Tail stderrTail = new RuntimeFailure.Tail();
         boolean replacing = false, spawnAttempted = false, handshakeCompleted = false;
         File preferred = null;
         try {
-            diagnostic.stage("runtime_prepare");
             restoreConversation = restoreConversation && !loginInProgress && processHome.equals(codexHome.root());
             autoRestorePaused = false;
             if (foregroundRuntime) promoteWidgetRuntime();
@@ -1111,7 +1078,7 @@ public final class Engine {
             // leave the old child around while replacing it.
             replacing = true;
             Process staleProcess = process; RpcClient staleRpc = rpc;
-            pendingLogin = null;
+            pendingLogin = "";
             widgetProcess = null; process = null; rpc = null; ready = false;
             // Loaded thread ids and running turns belong to the old transport. A queued
             // disconnect callback is ignored after replacement, so invalidate them here
@@ -1120,15 +1087,12 @@ public final class Engine {
             clearRunningState();
             if (staleRpc != null) staleRpc.close();
             if (staleProcess != null && staleProcess.isAlive()) staleProcess.destroyForcibly();
-            diagnostic.stage("runtime_check");
             File binary = devTools.codexBinary();
             status = t("Starting Codex"); publish();
             // Keep upstream Codex tools/features available; preserve user configuration.
-            diagnostic.stage("config_prepare");
             File config = new File(processHome, "config.toml");
             if (!config.exists()) dev.mobilecodex.app.core.Utf8Files.write(config.toPath(), "cli_auth_credentials_store = \"file\"\napproval_policy = \"on-request\"\n");
             ProcessBuilder builder = new ProcessBuilder(binary.getAbsolutePath(), "app-server", "--listen", "stdio://");
-            diagnostic.stage("environment_prepare");
             builder.directory(projectDirectory());
             devTools.configure(builder, processHome, runtimeAliases());
             // Retire the app-owned Pro bridge left in old configurations. Only disable an entry
@@ -1148,17 +1112,14 @@ public final class Engine {
                     builder.command().subList(1, builder.command().size()), mounts.toArray(new File[0]));
             }
             processRelease = preferred;
-            diagnostic.stage("service_start");
             if (foregroundRuntime) context.startForegroundService(new Intent(context, EngineService.class));
-            diagnostic.stage("before_spawn");
             spawnAttempted = true;
             process = builder.start();
             widgetProcess = foregroundRuntime ? null : process;
-            diagnostic.spawned();
             Process launched = process;
             Thread errors = new Thread(() -> {
-                // Drain stderr to avoid deadlock. Keep only a bounded private tail for allow-listed diagnostics.
-                try (InputStream stderr = launched.getErrorStream()) { byte[] buffer = new byte[4096]; int count; while ((count = stderr.read(buffer)) != -1) { diagnostic.stderr(count); stderrTail.append(buffer, count); } }
+                // Drain stderr to avoid deadlock. Keep only a bounded private tail for the few causes worth naming.
+                try (InputStream stderr = launched.getErrorStream()) { byte[] buffer = new byte[4096]; int count; while ((count = stderr.read(buffer)) != -1) stderrTail.append(buffer, count); }
                 catch (IOException ignored) {}
             }, "codex-stderr"); errors.setDaemon(true); errors.start();
             final RpcClient[] launchedConnection = new RpcClient[1];
@@ -1168,41 +1129,28 @@ public final class Engine {
                 @Override public void disconnected(Throwable error) {
                     io.execute(() -> codexDisconnected(launched, launchedConnection[0], error, stderrTail));
                 }
-            }, diagnostic);
+            });
             launchedConnection[0] = rpc;
             rpc.start();
-            diagnostic.initializing();
             call("initialize", obj("clientInfo", obj("name", "mobile_codex", "title", "Mobile Codex", "version", "0.1.11"),
                 "capabilities", obj("experimentalApi", true)));
             handshakeCompleted = true;
-            diagnostic.initialized();
             rpc.notify("initialized", new JSONObject());
             ready = true; status = t("Connected");
-            diagnostic.stage("account_read");
             readAccount();
-            diagnostic.stage("limits_read");
             readRateLimits();
             if (foregroundRuntime) try { models = call("model/list", obj("limit", 100, "includeHidden", false)).optJSONArray("data"); }
             catch (Exception ignored) { models = new JSONArray(); }
             if (models == null) models = new JSONArray();
-            diagnostic.stage("conversation_restore");
             if (restoreConversation) restoreConversation();
-            diagnostic.ready();
             publish();
         } catch (Exception e) {
-            // Keep nested measurements from this exact operation, not a recovery attempt.
-            if (e instanceof DiagnosticFailure) throw e;
             Process failed = process; int exitCode = -1;
             try { if (failed != null) exitCode = failed.exitValue(); } catch (IllegalThreadStateException ignored) { }
-            String errorCode = DiagnosticFailure.snapshot(e, diagnosticOperation).optString("errorCode", "start_failure");
-            if ("operation_failed".equals(errorCode)) errorCode = "start_failure";
-            if ("initialize_sent".equals(diagnostic.stage()) && unwrap(e) instanceof TimeoutException) errorCode = "initialize_timeout";
-            JSONObject measured = diagnostic.snapshot(errorCode, processHome.equals(codexHome.root()) ? "active" : "pending", failed != null && failed.isAlive(), exitCode, stderrTail.category());
             String diagnosis = stderrTail.diagnosis();
             String detail = t("Could not start Codex") + (exitCode >= 0 ? t(" (exit code ") + exitCode + ")" : "") + ": " + unwrap(e).getMessage()
                 + (diagnosis.isEmpty() ? "" : t(" (diagnostic hint: ") + diagnosis + ")");
-            // Pre-launch failures previously reached callers unchanged. Diagnostics
-            // must not alter their user-facing message or recovery contract.
+            // What went wrong before the launch explains itself.
             if (!spawnAttempted) detail = unwrap(e).getMessage();
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
             if (preferred != null && !handshakeCompleted) {
@@ -1210,7 +1158,7 @@ public final class Engine {
                 start(restoreConversation, foregroundRuntime);
                 return;
             }
-            throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
+            throw new IOException(detail, e);
         }
     }
     private void restoreConversation() throws Exception {
@@ -1222,18 +1170,8 @@ public final class Engine {
         if (process != launched || rpc != connection) return;
         int exitCode = -1;
         try { exitCode = launched.exitValue(); } catch (IllegalThreadStateException ignored) { }
-        boolean duringLogin = pendingLogin != null || loginInProgress;
-        JSONObject diagnostic = obj("errorCode", "transport_closed", "stage", pendingLogin != null ? "login_wait" : "running",
-            "homeKind", processHome.equals(codexHome.root()) ? "active" : "pending",
-            "processAlive", launched.isAlive(), "exitCode", exitCode, "stderrCategory", stderrTail.category());
-        if (duringLogin) {
-            try {
-                diagnostic.put("failureKind", "unknown");
-                if (pendingLogin != null) diagnostic.put("elapsedMs", loginElapsed(pendingLogin.began()));
-            } catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
-        }
-        pendingLogin = null;
-        publishDiagnostic(diagnostic, duringLogin ? "auth.login" : hasRunningTurns() ? "chat.send" : "runtime.start");
+        boolean duringLogin = !pendingLogin.isEmpty() || loginInProgress;
+        pendingLogin = "";
         if (launched.isAlive()) launched.destroyForcibly();
         PhoneUseService.stopControl(); disableDelegation();
         widgetProcess = null; process = null; rpc = null;
@@ -1252,18 +1190,13 @@ public final class Engine {
         if (rpc == null) throw new IOException(t("Start Codex first."));
         return rpc.request(method, params).get(timeoutSeconds, TimeUnit.SECONDS);
     }
-    private JSONObject requestAccount() throws Exception {
+    private void readAccount() throws Exception {
         // Do not force a refresh here. In app-server v0.155.1,
         // account/read(refreshToken:true) unconditionally consumes and rotates
         // the refresh token, even when the access token is still fresh. The
         // normal auth() path refreshes only when needed; profile snapshots are
         // updated after account/rateLimits/read if that path rotates auth.
-        return call("account/read", obj("refreshToken", false));
-    }
-    private void readAccount() throws Exception {
-        applyAccount(requestAccount());
-    }
-    private void applyAccount(JSONObject data) throws Exception {
+        JSONObject data = call("account/read", obj("refreshToken", false));
         account = data.optJSONObject("account"); if (account == null) account = new JSONObject();
         if (account.length() > 0) {
             boolean activate = !stagedSwitchValidation && !(addAccountRestoreKey != null
@@ -1304,29 +1237,24 @@ public final class Engine {
         }
     }
     private JSONObject beginLogin(boolean add) throws Exception {
-        long began = SystemClock.elapsedRealtime();
-        String stage = "login_prepare";
         boolean preparing = false;
         try {
             ensureEngineIdle();
             autoRestorePaused = false;
             // Re-login must not validate a revoked token before reaching the sign-in.
             // Use the existing isolated transaction so cancellation preserves the profile.
-            stage = "login_profile_check";
             // Settings exposes Add account even when there is no current login to preserve.
             if (add && accountProfiles.hasNoActiveLogin()) add = false;
             else if (!add && accountProfiles.needsIsolatedRelogin()) add = true;
             preparing = true;
-            pendingLogin = null;
+            pendingLogin = "";
             if (add) {
                 // Recovery must not validate the existing account first: a
                 // token_revoked account cannot reach the sign-in otherwise.
                 // Snapshot only while a live server is available, then cross the
                 // process boundary before starting the isolated login home. Never logout.
                 boolean snapshotted = ready && processIsAlive() && accountProfiles.hasSavedLogin();
-                stage = "login_profile_snapshot";
                 if (snapshotted) accountProfiles.saveCurrentForAddLogin(account);
-                stage = "login_home_prepare";
                 stopCodex();
                 JSONObject profile = accountProfiles.prepareAddLogin(account, snapshotted);
                 addAccountRestoreKey = profile.optString("key");
@@ -1338,52 +1266,33 @@ public final class Engine {
                 addAccountRestoreKey = "";
             }
             loginInProgress = true;
-            stage = "login_runtime_start";
             start(false);
-            stage = "login_rpc";
             JSONObject result;
             try { result = call("account/login/start", obj("type", "chatgpt")); }
             // The page returns to one of two fixed local ports. When other programs hold both, a code still works.
             catch (Exception noReturn) { result = call("account/login/start", obj("type", "chatgptDeviceCode")); }
-            if (result.opt("loginId") instanceof String id && !id.isBlank()) pendingLogin = new PendingLogin(id, began);
+            if (result.opt("loginId") instanceof String id && !id.isBlank()) pendingLogin = id;
             return result;
         } catch (Exception error) {
-            DiagnosticFailure failure = loginFailure(error, stage, began);
             if (preparing) {
                 loginInProgress = false;
                 try { restoreAccountAfterCancelledLogin(); }
-                catch (Exception restoreError) { failure.addSuppressed(restoreError); }
+                catch (Exception restoreError) { error.addSuppressed(restoreError); }
             }
-            throw failure;
+            throw error;
         }
     }
 
     private JSONObject cancelLogin(JSONObject params) throws Exception {
-        Long began = loginStartFor(params);
         try { return call("account/login/cancel", params); }
-        catch (Exception error) { throw loginFailure(error, "login_cancel", began); }
-        finally {
-            loginInProgress = false; pendingLogin = null;
-            try { restoreAccountAfterCancelledLogin(); }
-            catch (Exception error) { throw loginFailure(error, "login_restore", began); }
-        }
+        finally { loginInProgress = false; pendingLogin = ""; restoreAccountAfterCancelledLogin(); }
     }
     private void logout() throws Exception {
         ensureEngineIdle(); start(); call("account/logout", new JSONObject());
-        pendingLogin = null;
+        pendingLogin = "";
         accountProfiles.removeActiveProfile();
         account = new JSONObject(); rateLimits = new JSONObject(); authState = "signed_out"; authError = "";
         autoRestorePaused = true; publish();
-    }
-    private Long loginStartFor(JSONObject params) {
-        return pendingLogin != null && pendingLogin.id().equals(params.opt("loginId")) ? pendingLogin.began() : null;
-    }
-    private static long loginElapsed(long began) {
-        return Math.max(0, Math.min(600000, SystemClock.elapsedRealtime() - began)) / 100 * 100;
-    }
-    private DiagnosticFailure loginFailure(Exception error, String stage, Long began) throws org.json.JSONException {
-        return DiagnosticFailure.login(error, diagnosticOperation, stage, processHome.equals(codexHome.root()) ? "active" : "pending",
-            began == null ? null : loginElapsed(began));
     }
     private boolean processIsAlive() {
         return process != null && process.isAlive() && rpc != null && !rpc.isClosed();
@@ -1831,89 +1740,69 @@ public final class Engine {
                 persistSessions(remaining);
                 replaceSessions(remaining);
             } catch (IOException e) {
-                error("sessions.save", obj("message", t("Could not save conversation history.")));
+                event("error", obj("message", t("Could not save conversation history.")));
                 return;
             }
         }
     }
     private void onNotification(String method, JSONObject p) {
-        Object previousOperation = diagnosticOperation;
-        diagnosticOperation = new Object();
         try {
             if (method.equals("account/login/completed")) {
                 // A cancelled sign-in may still report its end after the next one has begun.
-                if (pendingLogin != null && p.opt("loginId") instanceof String id && !id.equals(pendingLogin.id())) return;
-                Long began = loginStartFor(p);
-                if (began != null) pendingLogin = null;
-                loginInProgress = false;
+                if (!pendingLogin.isEmpty() && p.opt("loginId") instanceof String id && !id.equals(pendingLogin)) return;
+                pendingLogin = ""; loginInProgress = false;
                 if (p.optBoolean("success")) {
                     boolean adding = false;
                     boolean previousSuppression = suppressStatePublish;
-                    String stage = "login_mark_complete";
                     try {
                         adding = !addAccountRestoreKey.isBlank() && accountProfiles.hasPendingAddLogin();
                         if (adding) {
                             suppressStatePublish = true;
                             accountProfiles.markAddLoginCompleting();
                         }
-                        stage = "login_account_read";
-                        JSONObject accountData = requestAccount();
-                        stage = "login_account_apply";
-                        applyAccount(accountData);
-                        stage = "login_limits_read";
+                        readAccount();
                         readRateLimits();
                         if (adding) {
                             // Stop the isolated server before promoting its
                             // auth.json, so no late refresh write can race the
                             // promotion into the primary CODEX_HOME.
-                            stage = "login_promote";
                             stopCodex();
                             accountProfiles.finishAddLogin(account);
                             processHome = codexHome.root();
-                            stage = "login_restart";
                             start(false);
                         }
                         addAccountRestoreKey = ""; status = t("Connected");
                         try { JSONArray data = call("model/list", obj("limit", 100)).optJSONArray("data"); if (data != null) models = data; } catch (Exception ignored) {}
                     } catch (Exception loginError) {
-                        DiagnosticFailure failure = loginFailure(loginError, stage, began);
                         if (adding) {
                             try {
                                 stopCodex();
                                 accountProfiles.restorePreparedAddLogin(true);
                             } catch (Exception restoreError) {
-                                error("auth.login", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage()),
-                                    loginFailure(restoreError, "login_restore", began));
+                                event("error", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage()));
                             }
                             addAccountRestoreKey = "";
                             processHome = codexHome.root();
                             account = new JSONObject(); rateLimits = new JSONObject();
                             try { start(); } catch (Exception ignored) { }
                         }
-                        error("auth.login", obj("message", unwrap(loginError).getMessage()), failure);
-                        JSONObject failed = new JSONObject(p.toString()); failed.put("success", false);
-                        failed.put("error", unwrap(loginError).getMessage());
-                        connections.codexFinished(false, failed.optString("error"));
-                        event("login.completed", failed); publish(); return;
+                        event("error", obj("message", unwrap(loginError).getMessage()));
+                        connections.codexFinished(false, unwrap(loginError).getMessage()); publish(); return;
                     } finally {
                         suppressStatePublish = previousSuppression;
                         if (adding) publish();
                     }
-                    event("diagnostics.cleared", obj("operation", "login"));
                     // Authentication already committed. A missing rollout must not
                     // turn a successful login into a failed credential transaction.
                     try { restoreConversation(); }
-                    catch (Exception restoreError) { error("chat.resume", obj("message", unwrap(restoreError).getMessage()), restoreError); }
+                    catch (Exception restoreError) { event("error", obj("message", unwrap(restoreError).getMessage())); }
                 } else {
-                    error("auth.login", obj("message", p.optString("error", t("Login cancelled."))), loginFailure(null, "login_result", began));
+                    event("error", obj("message", p.optString("error", t("Login cancelled."))));
                     try { restoreAccountAfterCancelledLogin(); }
-                    catch (Exception restoreError) {
-                        error("auth.login", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage()),
-                            loginFailure(restoreError, "login_restore", began));
-                    }
+                    catch (Exception restoreError) { event("error", obj("message", t("Could not restore the previous account: ") + unwrap(restoreError).getMessage())); }
                 }
                 connections.codexFinished(p.optBoolean("success"), p.isNull("error") ? "" : p.optString("error"));
-                event("login.completed", p); publish(); return;
+                publish(); return;
             }
             if (method.equals("account/updated")) { readAccount(); readRateLimits(); publish(); return; }
             if (method.equals("account/rateLimits/updated")) { rateLimits = p; codexQuotaObservedAt = System.currentTimeMillis(); publish(); return; }
@@ -1955,10 +1844,7 @@ public final class Engine {
                         finishDelegatedTask("uncertain", "terminal_receipt_incomplete", "", delegatedTask.turn());
                 }
                 if (currentThread && (interrupted || failed)) status = interrupted ? t("Task stopped") : t("Task failed");
-                if (target != null && !eventThreadId.isBlank() && !completedId.isBlank() && completedId.equals(runningId)
-                        && "completed".equals(completionStatus) && error == null)
-                    event("diagnostics.cleared", obj("operation", "chat", "_scope", eventThreadId));
-                if (failed) error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Task failed") : error.optString("message", t("Task failed"))), new DiagnosticFailure.RpcFailure("", error));
+                if (failed) event("error", obj("threadId", eventThreadId, "message", error == null ? t("Task failed") : error.optString("message", t("Task failed"))));
                 taskNotification(interrupted ? "interrupted" : failed ? "failed" : "completed",
                     interrupted ? t("Task stopped") : failed ? t("Task failed") : t("Reply complete"),
                     interrupted ? t("The Codex task was stopped.") : failed ? t("The Codex task failed.") : t("Codex finished the task."), eventThreadId, "");
@@ -1967,15 +1853,12 @@ public final class Engine {
                 // Codex tries again by itself, or ends the turn and says why.
                 if (p.optBoolean("willRetry") || turns.owns(eventThreadId, p.optString("turnId"))) return;
                 JSONObject error = p.optJSONObject("error");
-                error("chat.send", obj("threadId", eventThreadId, "message", error == null ? t("Codex request error") : error.optString("message", t("Codex request error"))), new DiagnosticFailure.RpcFailure("", error));
+                event("error", obj("threadId", eventThreadId, "message", error == null ? t("Codex request error") : error.optString("message", t("Codex request error"))));
             }
         } catch (Exception e) {
             String remoteFailedThread = p.optString("threadId");
             String failedThread = remoteFailedThread.isBlank() ? threadId : localIdForCodexThread(remoteFailedThread);
-            error(method.startsWith("account/") ? "auth.refresh" : method.startsWith("thread/") || method.startsWith("turn/") || method.startsWith("item/") || method.equals("error") ? "chat.send" : "other",
-                obj("threadId", failedThread, "message", unwrap(e).getMessage()), e);
-        } finally {
-            diagnosticOperation = previousOperation;
+            event("error", obj("threadId", failedThread, "message", unwrap(e).getMessage()));
         }
     }
     /** The stored picture behind an id of a picture or of an attachment. */
@@ -2110,8 +1993,8 @@ public final class Engine {
     }
     /** Restarts only Codex (sign-in, account switch, config). Claude/Antigravity setup keeps running. */
     private void stopCodex() {
-        if (pendingLogin != null) connections.codexFinished(false, "");
-        pendingLogin = null;
+        if (!pendingLogin.isEmpty()) connections.codexFinished(false, "");
+        pendingLogin = "";
         loginInProgress = false;
         PhoneUseService.stopControl(); disableDelegation();
         Process old = process; widgetProcess = null; process = null;

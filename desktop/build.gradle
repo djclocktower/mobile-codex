@@ -18,8 +18,8 @@ def androidOnly = [
     'PhoneUseService', 'PhoneScreen', 'FloatingChat', 'EngineService', 'CodexNotificationReceiver',
     'UsageWidgetProvider', 'UsageWidgetRenderer', 'UsageWidgetJobService',
     'InlineDictation', 'VoiceInput', 'VoiceInputActivity',
-    'AppUpdates', 'CharacterPacks', 'ChatIconStore', 'BuiltinIcons',
-    'DevTools', 'LinuxRuntime', 'ErrorReports', 'SignInBrowser',
+    'AppUpdates',
+    'DevTools', 'LinuxRuntime', 'SignInBrowser',
 ]
 sourceSets {
     main {

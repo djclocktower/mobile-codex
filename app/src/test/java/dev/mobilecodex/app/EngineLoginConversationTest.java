@@ -35,8 +35,7 @@ public class EngineLoginConversationTest {
     private boolean failLogin, failStartup, failResume, portTaken;
     private final List<String> loginTypes = new ArrayList<>();
     private final List<String> threadCalls = new ArrayList<>();
-    private final List<JSONObject> completions = new ArrayList<>();
-    private final List<JSONObject> diagnostics = new ArrayList<>();
+    private final List<String> errors = new ArrayList<>();
     private final JSONObject oldAccount = obj("type", "chatgpt", "email", "old@example.test");
     private final JSONObject newAccount = obj("type", "chatgpt", "email", "new@example.test");
 
@@ -102,8 +101,7 @@ public class EngineLoginConversationTest {
         });
         engine.attach(new Engine.Ui() {
             @Override public void event(String name, JSONObject data) {
-                if (name.equals("login.completed")) completions.add(data);
-                if (name.equals("diagnostics.available")) diagnostics.add(data);
+                if (name.equals("error")) errors.add(data.optString("message"));
             }
         });
         if (selected) open("local-saved");
@@ -117,12 +115,13 @@ public class EngineLoginConversationTest {
         });
         return result.get(5, TimeUnit.SECONDS);
     }
-    private void completed(boolean success) throws Exception {
+    private void completed(boolean success) throws Exception { completed(obj("success", success)); }
+    private void completed(JSONObject params) throws Exception {
         CompletableFuture<Void> result = new CompletableFuture<>();
         engine.io.execute(() -> {
             try {
                 Method method = Engine.class.getDeclaredMethod("onNotification", String.class, JSONObject.class);
-                method.setAccessible(true); method.invoke(engine, "account/login/completed", obj("success", success));
+                method.setAccessible(true); method.invoke(engine, "account/login/completed", params);
                 result.complete(null);
             } catch (Throwable error) { result.completeExceptionally(error); }
         });
@@ -204,7 +203,7 @@ public class EngineLoginConversationTest {
         assertEquals("login-test", handle("auth.add", obj()).getString("loginId"));
         dev.mobilecodex.app.core.Utf8Files.write(auth.toPath(), obj("tokens", obj("access_token", "new-test-secret")).toString());
         completed(true);
-        assertTrue(completions.get(0).getBoolean("success"));
+        assertTrue(errors.toString(), errors.isEmpty());
         assertNotEquals(otherKey, profiles.activeKey());
         assertArrayEquals(otherBytes, Files.readAllBytes(otherAuth.toPath()));
     }
@@ -268,19 +267,21 @@ public class EngineLoginConversationTest {
         catch (ExecutionException expected) { assertEquals("startup unavailable", expected.getCause().getMessage()); }
         assertOriginalAccount();
     }
+    @Test public void theLateEndOfACancelledSignInDoesNotEndTheNextOne() throws Exception {
+        create(true); handle("auth.add", obj());
+        completed(obj("success", false, "loginId", "login-before"));
+        assertTrue(profiles.hasPendingAddLogin()); assertTrue(errors.isEmpty());
+        completed(obj("success", false, "loginId", "login-test"));
+        assertOriginalAccount(); assertEquals(1, errors.size());
+    }
     @Test public void unsuccessfulCompletionRestoresOldHomeAndConversation() throws Exception {
         create(true); handle("auth.add", obj()); completed(false);
-        assertOriginalAccount(); assertFalse(completions.get(0).getBoolean("success"));
+        assertOriginalAccount(); assertFalse(errors.isEmpty());
     }
-    @Test public void failedPromotionReportsThePendingHomeBeforeRollback() throws Exception {
+    @Test public void failedPromotionRestoresTheOldAccount() throws Exception {
         create(true); handle("auth.add", obj());
         completed(true); // The synthetic server supplies no new credential file.
         assertOriginalAccount();
-        JSONObject failure = diagnostics.get(diagnostics.size() - 1);
-        assertEquals("login_promote", failure.getString("stage"));
-        assertEquals("file_missing", failure.getString("failureKind"));
-        assertEquals("pending", failure.getString("homeKind"));
-        assertFalse(failure.toString().contains("secret"));
     }
     @Test public void successfulLoginPromotesAuthBeforeResumingExactlyOnce() throws Exception {
         assertSuccessfulLogin(false);
@@ -298,7 +299,7 @@ public class EngineLoginConversationTest {
         assertTrue(dev.mobilecodex.app.core.Utf8Files.read(new File(home, "auth.json").toPath()).contains("new-test-secret"));
         assertNotEquals(originalKey, profiles.activeKey()); assertFalse(profiles.hasPendingAddLogin());
         assertEquals("new@example.test", handle("state", obj()).getJSONObject("account").getString("email"));
-        assertTrue(completions.get(0).getBoolean("success")); assertConversationPreserved();
+        assertEquals(missingRollout ? List.of("rollout not found") : List.of(), errors); assertConversationPreserved();
     }
     @Test public void normalEngineStartStillRestoresSavedChatAndRetriesTombstones() throws Exception {
         create(true); handle("runtime.start", obj());

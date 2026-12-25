@@ -251,7 +251,7 @@ final class Turns {
             engine.call("thread/resume", resumed);
             open.add(remote); engine.restoreImageHistory(chat);
             return true;
-        } catch (Exception error) { if (!(Engine.unwrap(error) instanceof DiagnosticFailure.RpcFailure)) throw error; }
+        } catch (Exception error) { if (!(Engine.unwrap(error) instanceof RpcClient.Refused)) throw error; }
         remote = engine.call("thread/start", params).getJSONObject("thread").getString("id");
         put(chat, "codexThreadId", remote); put(chat, "codexTeamTools", teamTools); put(chat, "imageHistoryVersion", 1); open.add(remote);
         if (!old.isEmpty()) { open.remove(old); try { engine.call("thread/delete", obj("threadId", old)); } catch (Exception gone) { /* Nothing uses it any more. */ } }
@@ -341,7 +341,7 @@ final class Turns {
                 addFiles(input, question);
                 return engine.call("turn/steer", obj("threadId", chat.optString("codexThreadId"), "expectedTurnId", turn.codexTurn, "input", input));
             });
-        } catch (Exception error) { if (Engine.unwrap(error) instanceof DiagnosticFailure.RpcFailure) return false; throw error; }
+        } catch (Exception error) { if (Engine.unwrap(error) instanceof RpcClient.Refused) return false; throw error; }
         JSONArray messages = list(chat, "messages");
         if (turn.activity.empty()) messages.remove(Handoff.indexOf(messages, turn.message.optString("id")));
         else {

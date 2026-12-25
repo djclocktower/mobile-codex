@@ -64,8 +64,6 @@ final class DesktopApp implements Engine.Ui {
     void shutdown() { engine.stop(); }
 
     @Override public void event(String name, JSONObject data) {
-        // Diagnostic capture feeds Android's report relay, which the PC build does not use.
-        if ("diagnostics.available".equals(name) || "diagnostics.cleared".equals(name)) return;
         if ("state".equals(name)) context.getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).apply();
         pages.broadcast(name, data);
     }
@@ -107,9 +105,6 @@ final class DesktopApp implements Engine.Ui {
                     Files.createDirectory(created.toPath());
                     respond(page, id, browse(created.getPath()), null);
                 }
-                case "reports.status" -> respond(page, id, obj("available", false), null);
-                case "reports.invalidLoginResponse", "reports.cancel" -> respond(page, id, obj("ok", true), null);
-                case "reports.preview", "reports.send" -> respond(page, id, obj("status", "failed"), null);
                 case "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
                      "updates.check", "updates.download", "updates.install", "updates.permission" ->
                     respond(page, id, null, unavailable());
