@@ -234,6 +234,7 @@ public final class Engine {
             restoreSessionProjects();
             for (int i = 0; i < sessions.length(); i++) Turns.recover(sessions.optJSONObject(i), saved);
             rewind.recover();
+            if (sessions.length() > 0) later(() -> leftovers().tidy(Leftovers.ids(sessions), System.currentTimeMillis()));
         }
         // The installed debuggable flag is exactly what makes run-as possible; release builds get no mailbox.
         DelegationMailbox mailbox = null;
@@ -1297,7 +1298,7 @@ public final class Engine {
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
                     case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
-                        boolean deletionPending = deleteSession(args.getString("id"));
+                        boolean deletionPending = deleteSession(args.getString("id"), args.optJSONArray("keep"));
                         publish();
                         reply.complete(obj("ok", true, "deletionPending", deletionPending), null);
                     }
@@ -2499,7 +2500,7 @@ public final class Engine {
      * server mutation. A connected runtime then deletes the real Codex thread immediately;
      * failed server calls leave the tombstone to retry on the next start/reconnect.
      */
-    private boolean deleteSession(String id) throws Exception {
+    private boolean deleteSession(String id, JSONArray unsent) throws Exception {
         turns.stop(id); ensureSessionIdle(id);
         boolean found = false;
         JSONArray marked = new JSONArray(sessions.toString());
@@ -2516,7 +2517,7 @@ public final class Engine {
         persistSessions(marked);
         replaceSessions(marked);
         if (id.equals(threadId)) clearActive();
-        turns.approvals.forget(id); rewind.drop(session(id));
+        turns.approvals.forget(id); rewind.drop(session(id)); discardFiles(session(id), unsent);
         JSONObject markedSession = session(id);
         String remoteId = codexThreadId(markedSession);
         if (!remoteId.isBlank() && (!ready || !deleteRemote(remoteId, false))) return true;
@@ -2531,6 +2532,14 @@ public final class Engine {
             event("notice", obj("message", t("The Codex conversation was deleted, but list cleanup will be retried later.")));
             return true;
         }
+    }
+    private Leftovers leftovers() { return new Leftovers(context.getFilesDir()); }
+    /** @param unsent attachments that messages on the screen have, which are not sent yet */
+    private void discardFiles(JSONObject deleted, JSONArray unsent) {
+        Set<String> unused = Leftovers.ids(deleted), used = Leftovers.ids(new JSONArray(chats()));
+        for (int i = 0; unsent != null && i < unsent.length(); i++) try { used.addAll(Leftovers.ids(attachments.get(unsent.optString(i)))); } catch (Exception gone) { /* Then there is nothing to keep. */ }
+        unused.removeAll(used);
+        leftovers().remove(unused);
     }
     JSONObject session(String id) {
         for (int i = 0; i < sessions.length(); i++) {

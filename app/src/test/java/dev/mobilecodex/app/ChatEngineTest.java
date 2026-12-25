@@ -405,6 +405,22 @@ public class ChatEngineTest {
         act("chat.open", obj("id", fork)); assertEquals("idle", state().getJSONArray("threads").getJSONObject(0).getString("status"));
         send("Again"); launched(4); act("chat.delete", obj("id", fork)); assertEquals(1, state().getJSONArray("threads").length()); assertTrue(state().isNull("thread")); assertEquals("agents.stop", agents.get(agents.size() - 1).getString("action"));
     }
+    private String attach(String text) throws Exception { return engine.attachments.store(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), "notes.txt", "text/plain").getString("id"); }
+    @Test public void deletingAChatRemovesTheFilesNobodyElseHas() throws Exception {
+        File home = context.getFilesDir(), files = new File(home, "attachments"), pictures = new File(home, "images"); act("chat.setup", obj("members", array("claude")));
+        String own = attach("own"), shared = attach("shared"), unsent = attach("unsent"), picture = "a".repeat(64), other = "b".repeat(64), old = "c".repeat(64), young = "d".repeat(64);
+        for (String id : List.of(picture, other, old, young)) Files.write(new File(pictures, id).toPath(), new byte[]{1});
+        String first = send("Look", "threadId", "", "attachments", array(own, shared, unsent)); launched(1); agent("final", "text", "Seen", "sessionId", "n");
+        engine.io.submit(() -> put(message(engine, first), "parts", array(obj("id", "p", "type", "image", "images", array(obj("id", picture)))))).get(10, TimeUnit.SECONDS);
+        String second = send("And this", "threadId", "", "attachments", array(shared)); launched(2); agent("final", "text", "Seen", "sessionId", "n"); act("chat.delete", obj("id", first, "keep", array(unsent)));
+        assertFalse(new File(files, own).exists()); assertTrue(new File(files, shared).exists()); assertTrue(new File(files, unsent).exists()); assertFalse(new File(pictures, picture).exists()); assertTrue(new File(pictures, other).exists());
+        // At the next start whatever nobody mentions goes too, once it is too old to wait in an unsent message.
+        long before = System.currentTimeMillis() - Leftovers.UNSENT - 1000; for (File file : List.of(new File(files, unsent), new File(files, shared), new File(pictures, old))) assertTrue(file.setLastModified(before));
+        stop(); start(); idle();
+        assertFalse(new File(files, unsent).exists()); assertFalse(new File(pictures, old).exists()); assertTrue(new File(files, shared).exists()); assertTrue(new File(pictures, young).exists());
+        act("chat.delete", obj("id", second)); assertFalse(new File(files, shared).exists());
+    }
+    private static JSONObject message(Engine engine, String chat) { JSONArray all = engine.session(chat).optJSONArray("messages"); return all.optJSONObject(all.length() - 1); }
     @Test public void aNewProjectHasItsOwnFolderAndItsChatsStayWithIt() throws Exception {
         JSONObject created = act("project.create", obj("name", "My app")); assertTrue(created.getBoolean("available")); File folder = new File(created.getString("path")); assertTrue(folder.isDirectory()); assertFalse(created.getBoolean("git"));
         assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[]}", act("git.status", obj()).toString());

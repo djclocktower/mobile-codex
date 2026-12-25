@@ -1,6 +1,7 @@
 /* What the sidebar, the top bar, the palette and the shortcuts can all do. */
 import {act, get, setUi} from '../store.js';
 import {ask, DOCKED} from '../ui.js';
+import {unsentFiles} from '../chat/drafts.js';
 
 export const ATTENTION = ['approval', 'unread', 'error'];
 export const NO_PROJECT = 'No project';
@@ -29,7 +30,8 @@ export async function renameChat({id, title}) {
   if (next && next !== title) act('chat.rename', {id, title: next});
 }
 export async function deleteChat({id, title}) {
-  if (await ask({title: 'Delete this chat?', message: `“${title}” will be gone for good. Files in your project stay as they are.`, confirm: 'Delete', danger: true})) act('chat.delete', {id});
+  if (!await ask({title: 'Delete this chat?', message: `“${title}” will be gone for good. Files in your project stay as they are.`, confirm: 'Delete', danger: true})) return;
+  const keep = unsentFiles(id); act('chat.delete', {id, ...(keep.length > 0 && {keep})});
 }
 
 /* Each resolves to true when a project was opened. */

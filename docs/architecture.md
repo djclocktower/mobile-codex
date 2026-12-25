@@ -163,7 +163,7 @@ Approval = {
 | `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
 | `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
-| `chat.rename`, `chat.delete`, `chat.fork` | `id, title / id / id, messageId` | |
+| `chat.rename`, `chat.delete`, `chat.fork` | `id, title / id, keep / id, messageId` | Deleting also removes the chat's pictures and files, unless another chat has them. `keep`: attachments of unsent messages. |
 | `chat.history` | `beforeId` | `{messages, hasMore, beforeId}` |
 | `team.stopTask`, `team.retryTask` | `runId, taskId` | The rest of the team goes on. Retrying also works after the run has ended or the app was restarted: the run goes on. |
 | `team.note` | `runId, to, text` | The user talks to the team while it works. |

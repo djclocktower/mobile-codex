@@ -11,6 +11,9 @@ check('chats are grouped by project and can be opened, renamed and deleted', {},
   await side.getByText('Launch copy').hover(); await button('Options for Launch copy').click(); await page.getByRole('menuitem', {name: 'Delete'}).click();
   await button('Cancel').click(); await page.waitForTimeout(80); assert.equal((await calls('chat.delete')).length, 0);
   await button('Options for Launch copy').click(); await page.getByRole('menuitem', {name: 'Delete'}).click(); await button('Delete').click(); assert.deepEqual(await called('chat.delete'), {id: 'th4'});
+  // Files that wait in a message which is not sent yet must survive the chat they may come from.
+  await page.evaluate(() => window.__mock.send('attachments.picked', {draftKey: '["weather","new"]', attachments: [{id: 'a1', name: 'plan.txt', size: 1}]}));
+  await button('Options for Dark mode for the radar map').click(); await page.getByRole('menuitem', {name: 'Delete'}).click(); await button('Delete').click(); assert.deepEqual(await called('chat.delete', 2), {id: 'th2', keep: ['a1']});
   await button('New chat in portfolio').click(); assert.deepEqual(await called('chat.new'), {projectKey: 'site'});
 });
 check('thirty projects stay readable: old ones are closed, long ones are short, a waiting chat shows', {}, async ({page, engine, button}) => {
