@@ -640,6 +640,8 @@ final class Turns {
         if (turn.activity != null) for (int i = 0; where(turn, item).has(i == 0 ? item : item + "#" + i); i++) steps.add(where(turn, item).part(i == 0 ? item : item + "#" + i));
         JSONObject view = CodexRequests.view(method, p, steps);
         if (view == null) return false;
+        // The folder only matters where it is not the project itself.
+        if (view.optString("detail").equals(root(turn))) put(view, "detail", "");
         request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p), decision -> {
             answer.accept(CodexRequests.answer(method, p, decision));
             // Codex only learns that it was declined. What the user wants instead reaches it as an addition to the turn.

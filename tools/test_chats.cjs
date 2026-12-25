@@ -121,6 +121,14 @@ test('a page can be reloaded and the app restarted at any moment',async()=>{
   await app.call('chat.unqueue',{id:s.thread.queued[0].id});await send('memory');s=await done();assert.match(last(s).text,/Before \/ Going \/ memory/,'the conversation goes on where it was');
   assert.ok(s.threads.length>10);
 });
+test('pictures reach the agent and the page',async()=>{
+  await fresh({members:['claude'],access:'ask'});
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64');
+  const picture=await app.upload('dot.png',png,'image/png');await send('say A dot',{attachments:[picture.id]});const s=await done();
+  assert.equal(s.thread.messages[0].attachments[0].image,true);assert.equal(last(s).status,'complete',last(s).error);
+  const shown=await fetch(new URL('/images/'+picture.id,app.entry),{headers:{cookie:app.cookie}});assert.equal(shown.status,200);assert.match(shown.headers.get('content-type'),/^image\//);assert.ok((await shown.arrayBuffer()).byteLength>0);
+  assert.equal((await fetch(new URL('/images/'+picture.id,app.entry))).status>=400,true,'only for this app');
+});
 test('changes are shown and committed as the user',async()=>{
   let status=await app.call('git.status');assert.equal(status.branch,'main');assert.ok(status.files.some(f=>f.path==='bee.txt'));
   assert.match((await app.call('git.diff',{path:'bee.txt'})).diff,/\+buzz/);

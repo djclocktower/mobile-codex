@@ -272,7 +272,7 @@ public final class Engine {
     private final Notebook notebook;
     private volatile ScheduledFuture<?> taskTimer;
     private String runningCard="";
-    private long boardVersion,checkedScheduledUsage;
+    private long checkedScheduledUsage;
     private boolean checkingScheduledUsage;
     private static int scheduledUsed(JSONObject chat){
         return chat!=null&&java.time.LocalDate.now().toString().equals(chat.optString("boardDate"))?chat.optInt("boardUsed"):0;
@@ -287,7 +287,6 @@ public final class Engine {
         if(used>=owner.optInt("boardCap",12)){run.plan.stop("Daily task budget reached");return false;}
         try{
             owner.put("boardDate",java.time.LocalDate.now().toString()).put("boardUsed",used+1);
-            boardVersion++;
             persistSessions(sessions);
             return true;
         }catch(Exception e){run.plan.stop("Unable to record the scheduled call");return false;}
@@ -360,7 +359,7 @@ public final class Engine {
             int old=active.optInt("boardCap",12);
             try{active.put("boardCap",Math.min(60,Math.max(1,args.getInt("value"))));persistSessions(sessions);}
             catch(Exception e){active.put("boardCap",old);throw e;}
-            boardVersion++;publish();
+            publish();
         }else if(!cmd.equals("list")){
             long now=System.currentTimeMillis();
             JSONArray before=new JSONArray(TaskBoard.rows(active).toString());
@@ -374,7 +373,7 @@ public final class Engine {
                 if(TaskBoard.armed(active))context.startForegroundService(new Intent(context,EngineService.class));
                 persistSessions(sessions);
             }catch(Exception e){active.put("board",before);throw e;}
-            boardVersion++;publish();
+            publish();
         }
         return obj("rows",uiJsonCopy(TaskBoard.rows(active)),"used",scheduledUsed(),"cap",active.optInt("boardCap",12));
     }
@@ -391,7 +390,7 @@ public final class Engine {
     private void endCard(GroupRun run,String status){
         if(runningCard.isEmpty())return;
         JSONObject card=TaskBoard.find(session(run.local),runningCard);
-        runningCard="";boardVersion++;
+        runningCard="";
         if(card!=null)try{card.remove("waitingReset");TaskBoard.finish(card,status,run.plan.reason,System.currentTimeMillis());}catch(Exception ignored){}
     }
     private long quotaReset(String id,TeamPlan plan,long now){
@@ -412,7 +411,6 @@ public final class Engine {
         try{ensureEngineIdle();}catch(IOException wait){return;}
         JSONObject task=TaskBoard.due(active,now);
         if(task==null)return;
-        boardVersion++;
         try{
             if(scheduledUsed()>=active.optInt("boardCap",12)){
                 long tomorrow=java.time.LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
@@ -608,22 +606,16 @@ public final class Engine {
             "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
             "threadId", threadId, "turnId", turnId, "live", obj("key", liveKey, "threadId", liveLocal,
                 "model", liveConfiguredModel, "reroutedModel", liveReroutedModel), "proBusy", (pendingConsultation != null && pendingConsultation.localThread.equals(threadId)) || (active != null && active.optJSONObject("proOperation") != null),
-            "pendingProConsultation", pendingConsultation == null ? JSONObject.NULL : uiJsonCopy(pendingConsultation.prepared),
-            "consultProAvailable", consultProAvailable(),
-            "consultProUnavailableReason", consultProAvailable() ? "" : t(consultMcpError),
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", connections.snapshot(), "invited", agentsView(), "agentProviders", uiJsonCopy(agentProviders), "agentRun", agentRunView(), "teamPlan", teamPlanView(),
             "teamSettings",active==null?null:uiJsonCopy(active.optJSONObject("teamSettings")),
-            "taskRevision",boardVersion,"quotaObserved",codexQuotaObservedAt,
-            "providerDefaults", providerSettings.defaults(), "localModels", providerSettings.localProfiles(), "widgetsEnabled", providerSettings.widgets(), "quotaDelegation",providerSettings.delegation(),
-            "codexName", active==null?providerSettings.preference("codex").optString("name","Codex"):active.optString("codexName","Codex"),
+            "localModels", providerSettings.localProfiles(), "quotaDelegation",providerSettings.delegation(),
             "codexAlias", active==null?providerSettings.preference("codex").optString("alias"):active.optString("codexAlias"),
-            "sessionModel", active==null?"":active.optString("model"), "sessionEffort",active==null?"":active.optString("effort"),
-            "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(), "codexClock", codexClockView(threadId),
-            "pendingDeletionCount", pendingDeletionCount(), "devtools", devTools.status(), "linux", linux.status(),
-            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1, "delegation", delegationView(),
+            "queuedMessages", queuedMessagesView(), "queueArmed", armedChatQueues.contains(threadId), "invocations", invocationView(),
+            "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
+            "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
             "fullTeamAccess", fullTeamAccess, "approvalMode", approvalMode, "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
-            "directWorkspace", documents.directDirectory() != null, "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
+            "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
         chats.addTo(view);
         return view;
     }
@@ -2222,13 +2214,6 @@ public final class Engine {
         serverThreadId = remoteId;
         restoreImageHistory(active);
         refreshConsultMcpAvailability(remoteId);
-    }
-    /**
-     * Existing conversations can only reach Pro through the MCP bridge. Report it unavailable only
-     * after this conversation was actually checked; an unchecked conversation is verified on send.
-     */
-    private boolean consultProAvailable() {
-        return false;
     }
     private void refreshConsultMcpAvailability(String remoteId) {
         if (consultMcp == null || testTransport != null) return;
