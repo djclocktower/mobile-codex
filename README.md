@@ -17,6 +17,10 @@ on Android, Windows, macOS and Linux and uses the subscriptions you already have
   work. You get one answer. Type `@Claude` to talk to just one of them.
 - **See everything, undo anything.** Every command and edit is shown where it
   happened. Each turn can be reviewed as a diff and undone, with or without Git.
+- **Your GitHub repositories.** Switch to **Code**, choose a repository, and it
+  opens as a project. Push, get what is new, change branches and open a pull
+  request with one button each. The app does that when you press them; the agents
+  are not given your GitHub sign-in.
 - **You decide what they may do.** Read only, Ask first or Full access, per chat.
 - **Your files and a terminal** are one tap away, next to the conversation.
 

@@ -100,13 +100,15 @@ public final class DocumentStore {
     }
     public synchronized JSONArray projects() { return projects.entries(this::available); }
     /** Makes a project with an empty folder of its own, inside the app's storage. */
-    synchronized void newProject(String name) throws IOException {
+    synchronized void newProject(String name) throws IOException { adopt(null, name); }
+    /** Makes a project of a folder that was filled inside the app's storage; null for an empty one. */
+    synchronized void adopt(File filled, String name) throws IOException {
         String clean = name.trim(), folder = clean.replaceAll("[^\\p{L}\\p{N}._ -]", "-").replaceFirst("^[. ]+", "");
         if (clean.isEmpty() || clean.length() > 100) throw new IOException(t("Give the project a name of up to 100 characters."));
         if (folder.isBlank()) folder = "Project";
         File parent = new File(context.getFilesDir(), "projects"); String free = folder;
         for (int i = 2; new File(parent, free).exists(); i++) free = folder + " " + i;
-        if (!new File(parent, free).mkdirs()) throw new IOException(t("Could not create the project's folder."));
+        if (filled == null ? !new File(parent, free).mkdirs() : !filled.renameTo(new File(parent, free))) throw new IOException(t("Could not create the project's folder."));
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
         staged.put(OWN + free, clean, "own_" + UUID.randomUUID());
         commitProjects(staged);

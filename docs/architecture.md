@@ -62,12 +62,16 @@ for the floating chat and tests.
   agents: {                         // one entry per agent: claude, codex, gemini
     claude: Agent, codex: Agent, gemini: Agent
   },
-  projects: [{key, name, path, available, git: bool, branch}],
-  project: {key, name, path, git, branch} | null,          // selected; null = no project
+  projects: [{key, name, path, available, git: bool, branch, repo}],     // repo: 'owner/name' when it came from GitHub, else ''
+  project: {key, name, path, git, branch, repo} | null,          // selected; null = no project
   threads: [{id, title, projectKey, updatedAt, members: [agentId], status: 'idle'|'working'|'approval'|'unread'|'error'}],
   thread: Thread | null,            // open thread; null = new chat
   draft: {members: [agentId], lead: agentId, access: 'read'|'ask'|'full'},   // used for a new chat
   approvals: [Approval],            // every thread, oldest first
+  github: {state: 'disconnected'|'connecting'|'connected', login, error,
+           code,                    // while connecting: what to enter on GitHub's page
+           oneClick: bool,          // false: this build has no name at GitHub, so people sign in with a token
+           copy: {repo, percent} | null},                  // a repository on its way here
   permissions: {allFilesAccess: bool}, phone: {connected, enabled, …},
   recovery: {reason: 'chats'|'list'|'space', copy, chats, damaged: [title]},   // only when chats cannot be read, see session-recovery.md
 }
@@ -175,9 +179,18 @@ Approval = {
 | `checkpoint.diff` | `id, path` | `{diff}` |
 | `checkpoint.undo`, `checkpoint.redo` | `id, all / id` | Restores the files as they were before / after the turn. Files that are `unsure` only with `all: true`. |
 | `project.pick`, `project.create`, `project.open`, `project.rename`, `project.remove` | | |
-| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}], askScripts}`. `askScripts`: the project has scripts of its own that a commit would run (hooks, filters, signing), and the user was not asked yet. |
+| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}], askScripts, github: {ahead, behind, published, base}}`. `github` is only there for projects from GitHub and compares with what GitHub had at the last `github.check`. `askScripts`: the project has scripts of its own that a commit would run (hooks, filters, signing), and the user was not asked yet. |
 | `git.diff` | `path` | `{diff}` |
 | `git.commit` | `message, scripts?` | Commits everything shown in `git.status`. `scripts` (true: run the project's own scripts, false: leave them out) is the answer to `askScripts` and is remembered for the project. |
+| `git.branches`, `git.switch` | `/ branch, create` | `{current, branches: [{name, here}]}`; `here: false` is only on GitHub. Not while an agent works in the project. |
+| `github.connect`, `github.open`, `github.cancel` | | Asks for a code, opens GitHub's page for it, gives up. |
+| `github.tokenPage`, `github.token` | `/ token` | Opens GitHub's page for a new token, filled in; signs in with one. |
+| `github.signOut` | | Forgets the sign-in. |
+| `github.repos` | `page` | `{repos: [{name, about, private, archived, pushedAt}], more}`, 100 a page |
+| `github.copy`, `github.stopCopy` | `repo` | Copies a repository into the app's storage and opens it; one that is already here is only opened. |
+| `github.check` | | Asks what is new: `{pull: {number, title, url} \| null}` |
+| `github.push`, `github.pull` | | The branch that is checked out. A merge that would conflict is taken back. |
+| `github.propose` | `title, body, scripts?` | Commits what is left, on a new branch if this is the main one, pushes, and opens a pull request or returns the open one. |
 | `files.list`, `files.read`, `files.search`, `files.grep` | `path` / `query` | |
 
 Existing native actions keep their names: `attachments.*`, `voice.*`,
@@ -267,6 +280,19 @@ tools and instructions (about 8,500 of 54,000 characters) hardly do. Therefore:
 - agy shortens a chat at 120,000 tokens (`AGY_CLI_AUTO_COMPACT_OVERRIDE`), not at
   several hundred thousand.
 - What was sent before is never changed, only added to, or the cache is lost.
+
+## GitHub
+
+`GitHub` holds the account and `GitHubApi` the few requests; `ProjectGit` does the rest with
+Git itself. The sign-in is in `github.json` in the app's private storage, readable by the
+user only. It is never in a project, an address, a command line, a snapshot or a prompt.
+Git gets it through its environment, for one address and one command. Settings of the
+project that change how Git connects (`http.*`, `url.*`, `credential.*` and the like) make
+the app refuse, because they could send it elsewhere.
+
+One-click sign-in is GitHub's device flow and needs the public client id of an OAuth app
+with that flow switched on, in `GitHub.CLIENT`. It is not a secret. Without it the screen
+asks for a token instead.
 
 ## Projects are not trusted
 

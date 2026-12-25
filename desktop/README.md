@@ -125,6 +125,7 @@ npm run test:first-run   # the real screen: connect, folder, question, approval,
 npm run test:sign-in
 npm run test:chats
 npm run test:team
+npm run test:github
 ```
 
 `ENSEMBLE_LIVE_TESTS=1 ./gradlew -p desktop test --tests '*DesktopLiveTest*'` installs

@@ -15,6 +15,7 @@ import {Composer} from './chat/Composer.js';
 import {Panel} from './panel/Panel.js';
 import {Connect} from './connect/Connect.js';
 import {Settings} from './settings/Settings.js';
+import {RepoHost} from './github/Repos.js';
 
 /** One broken area must not take the rest of the app down. */
 function Guard({name, children}) {
@@ -46,7 +47,7 @@ function App() {
 function Root() {
   useEffect(() => on('notification.open', data => { if (data.threadId) openChat(data.threadId); }), []);
   useEffect(() => on('widget.open', data => openSettings('agents', {at: data.provider === 'agy' ? 'gemini' : data.provider})), []);
-  return html`<${App}/><${AskHost}/><${Toasts}/>`;
+  return html`<${App}/><${RepoHost}/><${AskHost}/><${Toasts}/>`;
 }
 /** Android's back gesture. False lets the system leave the app. */
 window.ensembleBack = () => {

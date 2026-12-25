@@ -6,6 +6,8 @@ import {Icon} from '../icons.js';
 import {effortName, effortOf, modelOf, pickModel, tune} from '../agents.js';
 import {cls, plural, resets} from '../format.js';
 import {Agent} from '../connect/Agent.js';
+import {pickRepo} from '../github/Repos.js';
+import {SignIn} from '../github/SignIn.js';
 import {Row, Section, Select} from './parts.js';
 
 function Usage({usage, now}) {
@@ -65,8 +67,16 @@ function More({id}) {
     ${id !== 'codex' && html`<${MenuItem} icon="download" onClick=${() => { close(); update(); }}>Update ${NAMES[id]}<//>`}
     <${MenuItem} icon="signout" onClick=${() => { close(); out(); }}>Sign out<//>`}<//>`;
 }
+function GitHub() {
+  const github = useStore(s => s.engine.github);
+  const out = async () => { if (await ask({title: 'Disconnect GitHub?', message: 'Your projects stay on this device. To end the access on GitHub too, remove it there under Settings, Developer settings.', confirm: 'Disconnect', danger: true})) act('github.signOut'); };
+  if (github.state === 'connecting') return html`<${SignIn}/>`;
+  return github.state === 'connected' ? html`<${Row} label=${github.login} hint="Repositories, pushes and pull requests use this account."><${Button} size="sm" onClick=${out}>Disconnect<//><//>`
+    : html`<${Row} label="Not connected" hint="Connect it to work on your repositories."><${Button} size="sm" onClick=${pickRepo}>Connect<//><//>`;
+}
 export function Agents({at}) {
   const any = useStore(s => connected(s.engine).length > 0);
   return html`${AGENTS.map(id => html`<${Section} key=${id} id=${id} at=${at}><${Agent} id=${id} quiet=${any} menu=${html`<${More} id=${id}/>`}><${Connected} id=${id}/><//><//>`)}
+    <${Section} id="github" at=${at} title="GitHub"><${GitHub}/><//>
     <p class="set-note">These choices are for new messages. You can change the model in a chat too.</p>`;
 }

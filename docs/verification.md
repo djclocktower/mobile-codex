@@ -8,6 +8,7 @@
 | `npm run test:sign-in` | Sign-in of all three agents in the real PC app, including cancel, crash and paste |
 | `npm run test:chats` | Turns, approvals, access, undo, queue, stop, hand-over and restart in the real PC app |
 | `npm run test:team` | Agents of one chat working as a team at the same time in the real PC app: plan, claims, notes, review, limits, stop, retry, undo |
+| `npm run test:github` | Sign-in, copying a repository, pushing, getting, branches and pull requests in the real PC app with real Git, against a stand-in for GitHub |
 | `python -m unittest discover tests` | Runtime packaging, signing and release checks |
 | `./gradlew :app:testDebugUnitTest :app:lintDebug` | The engine and the Android parts, on Robolectric |
 | `./gradlew -p desktop test` | The PC host |

@@ -93,6 +93,7 @@ public final class Engine {
     private Set<File> mountedProjects = Collections.emptySet();
     private AgentBridge agentBridge;
     final Connections connections;
+    final GitHub github;
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
     /** Tool permission keyed by a unique agent turn, never shared between participants. */
     final Map<String, JSONObject> roomLeases = new ConcurrentHashMap<>();
@@ -121,7 +122,8 @@ public final class Engine {
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
             () -> linux.status().optBoolean("enabled"));
         rewind = new Rewind(this, new Checkpoints(new File(context.getFilesDir(), "checkpoints"), this::gitCommand));
-        chats = new Chats(this, new ProjectGit(this::gitCommand));
+        github = new GitHub(this, new ProjectGit(this::gitCommand));
+        chats = new Chats(this, github);
         workDir = new File(context.getFilesDir(), "workspace"); workDir.mkdirs();
         store = new ChatStore(new File(context.getFilesDir(), "chats"), new File(context.getFilesDir(), "sessions.json"), Engine::upgrade, chats::row);
         // Taking over a long history must not hold up the start of the app; everything else waits for it on this thread.
@@ -229,7 +231,7 @@ public final class Engine {
     private JSONObject snapshot() {
         turns.flush();
         JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status),
-            "workspace", documents.workspace(), "threadId", threadId, "agents", connections.snapshot(), "phone", PhoneUseService.status(context),
+            "workspace", documents.workspace(), "threadId", threadId, "agents", connections.snapshot(), "github", github.view(), "phone", PhoneUseService.status(context),
             "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)));
         chats.addTo(view);
         JSONObject recovery = store.recovery();
@@ -382,7 +384,7 @@ public final class Engine {
             try {
                 if (store.blocked() && action.startsWith("chat.") && !action.equals("chat.stop"))
                     throw new IOException(t("Your chats could not be read, so nothing can be saved. Restore them first."));
-                if (chats.handle(action, args, reply)) return;
+                if (chats.handle(action, args, reply) || github.handle(action, args, reply)) return;
                 switch (action) {
                     case "sessions.recover" -> {
                         boolean starting = store.blocked(); finishChats(store.recover(args.getString("copy")), starting); publish(); reply.complete(obj("ok", true), null);
@@ -542,12 +544,14 @@ public final class Engine {
         if (io.isShutdown()) return;
         io.execute(() -> { connections.linuxChanged(); stopServiceIfIdle(); });
     }
+    /** Android would stop a long download in the background without this. {@link #stopServiceIfIdle} ends it. */
+    void keepAlive() { context.startForegroundService(new Intent(context, EngineService.class)); }
     void stopServiceIfIdle() {
         if (!hasForegroundWork()) context.stopService(new Intent(context, EngineService.class));
     }
     boolean hasForegroundWork() {
         return ready || (process != null && process.isAlive()) || terminal.busy() || linux.status().optBoolean("busy")
-            || agentRequests.get() > 0 || connections.busy() || (agentBridge != null && agentBridge.busy())
+            || agentRequests.get() > 0 || connections.busy() || github.busy() || (agentBridge != null && agentBridge.busy())
             || !roomLeases.isEmpty() || !turns.idle();
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
@@ -905,7 +909,7 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status(), processRelease != null);
+            + linuxInstructions(linux.status(), processRelease != null) + GitHub.note(documents.directDirectory());
     }
     static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
         // A host that is itself the development environment has no guest to describe.

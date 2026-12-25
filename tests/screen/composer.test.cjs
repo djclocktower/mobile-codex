@@ -176,7 +176,7 @@ screen('home: starting points fill the composer, projects switch, recent chats o
   await page.getByRole('dialog').getByRole('textbox').fill('shop'); await page.keyboard.press('Enter');
   assert.deepEqual(await called('project.create'), {name: 'shop'});
   await page.locator('.home-project', {hasText: 'shop'}).waitFor();
-  await page.locator('.home-project').click(); await page.getByRole('menuitemradio', {name: /No project/}).click();
+  await page.getByRole('radio', {name: 'Chat'}).click();
   await page.locator('.home-more').getByText('Explain CRDTs simply').click(); assert.deepEqual(await called('chat.open'), {id: 'th5'});
 });
 screen('nothing is cut off or wraps on a 320 px phone', {scene: 'team', device: 'small'}, async ({page, field}) => {

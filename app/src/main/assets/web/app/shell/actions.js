@@ -12,7 +12,7 @@ export function togglePanel(panel) { const {ui} = get(); setUi({panel: ui.panel 
 export function toggleSidebar(wide) { const {ui} = get(); setUi(wide ? {sidebarHidden: !ui.sidebarHidden} : {sidebar: !ui.sidebar}); }
 
 export function newChat(projectKey = get().engine.project?.key || '') {
-  setUi({sidebar: false, page: null});
+  setUi({sidebar: false, page: null, code: !!projectKey});
   return act('chat.new', {projectKey});
 }
 /** Whatever covers the chat goes away; a panel beside it stays. */

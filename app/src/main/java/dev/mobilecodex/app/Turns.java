@@ -295,7 +295,7 @@ final class Turns {
         String project = chat.optString("workspace");
         return "You are " + name(turn.agent) + (project.isEmpty() ? ", chatting with the user without a project." : ", working with the user in the project \"" + project + "\".")
             + " Answer in the user's language. The mobile_* tools are your access to the files" + (turn.access.equals("read") ? "; this chat is read-only, so nothing can be changed." : " and mobile_exec runs commands there.")
-            + AgentGroup.FILES + "\n\n";
+            + AgentGroup.FILES + GitHub.note(engine.documents.directDirectory()) + "\n\n";
     }
     /** Attached and mentioned files for agents that only read text and pictures. */
     private String files(Turn turn, JSONObject question) throws Exception {

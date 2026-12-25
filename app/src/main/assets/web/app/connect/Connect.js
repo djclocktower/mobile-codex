@@ -6,8 +6,9 @@ import {Icon, Logo} from '../icons.js';
 import {list} from '../format.js';
 import {createProject, pickProject} from '../shell/actions.js';
 import {Agent} from './Agent.js';
+import {pickRepo} from '../github/Repos.js';
 
-function Choice({icon, label, children, ...rest}) {
+export function Choice({icon, label, children, ...rest}) {
   return html`<button type="button" class="choice" ...${rest}><${Icon} name=${icon}/><span class="grow"><b>${label}</b><small>${children}</small></span><${Icon} name="right" size="sm"/></button>`;
 }
 /** Agents can only work in the phone's own folders when Android allows it. */
@@ -18,8 +19,9 @@ function Files() {
 function Where({onDone}) {
   const blocked = useStore(({engine}) => engine.platform === 'android' && engine.permissions.allFilesAccess === false);
   const run = make => async () => { if (await make()) onDone(); };
-  return html`${blocked ? html`<${Files}/>` : html`<div class="choices"><${Choice} icon="folder" label="Open a folder" onClick=${run(pickProject)}>Work on something you already have<//>
-      <${Choice} icon="folderPlus" label="New project" onClick=${run(createProject)}>Start with an empty folder<//></div>`}
+  return html`<div class="choices"><${Choice} icon="fork" label="GitHub repository" onClick=${run(pickRepo)}>Work on your code and send it back<//>
+      ${!blocked && html`<${Choice} icon="folder" label="Open a folder" onClick=${run(pickProject)}>Work on something you already have<//>`}
+      ${!blocked && html`<${Choice} icon="folderPlus" label="New project" onClick=${run(createProject)}>Start with an empty folder<//>`}</div>${blocked && html`<${Files}/>`}
     <div class="connect-foot"><${Button} kind=${blocked ? 'ghost' : 'secondary'} wide onClick=${onDone}>Start without a project<//><p>You can add one at any time.</p></div>`;
 }
 

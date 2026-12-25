@@ -8,6 +8,7 @@ import {ago, cls, resets} from '../format.js';
 import {useUpdates} from '../settings/updates.js';
 import {ATTENTION, NO_PROJECT, createProject, deleteChat, newChat, openChat, openPage, openSettings, pickProject, recent, removeProject, renameChat, renameProject, toggleSidebar} from './actions.js';
 import {Keys, Shortcuts, useShortcuts, withKeys} from './Shortcuts.js';
+import {pickRepo} from '../github/Repos.js';
 
 const OPEN_GROUPS = 5, ROWS = 6;
 const STATUS = {working: 'Working', approval: 'Needs you', unread: 'New reply', error: 'Stopped with an error'};
@@ -131,7 +132,7 @@ export function Sidebar({wide, open}) {
     ${(drawer || !hidden) && html`<aside ref=${ref} class=${cls('sidebar', drawer && 'drawer', open && 'open')} aria-label="Sidebar" tabindex="-1" inert=${drawer && !open} ...${swipe}>
       <div class="side-head"><${Logo} size=${22}/><b class="grow">Ensemble</b>
         <${Menu} label="Add a project" align="end" button=${props => html`<button type="button" class="icon-btn sm" aria-label="Add a project" title="Add a project" ...${props}><${Icon} name="folderPlus"/></button>`}>${close => html`
-          <${MenuItem} icon="folder" onClick=${() => { close(); pickProject(); }}>Open a folder<//><${MenuItem} icon="folderPlus" onClick=${() => { close(); createProject(); }}>New project<//>`}<//>
+          <${MenuItem} icon="fork" onClick=${() => { close(); pickRepo(); }}>GitHub repository<//><${MenuItem} icon="folder" onClick=${() => { close(); pickProject(); }}>Open a folder<//><${MenuItem} icon="folderPlus" onClick=${() => { close(); createProject(); }}>New project<//>`}<//>
         ${wide && html`<${IconButton} icon="sidebar" size="sm" label=${withKeys('Hide the sidebar', 'mod+b')} onClick=${() => toggleSidebar(true)}/>`}</div>
       <div class="side-top">
         <button type="button" class="side-row" onClick=${() => newChat()}><${Icon} name="compose"/><span class="grow">New chat</span><${Keys} combo="mod+shift+o"/></button>

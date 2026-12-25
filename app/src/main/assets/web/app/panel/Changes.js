@@ -7,6 +7,7 @@ import {Button, DiffStat, Empty, IconButton, Segmented, Skeleton, ask} from '../
 import {ago, basename, cls, dirname, plural} from '../format.js';
 import {FileStatus, Left, putBack, useUndo} from '../work.js';
 import {Diff} from '../chat/Diff.js';
+import {Sync, scriptsFor} from '../github/Sync.js';
 
 const PAGE = 200;
 
@@ -76,7 +77,7 @@ function Turn({turn, latest, focus}) {
     <${ChangedFiles} key=${cp.id} files=${cp.files} focus=${focus} load=${async path => { const {diff} = await call('checkpoint.diff', {id: cp.id, path}); return diff ? [diff] : []; }}/>`;
 }
 
-function Uncommitted({status, error, reload, version}) {
+function Uncommitted({status, error, reload, version, repo}) {
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   if (error) return html`<${Empty} icon="warn" title="Could not read the changes"><p>${error}</p><${Button} size="sm" icon="retry" onClick=${reload}>Try again<//><//>`;
   if (!status) return html`<${Skeleton}/>`;
@@ -84,20 +85,16 @@ function Uncommitted({status, error, reload, version}) {
   const commit = async event => {
     event.preventDefault();
     if (!message.trim() || busy) return;
-    let scripts = {};
-    if (status.askScripts) {
-      const answer = await ask({title: 'Run this project’s scripts?', message: 'This project comes with its own scripts that start with every commit, for example to check the files. Run them only if you trust where the project comes from. Your answer is kept for this project.', confirm: 'Commit without them', other: 'Run them'});
-      if (!answer) return;
-      scripts = {scripts: answer === 'other'};
-    }
+    const scripts = await scriptsFor(status, ask); if (!scripts) return;
     setBusy(true);
     if (await act('git.commit', {message: message.trim(), ...scripts}) !== undefined) setMessage('');
     await reload(); setBusy(false);
   };
-  return html`<div class="panel-scroll">
-      ${status.files.length ? html`<div class="changes-total">${plural(status.files.length, 'file')} changed<${DiffStat} additions=${sum('additions')} deletions=${sum('deletions')}/><span class="grow"/>${status.branch && html`<span class="changes-branch truncate" title=${'Branch ' + status.branch}><${Icon} name="branch" size="sm"/><span class="truncate">${status.branch}</span></span>`}</div>
+  const {github} = status;
+  return html`${github && html`<${Sync} key=${repo} status=${status} repo=${repo} ask=${ask} reload=${reload}/>`}<div class="panel-scroll">
+      ${status.files.length ? html`<div class="changes-total">${plural(status.files.length, 'file')} changed<${DiffStat} additions=${sum('additions')} deletions=${sum('deletions')}/><span class="grow"/>${status.branch && !github && html`<span class="changes-branch truncate" title=${'Branch ' + status.branch}><${Icon} name="branch" size="sm"/><span class="truncate">${status.branch}</span></span>`}</div>
         <${ChangedFiles} files=${status.files} version=${version} load=${async path => { const {diff} = await call('git.diff', {path}); return diff ? [diff] : []; }}/>`
-      : html`<${Empty} icon="check" title="Everything is committed"><p>New changes show up here as soon as a file changes.</p><//>`}</div>
+      : html`<${Empty} icon="check" title="Everything is committed"><p>${github?.ahead > 0 ? `${plural(github.ahead, 'commit')} ${github.ahead === 1 ? 'is' : 'are'} not on GitHub yet.` : 'New changes show up here as soon as a file changes.'}</p><//>`}</div>
     ${status.files.length > 0 && html`<form class="changes-commit" onSubmit=${commit}><input class="input" value=${message} placeholder="Describe these changes" aria-label="Commit message" onInput=${e => setMessage(e.target.value)}/><${Button} kind="primary" type="submit" busy=${busy} disabled=${!message.trim()}>Commit<//></form>`}`;
 }
 
@@ -124,7 +121,7 @@ export function Changes({arg}) {
   const shown = !hasGit ? 'turn' : view || (turn || live.length ? 'turn' : 'git');
   const working = live.length > 0 && !asked;
   return html`${hasGit && html`<div class="panel-bar"><${Segmented} label="Which changes" value=${shown} onChange=${setView} options=${[{value: 'turn', label: working ? 'This turn' : 'Last turn'}, {value: 'git', label: 'Not committed'}]}/></div>`}
-    ${shown === 'git' ? html`<${Uncommitted} ...${git} reload=${reload} version=${version}/>` : html`<div class="panel-scroll">
+    ${shown === 'git' ? html`<${Uncommitted} ...${git} reload=${reload} version=${version} repo=${project.repo}/>` : html`<div class="panel-scroll">
       ${working ? html`<div class="changes-total"><span class="shimmer">Changes so far</span><${DiffStat} additions=${live.reduce((n, f) => n + f.additions, 0)} deletions=${live.reduce((n, f) => n + f.deletions, 0)}/></div><${ChangedFiles} files=${live} version=${live.reduce((n, f) => n + f.diffs.length, 0)} load=${async path => live.find(f => f.path === path)?.diffs || []}/>`
       : turn ? html`<${Turn} turn=${turn} latest=${turn === all.at(-1)} focus=${arg}/>`
       : html`<${Empty} icon="diff" title="No changes yet"><p>When an agent edits your files, you can check every line here and undo it.</p><//>`}</div>`}`;

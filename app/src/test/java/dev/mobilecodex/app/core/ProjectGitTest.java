@@ -134,4 +134,45 @@ public class ProjectGitTest {
         try { git.diff(root, "a.txt"); } catch (IOException missing) { /* The same. */ }
         assertEquals("", ran());
     }
+
+    // ---- GitHub: a folder stands in for it, because only the connection itself differs ----
+    @Test public void whereAProjectCameFromIsReadWithoutGit() throws Exception {
+        assertEquals("", ProjectGit.origin(root)); run("init", "-q"); assertEquals("", ProjectGit.origin(root));
+        run("remote", "add", "other", "https://github.com/a/b"); assertEquals("", ProjectGit.origin(root));
+        run("remote", "add", "origin", "https://github.com/kim/app.git"); assertEquals("https://github.com/kim/app.git", ProjectGit.origin(root));
+        Files.createDirectories(root.toPath().resolve("sub")); assertEquals("https://github.com/kim/app.git", ProjectGit.origin(new File(root, "sub")));
+        identity(); write("a", "1"); git.commit(root, "x", null); run("worktree", "add", "-q", "../linked"); assertEquals("https://github.com/kim/app.git", ProjectGit.origin(new File(root.getParentFile(), "linked")));
+    }
+    @Test public void comparesAndChangesBranches() throws Exception {
+        run("init", "-q", "-b", "main"); identity(); write("a", "1\n"); git.commit(root, "One", null);
+        JSONObject alone = git.compare(root); assertEquals(1, alone.getInt("ahead")); assertFalse(alone.getBoolean("published"));
+        run("update-ref", "refs/remotes/origin/main", "HEAD"); run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"); run("update-ref", "refs/remotes/origin/feature/x", "HEAD");
+        write("a", "2\n"); git.commit(root, "Two", null);
+        JSONObject now = git.compare(root); assertEquals(1, now.getInt("ahead")); assertEquals(0, now.getInt("behind")); assertTrue(now.getBoolean("published")); assertEquals("main", now.getString("base"));
+        JSONObject known = git.branches(root); JSONArray rows = known.getJSONArray("branches"); assertEquals("main", known.getString("current")); assertEquals(2, rows.length());
+        assertEquals("main", rows.getJSONObject(0).getString("name")); assertTrue(rows.getJSONObject(0).getBoolean("here")); assertEquals("feature/x", rows.getJSONObject(1).getString("name")); assertFalse(rows.getJSONObject(1).getBoolean("here"));
+        git.change(root, "feature/x", false); assertEquals("feature/x", ProjectGit.branch(root)); assertEquals("1\n", Utf8Files.read(root.toPath().resolve("a")));
+        write("a", "mine\n"); assertThrows(IOException.class, () -> git.change(root, "main", false)); assertEquals("mine\n", Utf8Files.read(root.toPath().resolve("a")));
+        git.change(root, "new-one", true); assertEquals("new-one", ProjectGit.branch(root)); assertEquals("changes come along", 1, git.status(root).getJSONArray("files").length());
+        for (String bad : new String[]{"", "-f", "a..b", "a b", "--orphan"}) assertThrows(bad, IOException.class, () -> git.change(root, bad, true));
+        assertEquals("There already is a branch with this name.", assertThrows(IOException.class, () -> git.change(root, "main", true)).getMessage());
+        assertEquals("ensemble/fix-the-uber-login-now", git.free(root, "Fix the Über-login, now!")); git.change(root, "ensemble/x", true); assertEquals("ensemble/x-2", git.free(root, "x")); assertEquals("ensemble/changes", git.free(root, "修正"));
+    }
+    @Test public void aProjectThatLeadsConnectionsElsewhereNeverGetsTheSignIn() throws Exception {
+        run("init", "-q"); identity(); write("a", "1"); git.commit(root, "x", null);
+        ProjectGit.Remote remote = new ProjectGit.Remote("http://127.0.0.1:9/kim/app.git", "secret-token");
+        for (String[] row : new String[][]{{"http.proxy", "http://127.0.0.1:1"}, {"http.https://github.com.sslVerify", "false"}, {"url.http://evil.test/.insteadOf", "https://github.com/"}, {"credential.helper", "!touch ran"}, {"core.askPass", "x"}, {"merge.x.driver", "touch ran"}, {"remote.http://127.0.0.1:9/kim/app.git.vcs", "ext"}}) {
+            run("config", row[0], row[1]);
+            assertTrue(row[0], assertThrows(IOException.class, () -> git.push(root, remote)).getMessage().startsWith("This project has its own settings for connecting"));
+            assertTrue(row[0], assertThrows(IOException.class, () -> git.fetch(root, remote)).getMessage().startsWith("This project has its own settings for connecting"));
+            run("config", "--unset", row[0]);
+        }
+        assertEquals("GitHub cannot be reached. Check your internet connection, then try again.", assertThrows(IOException.class, () -> git.push(root, remote)).getMessage());
+        assertFalse(new File(root, "ran").exists());
+    }
+    @Test public void aCommitCanUseTheNameFromGitHub() throws Exception {
+        run("init", "-q"); write("a", "1"); git.commit(root, "First", null, new ProjectGit.Person("Kim", "1+kim@users.noreply.github.com"));
+        assertEquals("Kim <1+kim@users.noreply.github.com>", run("log", "-1", "--format=%an <%ae>").trim());
+        identity(); write("a", "2"); git.commit(root, "Second", null, new ProjectGit.Person("Kim", "k")); assertEquals("Sam Doe", run("log", "-1", "--format=%an").trim());
+    }
 }

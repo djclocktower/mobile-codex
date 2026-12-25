@@ -17,11 +17,13 @@ final class Chats {
     private static final List<String> SHOWN = List.of("id", "role", "createdAt", "endedAt", "error", "text", "parts", "to", "runId", "taskId", "phase");
     private final Engine engine;
     private final ProjectGit git;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(work -> { Thread thread = new Thread(work, "project-git"); thread.setDaemon(true); return thread; });
-    private record Branch(String name, long read) {}
+    private final GitHub github;
+    private final ExecutorService worker = thread(), network = thread();
+    private static ExecutorService thread() { return Executors.newSingleThreadExecutor(work -> { Thread thread = new Thread(work, "project-git"); thread.setDaemon(true); return thread; }); }
+    private record Branch(String name, String repo, long read) {}
     private final Map<String, Branch> branches = new HashMap<>();
 
-    Chats(Engine engine, ProjectGit git) { this.engine = engine; this.git = git; }
+    Chats(Engine engine, GitHub github) { this.engine = engine; this.github = github; git = github.git; }
 
     // ---- What the screen shows ------------------------------------------------------------------
 
@@ -45,9 +47,9 @@ final class Chats {
     private JSONObject view(JSONObject project) {
         String key = project.optString("key"); File root = engine.documents.directory(key); Branch branch = branches.get(key);
         if (branch == null || System.currentTimeMillis() - branch.read > BRANCH_AGE)
-            branches.put(key, branch = new Branch(root == null ? null : ProjectGit.branch(root), System.currentTimeMillis()));
+            branches.put(key, branch = new Branch(root == null ? null : ProjectGit.branch(root), GitHub.repository(root), System.currentTimeMillis()));
         return obj("key", key, "name", project.optString("name"), "path", root == null ? "" : root.getPath(), "available", project.optBoolean("available"),
-            "git", branch.name != null, "branch", branch.name == null ? "" : branch.name);
+            "git", branch.name != null, "branch", branch.name == null ? "" : branch.name, "repo", branch.repo);
     }
     private JSONArray threads() {
         List<JSONObject> rows = new ArrayList<>();
@@ -215,13 +217,14 @@ final class Chats {
             case "project.create" -> { engine.documents.newProject(args.getString("name")); open(engine.documents.key()); result = opened(); }
             case "project.rename" -> { engine.documents.renameProject(args.getString("key"), args.getString("name")); engine.publish(); result = project(args.getString("key")); }
             case "project.remove" -> { result = engine.removeProject(args.getString("key")); engine.rewind.forget(args.getString("key")); engine.context.getSharedPreferences("commitScripts", 0).edit().remove(args.getString("key")).apply(); }
-            case "git.status", "git.diff", "git.commit" -> { git(action, args, reply); return true; }
+            case "git.status", "git.diff", "git.commit", "git.branches", "git.switch", "github.check", "github.push", "github.pull", "github.propose" -> { git(action, args, reply); return true; }
             case "files.grep" -> result = engine.documents.grep(args);
             default -> { return false; }
         }
         reply.complete(result, null);
         return true;
     }
+    void openProject(String key) throws Exception { open(key); }
     /** Shows a new chat in this project, or in none. */
     private void open(String key) throws Exception {
         engine.documents.selectProject(key); engine.clearActive(); engine.publish(); engine.rewind.prepare(engine.documents.key());
@@ -238,22 +241,33 @@ final class Chats {
         if (at < 0) throw new IOException(t("The message cursor is no longer valid. Reopen the conversation."));
         return page(list(chat, "messages"), at);
     }
-    private void git(String action, JSONObject args, Engine.Reply reply) {
+    private static void answer(android.content.SharedPreferences answers, String key, JSONObject args) throws JSONException { if (args.has("scripts")) answers.edit().putBoolean(key, args.getBoolean("scripts")).apply(); }
+    private void git(String action, JSONObject args, Engine.Reply reply) throws IOException {
+        // These replace files, which an agent must not find changed under its hands.
+        if (Set.of("git.switch", "github.pull").contains(action) && engine.turns.working(engine.documents.key())) throw new IOException(t("An agent is working in this project. Wait until it is done or stop it first."));
         File root = engine.documents.directDirectory(); String key = engine.documents.key();
         var answers = engine.context.getSharedPreferences("commitScripts", 0);
-        worker.execute(() -> {
+        // Asking GitHub can take long; reading the changes does not wait for it.
+        (action.equals("github.check") ? network : worker).execute(() -> {
             try {
                 if (root == null && action.equals("git.status")) reply.complete(obj("git", false, "branch", "", "files", new JSONArray(), "askScripts", false), null);
                 else if (root == null) throw new IOException(t("This project's folder cannot be found."));
                 else reply.complete(switch (action) {
-                    case "git.status" -> { JSONObject status = git.status(root); put(status, "askScripts", Boolean.TRUE.equals(status.remove("scripts")) && !answers.contains(key)); yield status; }
+                    case "git.status" -> { JSONObject status = git.status(root); put(status, "askScripts", Boolean.TRUE.equals(status.remove("scripts")) && !answers.contains(key));
+                        String repo = GitHub.repository(root); if (!repo.isEmpty()) put(status, "github", git.compare(root)); yield status; }
+                    case "git.branches" -> git.branches(root);
+                    case "git.switch" -> git.change(root, args.getString("branch").strip(), args.optBoolean("create"));
+                    case "github.check" -> github.check(root);
+                    case "github.push" -> { github.push(root); yield obj("ok", true); }
+                    case "github.pull" -> { github.pull(root); yield obj("ok", true); }
+                    case "github.propose" -> { answer(answers, key, args); yield github.propose(root, args.getString("title"), args.optString("body"), answers.contains(key) ? (Boolean) answers.getBoolean(key, false) : null); }
                     case "git.diff" -> git.diff(root, args.getString("path"));
                     default -> {
-                        if (args.has("scripts")) answers.edit().putBoolean(key, args.getBoolean("scripts")).apply();
-                        yield git.commit(root, args.getString("message"), answers.contains(key) ? (Boolean) answers.getBoolean(key, false) : null);
+                        answer(answers, key, args);
+                        yield git.commit(root, args.getString("message"), answers.contains(key) ? (Boolean) answers.getBoolean(key, false) : null, github.person());
                     }
                 }, null);
-                if (action.equals("git.commit")) engine.later(() -> { branches.clear(); engine.publish(); });
+                if (!Set.of("git.status", "git.diff", "git.branches").contains(action)) engine.later(() -> { branches.clear(); engine.publish(); if (Set.of("git.switch", "github.pull").contains(action)) engine.event("files.changed", obj("projectKey", key)); });
             } catch (Exception error) { reply.complete(null, error); }
         });
     }

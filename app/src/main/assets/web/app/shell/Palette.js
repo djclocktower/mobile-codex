@@ -8,6 +8,7 @@ import {FIND} from '../settings/pages.js';
 import {createProject, newChat, openChat, openPage, openSettings, pickProject, recent, renameChat, togglePanel, toggleSidebar} from './actions.js';
 import {Keys} from './Shortcuts.js';
 import {rank} from './search.js';
+import {pickRepo} from '../github/Repos.js';
 
 function commands({engine, ui}) {
   const thread = engine.thread, folder = thread ? engine.projects.some(p => p.key === thread.projectKey) : engine.project, wide = matchMedia('(min-width: 900px)').matches;
@@ -15,6 +16,7 @@ function commands({engine, ui}) {
   return [
     {icon: 'compose', label: 'New chat', keys: 'mod+shift+o', run: () => newChat()},
     thread?.working && {icon: 'stop', label: 'Stop working', words: 'cancel interrupt', run: () => act('chat.stop', {threadId: thread.id})},
+    {icon: 'fork', label: 'Open a GitHub repository', words: 'project add clone code connect', run: pickRepo},
     {icon: 'folder', label: 'Open a folder', words: 'project add', run: pickProject},
     {icon: 'folderPlus', label: 'New project', words: 'create folder', run: createProject},
     thread?.runs?.length && {icon: 'team', label: 'Show the team', words: 'tasks board progress', run: () => togglePanel('team')},
