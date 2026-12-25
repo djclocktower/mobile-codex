@@ -52,7 +52,7 @@ public final class ProjectGit {
         for (JSONObject file : files) {
             String[] count = counts.get(file.optString("path"));
             if (count != null) { put(file, "additions", number(count[0])); put(file, "deletions", number(count[1])); }
-            else if (file.optBoolean("new") && read++ < COUNTED) { String text = text(root, file.optString("path")); if (text != null) put(file, "additions", (int) text.lines().count()); }
+            else if (file.optBoolean("new") && read++ < COUNTED) { String text = text(root, file.optString("path")); if (text != null) put(file, "additions", (int) new java.io.BufferedReader(new java.io.StringReader(text)).lines().count()); }
             file.remove("new");
         }
         return obj("git", true, "branch", branch, "files", new JSONArray(files));

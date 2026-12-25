@@ -30,8 +30,9 @@ command line tools (Git and Python); on Linux the app uses the system's `git`,
 `python3`, `bash` and `curl`. The app window uses Edge or Chrome, which Windows
 already has; without one it opens in a tab of your default browser.
 
-Then, inside the app: **Sign in** for Codex (ChatGPT), and in **Connect agents**
-choose **Install / update CLI** and **Sign in** for Claude and for Gemini.
+Then press **Connect** next to the agents you have a plan for. The app installs
+what an agent needs, opens its sign-in page in your browser and continues by itself
+once you are signed in. One agent is enough to start.
 
 ## Build from source
 
@@ -72,27 +73,24 @@ does not share sign-in or sessions with `codex` run from a terminal.
 
 ## Claude and Gemini
 
-Open **Connect agents**, then for each agent choose **Install / update CLI** and
-**Sign in**, exactly as on the phone. The official Claude Code and Antigravity
-installers run on your computer (the PowerShell ones on Windows), and each agent gets a private home inside the
+The first **Connect** runs the official Claude Code or Antigravity installer on your
+computer (the PowerShell ones on Windows). Each agent gets a private home inside the
 app's data folder (`files/linux/rootfs/root/mobile-codex/<agent>`), so its CLI,
 sign-in and settings stay separate from any `claude` or `agy` you use in a
 terminal. Agents reach your project only through the app's own tools and
 approvals, as on Android.
+
+If the browser cannot return to the app, **Browser did not come back?** on the same
+screen lets you paste the address or code instead.
 
 ## Differences from the Android app
 
 - **No Linux guest.** On the phone, Claude and Gemini run inside a downloaded
   Linux environment; on a PC they run directly on your computer, so there is
   nothing to download or repair.
-- **Approvals are on by default.** A new PC installation starts with "Full tool
-  access" off (workspace-write, ask before acting), because commands run as your
-  user account on your real files. On Android the default is on. Turn it on from
-  the chat menu if you want it.
-- PDF previews in Desk are not rendered; use **Save a copy**.
-- Not available: Live voice and dictation, phone control, the floating chat,
-  home-screen widgets, the optional Linux environment, error-report upload and
-  in-app updates.
+- PDF previews are not rendered.
+- Not available: dictation, phone control, the floating chat, home-screen widgets,
+  the optional Linux environment, error-report upload and in-app updates.
 
 ## How it works
 
@@ -114,3 +112,31 @@ without the bridge header are refused.
 ```sh
 ./gradlew -p desktop test
 ```
+
+The end-to-end tests drive the built jar with stand-ins for the three agent programs,
+so they need no account and send nothing anywhere:
+
+```sh
+./gradlew -p desktop fatJar
+npm run test:first-run   # the real screen: connect, folder, question, approval, undo
+npm run test:sign-in
+npm run test:chats
+```
+
+`ENSEMBLE_LIVE_TESTS=1 ./gradlew -p desktop test --tests '*DesktopLiveTest*'` installs
+the real agent programs and opens their sign-in pages, as CI does on all three systems.
+
+## Open points on Windows
+
+CI machines are not signed in, so these have not been confirmed with a real account:
+
+- Claude once ended its first turn with "The CLI exited (1)". The bundled Git had no
+  `bash.exe`, which Claude Code needs; the build now adds it.
+- Gemini once stayed on "Responding" forever. The program was started without the
+  app's input and output; it now gets them, and a turn without any sign of life ends
+  with an error.
+- Gemini's model list may lack some models. Google decides that per account and plan.
+
+What an agent program wrote to its error output is kept in
+`files/rooms/work/<agent>/<chat>/cli-stderr.txt` in the data folder, and its last model
+list in `files/linux/rootfs/root/mobile-codex/agy/models-listing.txt`.

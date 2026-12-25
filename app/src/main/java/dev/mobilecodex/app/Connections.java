@@ -364,12 +364,16 @@ final class Connections {
             return "https".equals(page.getScheme()) && page.getHost() != null && SIGN_IN_HOSTS.contains(page.getHost()) && page.getRawUserInfo() == null && page.getPort() == -1;
         } catch (Exception invalid) { return false; }
     }
+    @SuppressWarnings("CharsetObjectCanBeUsed") // Android has the other form only since version 13.
+    private static String decoded(String text) {
+        try { return URLDecoder.decode(text, "UTF-8"); } catch (java.io.UnsupportedEncodingException impossible) { throw new IllegalStateException(impossible); }
+    }
     private static Map<String, List<String>> query(URI uri) {
         Map<String, List<String>> out = new HashMap<>();
         for (String pair : (uri.getRawQuery() == null ? "" : uri.getRawQuery()).split("&")) {
             int at = pair.indexOf('=');
-            if (at > 0) out.computeIfAbsent(URLDecoder.decode(pair.substring(0, at), StandardCharsets.UTF_8), key -> new ArrayList<>())
-                .add(URLDecoder.decode(pair.substring(at + 1), StandardCharsets.UTF_8));
+            if (at > 0) out.computeIfAbsent(decoded(pair.substring(0, at)), key -> new ArrayList<>())
+                .add(decoded(pair.substring(at + 1)));
         }
         return out;
     }

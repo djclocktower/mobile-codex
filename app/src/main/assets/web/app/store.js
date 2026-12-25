@@ -148,7 +148,8 @@ export function boot() {
   on('state', receive);
   on('message.delta', data => delta(data, 'text'));
   on('step.delta', data => delta(data, 'output'));
-  on('notice', data => toast(data.message, {tone: data.tone || 'info'}));
+  // The Connect screen shows for itself that an agent got connected.
+  on('notice', data => (data.tone === 'success' && state.ui.page?.name === 'connect') || toast(data.message, {tone: data.tone || 'info'}));
   on('error', data => data?.message && toast(data.message, {tone: 'error', ms: 6000}));
   on('viewport', data => setUi({keyboard: !!data.keyboardVisible}));
   start();

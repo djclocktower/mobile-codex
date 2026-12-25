@@ -215,6 +215,12 @@ sys.exit(runtime['terminal']([sys.executable, '-c', sys.argv[2]], dict(os.enviro
                         runtime.download_installer('https://claude.ai/install.sh', target, {})
                 self.assertFalse(target.exists())
 
+    def test_download_without_a_connection_says_so(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(runtime.subprocess, 'run', return_value=subprocess.CompletedProcess([], 6, '', 'curl: (6) Could not resolve host')):
+                with self.assertRaisesRegex(RuntimeError, r'Could not reach claude\.ai\. Check your internet connection'):
+                    runtime.download_installer('https://claude.ai/install.sh', Path(directory) / 'install.sh', {})
+
     def test_claude_persists_and_resumes_specific_session_with_only_gated_mcp(self):
         args = runtime.arguments('claude', '/bin/claude', {'mode': 'write', 'sessionId': 'session-1', 'model': 'actual', 'effort': 'high'})
         self.assertEqual(args[args.index('--resume') + 1], 'session-1')

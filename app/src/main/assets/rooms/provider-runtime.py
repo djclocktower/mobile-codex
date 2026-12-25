@@ -510,6 +510,8 @@ def download_installer(url, installer, env):
         '--output', str(installer), url], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=65, **HIDDEN)
     if result.returncode:
         installer.unlink(missing_ok=True)
+        if result.returncode in (5, 6, 7, 28, 35, 52, 56):  # curl: no route, no name, no answer
+            raise RuntimeError(f'Could not reach {url.split("/")[2]}. Check your internet connection and try again.')
         raise RuntimeError('Could not download the official CLI installer: ' + result.stderr.strip()[:600])
     script = installer.read_bytes()
     # A shell installer starts with its interpreter line; a PowerShell one must at least not be a web page.
