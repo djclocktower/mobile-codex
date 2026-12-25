@@ -139,7 +139,7 @@ test('changes are shown and committed as the user',async()=>{
   await assert.rejects(app.call('git.commit',{message:'Add files'}),/name/i);
   git('config','user.name','Kim');git('config','user.email','kim@example.test');
   await app.call('git.commit',{message:'Add files'});assert.equal(git('log','-1','--format=%an %s').trim(),'Kim Add files');assert.equal((await app.call('git.status')).files.length,0);
-  await app.call('project.open',{key:''});assert.deepEqual(await app.call('git.status'),{git:false,branch:'',files:[]});
+  await app.call('project.open',{key:''});assert.deepEqual(await app.call('git.status'),{git:false,branch:'',files:[],askScripts:false});
 });
 test('a single agent is enough',async()=>{
   await app.close();app=await launch({data:path.join(root,'alone'),agents:['gemini'],env});

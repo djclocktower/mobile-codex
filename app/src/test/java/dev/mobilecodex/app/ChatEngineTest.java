@@ -28,7 +28,7 @@ public class ChatEngineTest {
     @Before public void setUp() throws Exception {
         new File(context.getFilesDir(), "sessions.json").delete();
         context.getSharedPreferences("projects", 0).edit().clear().commit(); context.getSharedPreferences("chat", 0).edit().clear().commit();
-        context.getSharedPreferences("settings", 0).edit().clear().commit();
+        context.getSharedPreferences("settings", 0).edit().clear().commit(); context.getSharedPreferences("commitScripts", 0).edit().clear().commit();
         project = new File(context.getFilesDir(), "workspace");
         delete(project); project.mkdirs(); delete(new File(context.getFilesDir(), "checkpoints"));
         start();
@@ -351,6 +351,18 @@ public class ChatEngineTest {
 
     // ---- Chats and projects
 
+    @Test public void aProjectsScriptsAreAskedAboutOnce() throws Exception {
+        for (String[] command : new String[][]{{"init", "-q"}, {"config", "user.name", "Sam"}, {"config", "user.email", "sam@example.test"}}) {
+            List<String> argv = new ArrayList<>(List.of("git")); argv.addAll(List.of(command)); assertEquals(0, new ProcessBuilder(argv).directory(project).start().waitFor());
+        }
+        write("a.txt", "1"); assertFalse(act("git.status", obj()).getBoolean("askScripts"));
+        write(".git/hooks/pre-commit", "#!/bin/sh\ntouch ran\n"); assertTrue(new File(project, ".git/hooks/pre-commit").setExecutable(true));
+        assertTrue(act("git.status", obj()).getBoolean("askScripts")); assertTrue(refused("git.commit", obj("message", "x")).startsWith("This project has its own scripts"));
+        act("git.commit", obj("message", "x", "scripts", false)); assertFalse(new File(project, "ran").exists());
+        stop(); start(); write("a.txt", "2"); assertFalse("the answer is kept", act("git.status", obj()).getBoolean("askScripts"));
+        act("git.commit", obj("message", "y")); assertFalse(new File(project, "ran").exists());
+        write("a.txt", "3"); act("git.commit", obj("message", "z", "scripts", true)); assertTrue(new File(project, "ran").exists());
+    }
     @Test public void chatsAreRenamedForkedAndDeletedWhileOthersWork() throws Exception {
         act("chat.setup", obj("members", array("claude"))); String id = send("One", "threadId", ""); launched(1); agent("final", "text", "First answer", "sessionId", "n"); String answer = message(0).getString("id");
         send("Two"); launched(2); agent("final", "text", "Later answer", "sessionId", "n");
@@ -364,7 +376,7 @@ public class ChatEngineTest {
     }
     @Test public void aNewProjectHasItsOwnFolderAndItsChatsStayWithIt() throws Exception {
         JSONObject created = act("project.create", obj("name", "My app")); assertTrue(created.getBoolean("available")); File folder = new File(created.getString("path")); assertTrue(folder.isDirectory()); assertFalse(created.getBoolean("git"));
-        assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[]}", act("git.status", obj()).toString());
+        assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[],\"askScripts\":false}", act("git.status", obj()).toString());
         act("chat.setup", obj("members", array("claude"), "access", "full")); send("Start", "threadId", ""); launched(1); assertEquals(created.getString("key"), run().getString("projectKey"));
         act("project.open", obj("key", "")); assertTrue(state().isNull("project")); tool("mobile_create", obj("path", "index.html", "content", "<p>hi</p>"), "c").get(5, TimeUnit.SECONDS);
         assertTrue(new File(folder, "index.html").isFile()); assertFalse(new File(project, "index.html").exists()); assertTrue("work in the background does not change what is open", state().isNull("project"));

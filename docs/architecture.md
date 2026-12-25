@@ -167,9 +167,9 @@ Approval = {
 | `checkpoint.diff` | `id, path` | `{diff}` |
 | `checkpoint.undo`, `checkpoint.redo` | `id` | Restores the files as they were before / after the turn. |
 | `project.pick`, `project.create`, `project.open`, `project.rename`, `project.remove` | | |
-| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}]}` |
+| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}], askScripts}`. `askScripts`: the project has scripts of its own that a commit would run (hooks, filters, signing), and the user was not asked yet. |
 | `git.diff` | `path` | `{diff}` |
-| `git.commit` | `message` | Commits everything shown in `git.status`. |
+| `git.commit` | `message, scripts?` | Commits everything shown in `git.status`. `scripts` (true: run the project's own scripts, false: leave them out) is the answer to `askScripts` and is remembered for the project. |
 | `files.list`, `files.read`, `files.search`, `files.grep` | `path` / `query` | |
 
 Existing native actions keep their names: `attachments.*`, `voice.*`,
@@ -236,6 +236,13 @@ In a team chat Codex asks before every patch and command (`untrusted`), which th
 app answers itself where the access setting allows it: that is how it can refuse a
 file someone else is working on. Codex's own helper agents are switched off there.
 All of them reach the same `TeamRun`.
+
+## Projects are not trusted
+
+A project may come from anywhere, so opening one starts none of its programs. Each
+Git call the app makes by itself (`ProjectGit`) switches off what the project's own
+settings name: file watchers, filters, diff programs, hooks and fetching. Only a
+commit may run them, after the user said so. The user's own global settings stay.
 
 ## Checkpoints
 

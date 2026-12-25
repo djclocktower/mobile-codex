@@ -186,7 +186,7 @@ final class Chats {
             case "project.open" -> { open(args.optString("key")); result = opened(); }
             case "project.create" -> { engine.documents.newProject(args.getString("name")); open(engine.documents.key()); result = opened(); }
             case "project.rename" -> { engine.documents.renameProject(args.getString("key"), args.getString("name")); engine.publish(); result = project(args.getString("key")); }
-            case "project.remove" -> { result = engine.removeProject(args.getString("key")); engine.rewind.forget(args.getString("key")); }
+            case "project.remove" -> { result = engine.removeProject(args.getString("key")); engine.rewind.forget(args.getString("key")); engine.context.getSharedPreferences("commitScripts", 0).edit().remove(args.getString("key")).apply(); }
             case "git.status", "git.diff", "git.commit" -> { git(action, args, reply); return true; }
             case "files.grep" -> result = engine.documents.grep(args);
             default -> { return false; }
@@ -210,15 +210,19 @@ final class Chats {
         return page(list(chat, "messages"), at);
     }
     private void git(String action, JSONObject args, Engine.Reply reply) {
-        File root = engine.documents.directDirectory();
+        File root = engine.documents.directDirectory(); String key = engine.documents.key();
+        var answers = engine.context.getSharedPreferences("commitScripts", 0);
         worker.execute(() -> {
             try {
-                if (root == null && action.equals("git.status")) reply.complete(obj("git", false, "branch", "", "files", new JSONArray()), null);
+                if (root == null && action.equals("git.status")) reply.complete(obj("git", false, "branch", "", "files", new JSONArray(), "askScripts", false), null);
                 else if (root == null) throw new IOException(t("This project's folder cannot be found."));
                 else reply.complete(switch (action) {
-                    case "git.status" -> git.status(root);
+                    case "git.status" -> { JSONObject status = git.status(root); put(status, "askScripts", Boolean.TRUE.equals(status.remove("scripts")) && !answers.contains(key)); yield status; }
                     case "git.diff" -> git.diff(root, args.getString("path"));
-                    default -> git.commit(root, args.getString("message"));
+                    default -> {
+                        if (args.has("scripts")) answers.edit().putBoolean(key, args.getBoolean("scripts")).apply();
+                        yield git.commit(root, args.getString("message"), answers.contains(key) ? (Boolean) answers.getBoolean(key, false) : null);
+                    }
                 }, null);
                 if (action.equals("git.commit")) engine.later(() -> { branches.clear(); engine.publish(); });
             } catch (Exception error) { reply.complete(null, error); }
