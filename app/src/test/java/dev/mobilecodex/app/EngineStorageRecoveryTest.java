@@ -27,8 +27,8 @@ public class EngineStorageRecoveryTest {
         Files.write(file.toPath(), corrupt);
         Engine engine = new Engine(RuntimeEnvironment.getApplication());
         try {
-            assertTrue(call(engine, "sessions.storage", obj()).getBoolean("recoveryRequired"));
-            call(engine, "runtime.stop", obj());
+            assertTrue(call(engine, "state", obj()).getJSONObject("sessionStorage").getBoolean("recoveryRequired"));
+            OnEngine.stop(engine);
             assertArrayEquals(corrupt, Files.readAllBytes(file.toPath()));
             assertThrows(ExecutionException.class, () -> call(engine, "chat.send", obj("text", "must not replace", "threadId", "")));
             assertArrayEquals(corrupt, Files.readAllBytes(file.toPath()));

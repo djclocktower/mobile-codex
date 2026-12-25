@@ -150,7 +150,7 @@ public class EngineAccountRestoreTest {
             return response(method, args);
         });
         engine.restoreAccount(); assertEquals("signed_out", handle("state").getString("authState"));
-        assertEquals("test-login", handle("auth.login").getString("loginId")); assertEquals(1, logins.get());
+        assertEquals("test-login", OnEngine.signIn(engine).getString("loginId")); assertEquals(1, logins.get());
         assertNotEquals(home, engine.processHomeForTest()); assertEquals(key, profiles.activeKey());
         assertArrayEquals(original, Files.readAllBytes(new File(home, "auth.json").toPath()));
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount(); handle("state");
@@ -192,7 +192,7 @@ public class EngineAccountRestoreTest {
             if ("model/list".equals(method)) return obj("data", new org.json.JSONArray());
             throw new AssertionError(method);
         });
-        engine.restoreAccount(); handle("state"); handle("auth.add");
+        engine.restoreAccount(); handle("state"); OnEngine.signIn(engine);
         File pending = engine.processHomeForTest(); assertNotEquals(home, pending);
         Files.write(new File(pending, "auth.json").toPath(), obj("tokens", obj("access_token", "new-test-secret")).toString().getBytes(StandardCharsets.UTF_8));
         List<JSONObject> states = observeStates();
@@ -222,10 +222,10 @@ public class EngineAccountRestoreTest {
     @Test public void explicitStopSurvivesForegroundAndManualStartResumesAutoRefresh() throws Exception {
         savedLogin(); AtomicInteger reads = new AtomicInteger();
         create((method, args) -> { if ("account/read".equals(method)) reads.incrementAndGet(); return response(method, args); });
-        engine.restoreAccount(); handle("state"); handle("runtime.stop");
+        engine.restoreAccount(); handle("state"); OnEngine.stop(engine);
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount();
         assertFalse(handle("state").getBoolean("ready")); assertEquals(1, reads.get());
-        handle("runtime.start"); assertEquals(2, reads.get());
+        OnEngine.start(engine); assertEquals(2, reads.get());
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount(); handle("state"); assertEquals(3, reads.get());
         engine.stop(); handle("state"); ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount();
         assertFalse(handle("state").getBoolean("ready")); assertEquals(3, reads.get());
@@ -237,7 +237,7 @@ public class EngineAccountRestoreTest {
             if ("account/read".equals(method)) reads.incrementAndGet();
             return response(method, args);
         });
-        engine.restoreAccount(); handle("state"); handle("auth.logout"); int count = reads.get();
+        engine.restoreAccount(); handle("state"); OnEngine.signOut(engine); int count = reads.get();
         ShadowSystemClock.advanceBy(Duration.ofMillis(60_001)); engine.restoreAccount();
         JSONObject state = handle("state");
         assertEquals(count, reads.get()); assertEquals("signed_out", state.getString("authState"));

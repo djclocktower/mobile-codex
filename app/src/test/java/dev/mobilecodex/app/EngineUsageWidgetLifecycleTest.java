@@ -129,12 +129,12 @@ public class EngineUsageWidgetLifecycleTest {
         assertTrue(quotaStarted.await(5, TimeUnit.SECONDS));
         engine.attach(UI); releaseQuota.countDown();
         completed.get(5, TimeUnit.SECONDS); drain();
-        engine.attach(UI); call("runtime.start"); drain();
+        engine.attach(UI); OnEngine.start(engine); drain();
         assertPromotedOnce();
     }
     @Test public void normalStartPromotesARetainedWidgetProcessWithoutRequiringUiAttachment() throws Exception {
         set("widgetProcess", child); set("ready", true);
-        call("runtime.start"); call("runtime.start");
+        OnEngine.start(engine); OnEngine.start(engine);
         assertPromotedOnce();
     }
     @Test public void observerAttachingDuringWidgetQuotaReadAlsoTakesOwnership() throws Exception {

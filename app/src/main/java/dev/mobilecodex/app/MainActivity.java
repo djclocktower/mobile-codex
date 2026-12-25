@@ -591,7 +591,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
                     runOnUiThread(() -> chooseProjectFile(id, content)); return;
                 }
-                if (action.equals("runtime.start") || action.equals("connect.start")) {
+                if (action.equals("connect.start")) {
                     runOnUiThread(() -> {
                         if (Build.VERSION.SDK_INT >= 33 && getSharedPreferences("notifications", 0).getBoolean("enabled", true)
                             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)

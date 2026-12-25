@@ -270,7 +270,7 @@ public class ChatEngineTest {
         }
         send("Try", "threadId", "", "to", array("codex")); until(() -> count("turn/start") == 1);
         assertEquals("never", last("turn/start").getString("approvalPolicy")); assertEquals("{\"type\":\"readOnly\",\"networkAccess\":false}", last("turn/start").getJSONObject("sandboxPolicy").toString());
-        assertTrue(engine.turns.codexTool(state().getString("threadId"), obj("turnId", "turn-1", "tool", "mobile_create", "callId", "k", "arguments", obj("path", "b.txt", "content", "x")), (value, error) -> assertNotNull(error)));
+        engine.turns.codexTool(state().getString("threadId"), obj("turnId", "turn-1", "tool", "mobile_create", "callId", "k", "arguments", obj("path", "b.txt", "content", "x")), (value, error) -> assertNotNull(error));
         assertEquals("one", read("a.txt")); assertFalse(new File(project, "b.txt").exists());
         assertEquals("no change, no checkpoint", 1, new File(context.getFilesDir(), "workspace").list().length);
     }

@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.json.JSONArray;
@@ -97,14 +98,9 @@ public class DesktopLiveTest {
             // What the page does on load; engine events only reach an attached page.
             call("desktop.ready", new JSONObject(), 60);
             System.out.println("devtools: " + call("devtools.check", new JSONObject(), 120));
-            call("runtime.start", new JSONObject(), 120);
-            JSONObject state = null;
-            for (int i = 0; i < 60; i++) {
-                state = call("state", new JSONObject(), 30);
-                if (state.optBoolean("ready")) break;
-                Thread.sleep(1000);
-            }
-            System.out.println("codex: ready=" + state.optBoolean("ready") + " auth=" + state.optString("authState") + " status=" + state.optString("status"));
+            // Settings asks for the skills; that starts Codex, signed in or not.
+            call("rpc", new JSONObject().put("method", "skills/list"), 120);
+            JSONObject state = call("state", new JSONObject(), 30);
             assertTrue("Codex did not start: " + state.optString("status"), state.optBoolean("ready"));
             assertTrue(state.getJSONObject("linux").getBoolean("enabled"));
 
@@ -121,7 +117,9 @@ public class DesktopLiveTest {
                 call("connect.cancel", new JSONObject().put("agent", id), 60);
                 assertNotEquals(id, "connecting", agent(id).getString("state"));
             }
-            JSONObject checked = call("agents.providers.check", new JSONObject().put("force", true), 320);
+            CompletableFuture<JSONObject> check = new CompletableFuture<>();
+            app.engine().agentRequest("agents.providers.check", new JSONObject().put("force", true), (result, error) -> { if (error == null) check.complete(result); else check.completeExceptionally(error); });
+            JSONObject checked = check.get(320, TimeUnit.SECONDS);
             JSONArray providers = checked.getJSONArray("providers");
             for (int i = 0; i < providers.length(); i++) {
                 JSONObject provider = providers.getJSONObject(i);
@@ -144,7 +142,7 @@ public class DesktopLiveTest {
             running.getOutputStream().write((new JSONObject().put("type", "user").put("message", new JSONObject().put("role", "user")
                 .put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", "Reply with the single word OK.")))) + "\n").getBytes(StandardCharsets.UTF_8));
             running.getOutputStream().close();
-            java.util.concurrent.CompletableFuture<String> answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<String> answer = CompletableFuture.supplyAsync(() -> {
                 try { return new String(running.getInputStream().readAllBytes(), StandardCharsets.UTF_8); } catch (Exception e) { return "unreadable: " + e; }
             });
             boolean ended = running.waitFor(180, TimeUnit.SECONDS);

@@ -27,7 +27,6 @@ public final class LinuxRuntime {
         if (!blocker.isEmpty()) throw new IllegalStateException(blocker);
     }
     public void install(File codexHome, File aliases) { requireReady(); }
-    public void repairAgents(File codexHome, File aliases) { throw new UnsupportedOperationException("Nothing to repair: Claude and Gemini run directly on this computer. Use Install / update CLI instead."); }
     public void cancel() { }
     public void setEnabled(boolean value) { if (value) requireReady(); }
     public void remove() { throw new UnsupportedOperationException("There is no separate Linux environment to remove on a PC."); }

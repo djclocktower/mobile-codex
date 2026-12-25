@@ -40,7 +40,7 @@ public class AccountProfilesTest {
         String secondKey = profiles.saveCurrent(new JSONObject().put("email", "two@example.test").put("planType", "plus")).getString("key");
         JSONArray listed = profiles.list(); assertEquals(2, listed.length());
         assertFalse(listed.toString().contains("secret-one")); assertFalse(listed.toString().contains("secret-two"));
-        profiles.switchTo(firstKey);
+        profiles.stageSwitch(firstKey); profiles.commitStagedSwitch(firstKey);
         assertTrue(accessToken().endsWith(".rotated-secret"));
         assertEquals(firstKey, profiles.activeKey());
         assertEquals(secondKey, profiles.delete(secondKey).getString("key"));
@@ -85,7 +85,7 @@ public class AccountProfilesTest {
         writeAuth("other@example.test", "other", "other-workspace", "other-secret");
         JSONObject otherAccount = new JSONObject().put("email", "other@example.test").put("planType", "pro");
         String other = profiles.saveCurrent(otherAccount).getString("key");
-        profiles.switchTo(active);
+        profiles.stageSwitch(active); profiles.commitStagedSwitch(active);
         profiles.markNeedsLogin(active);
         File saved = new File(store, "profiles/" + active + "/auth.json");
         File metadata = new File(saved.getParentFile(), "profile.json");
@@ -135,7 +135,7 @@ public class AccountProfilesTest {
         String first = profiles.saveCurrent(new JSONObject().put("email", "one@example.test")).getString("key");
         writeAuth("two@example.test", "subject-two", "workspace-two", "secret-two");
         String second = profiles.saveCurrent(new JSONObject().put("email", "two@example.test")).getString("key");
-        profiles.switchTo(first);
+        profiles.stageSwitch(first); profiles.commitStagedSwitch(first);
         profiles.stageSwitch(second);
         assertEquals(first, profiles.activeKey());
         assertTrue(accessToken().endsWith(".secret-two"));
@@ -151,7 +151,7 @@ public class AccountProfilesTest {
         writeAuth("safe@example.test", "subject", "workspace", "secret");
         AccountProfiles profiles = new AccountProfiles(codexHome, context.getFilesDir());
         String key = profiles.saveCurrent(new JSONObject().put("email", "safe@example.test")).getString("key");
-        try { profiles.switchTo("../auth"); fail("traversal must fail"); } catch (java.io.IOException expected) { }
+        try { profiles.stageSwitch("../auth"); fail("traversal must fail"); } catch (java.io.IOException expected) { }
         try { profiles.delete(key); fail("active deletion must fail"); } catch (java.io.IOException expected) { assertTrue(expected.getMessage().contains("Sign out")); }
     }
 

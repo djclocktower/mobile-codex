@@ -52,7 +52,7 @@ public class PersonalInstructionsTest {
     @Test public void engineActionsSaveOfflineAndStopTheRuntimeForReload() throws Exception {
         Engine engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new AssertionError(method); });
-        handle(engine, "runtime.start", new JSONObject());
+        OnEngine.start(engine);
         JSONObject saved = handle(engine, "instructions.save", obj("content", "Use British English."));
         assertTrue(saved.getString("path").endsWith("AGENTS.md"));
         assertFalse(handle(engine, "state", new JSONObject()).getBoolean("ready"));
@@ -66,9 +66,9 @@ public class PersonalInstructionsTest {
         Engine engine = new Engine(context); java.util.ArrayList<String> calls = new java.util.ArrayList<>();
         engine.setTestTransport((method, params) -> { calls.add(method); assertEquals("thread/resume", method); return obj(); });
         open(engine, "thread");
-        handle(engine, "runtime.start", obj()); assertEquals(1, calls.size());
+        OnEngine.start(engine); assertEquals(1, calls.size());
         handle(engine, "instructions.save", obj("content", "Use concise British English."));
-        handle(engine, "runtime.start", obj()); assertEquals(2, calls.size());
+        OnEngine.start(engine); assertEquals(2, calls.size());
         engine.io.shutdownNow(); sessions.delete();
     }
 

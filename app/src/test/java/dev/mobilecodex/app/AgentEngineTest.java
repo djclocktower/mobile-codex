@@ -25,7 +25,7 @@ public class AgentEngineTest {
         new File(context.getFilesDir(),"sessions.json").delete();
         context.getSharedPreferences("projects",0).edit().clear().commit();
         context.getSharedPreferences("workspace",0).edit().clear().commit();
-        context.getSharedPreferences("settings",0).edit().clear().putBoolean("fullTeamAccess",false).commit();
+        context.getSharedPreferences("settings",0).edit().clear().commit();
         context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();
         engine=new Engine(context);engine.setTestTransport((m,p)->{throw new AssertionError("Unexpected RPC: "+m);});
     }
@@ -40,22 +40,6 @@ public class AgentEngineTest {
     JSONObject call(String action,JSONObject args)throws Exception{CompletableFuture<JSONObject> f=new CompletableFuture<>();engine.handle(action,args,(r,e)->{if(e==null)f.complete(r);else f.completeExceptionally(e);});return f.get(5,TimeUnit.SECONDS);}
     void fails(Callable<?> action)throws Exception{try{action.call();fail("Operation should fail closed");}catch(ExecutionException expected){assertNotNull(expected.getCause());}}
     Object value(String name)throws Exception{Field f=Engine.class.getDeclaredField(name);f.setAccessible(true);return f.get(engine);}
-    @SuppressWarnings("unchecked") Map<String,JSONObject> leases()throws Exception{Field f=Engine.class.getDeclaredField("roomLeases");f.setAccessible(true);return (Map<String,JSONObject>)f.get(engine);}
-    @Test public void fullAccessIsDefaultAndRestoresRegularSettings() throws Exception {
-        context.getSharedPreferences("settings",0).edit().remove("fullTeamAccess").commit();
-        Method reload=Engine.class.getDeclaredMethod("loadTeamAccess");
-        reload.setAccessible(true);reload.invoke(engine);
-        JSONObject view=call("state",obj());
-        assertTrue(view.getBoolean("fullTeamAccess"));
-        assertEquals("danger-full-access",value("permissionMode"));
-        assertEquals("allow-all",view.getString("approvalMode"));
-        view=call("team.access.set",obj("enabled",false));
-        assertFalse(view.getBoolean("fullTeamAccess"));
-        assertEquals("workspace-write",value("permissionMode"));
-        assertEquals("ask",view.getString("approvalMode"));
-        reload.invoke(engine);
-        assertFalse(call("state",obj()).getBoolean("fullTeamAccess"));
-    }
     @Test public void chatAgentHasNoToolsAndCannotEscalateItsLease()throws Exception{
         leases().put("one",obj("runId","one","roomId","one","mode","chat","projectKey",""));
         assertEquals(0,host("tools",obj("runId","one","roomId","one")).getJSONArray("tools").length());
@@ -67,14 +51,14 @@ public class AgentEngineTest {
     @Test public void answeringAgentExcludesTerminalPermissionsAndUpdates()throws Exception{
         leases().put("one",obj("runId","one","roomId","one","mode","chat","projectKey",""));
         fails(()->call("terminal.run",obj("command","echo bad")));
-        fails(()->call("permissions.set",obj("mode","danger-full-access")));
         assertFalse(engine.canInstallUpdate());
         leases().remove("one");assertTrue(engine.canInstallUpdate());
     }
     @Test public void removedActionsAreRejected()throws Exception{
-        for(String action:List.of("rooms.list","rooms.create","rooms.send","sync.status","sync.login.start","sync.apply","chat.pro.prepare","chat.pro.complete"))
+        for(String action:List.of("rooms.list","rooms.create","rooms.send","sync.status","sync.login.start","sync.apply","chat.pro.prepare","permissions.set","agents.run","runtime.stop"))
             fails(()->call(action,obj()));
     }
+    @SuppressWarnings("unchecked") Map<String,JSONObject> leases()throws Exception{Field f=Engine.class.getDeclaredField("roomLeases");f.setAccessible(true);return (Map<String,JSONObject>)f.get(engine);}
     @Test public void readOnlyCatalogExcludesMutationsAndCommand()throws Exception{
         Method m=Engine.class.getDeclaredMethod("roomTools",String.class,boolean.class);m.setAccessible(true);
         JSONArray tools=(JSONArray)m.invoke(engine,"read",true);

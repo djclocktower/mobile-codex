@@ -472,7 +472,7 @@ final class Turns {
         for (Turn turn : turns.values()) if (turn.local.equals(local) && turn.agent.equals("codex") && (codexTurn.isEmpty() || turn.codexTurn.equals(codexTurn))) return turn;
         if (codexTurn.isEmpty()) codexTurn = engine.runningTurns.getOrDefault(local, "");
         JSONObject chat = engine.session(local);
-        Turn turn = new Turn(UUID.randomUUID().toString(), local, "codex", chat.optString("workspaceKey"), engine.legacyAccess(), "", "", true);
+        Turn turn = new Turn(UUID.randomUUID().toString(), local, "codex", chat.optString("workspaceKey"), engine.access(chat), "", "", true);
         turn.codexTurn = codexTurn; turns.put(turn.id, turn);
         return turn;
     }
@@ -749,14 +749,12 @@ final class Turns {
         for (Turn turn : turns.values()) changed |= approvals.resolved(codexSource(turn, request));
         if (changed) engine.publish();
     }
-    /** A call of one of the app's tools that Codex makes. False when its turn was not started here. */
-    boolean codexTool(String local, JSONObject p, Engine.Reply reply) {
-        String codexTurn = p.optString("turnId");
-        if (!owns(local, codexTurn)) return false;
-        Turn turn = codex(local, codexTurn); String tool = p.optString("tool"), call = p.optString("callId"); JSONObject args = p.optJSONObject("arguments");
-        if (turn == null) reply.complete(null, new IOException("This was stopped."));
-        else permit(turn, tool, args, call, decision -> { if (decision.allowed()) tool(turn, tool, args, call, reply); else reply.complete(null, new IOException(decision.refusal())); });
-        return true;
+    /** A call of one of the app's tools that Codex makes. */
+    void codexTool(String local, JSONObject p, Engine.Reply reply) throws Exception {
+        Turn turn = codex(local, p.optString("turnId")); String tool = p.optString("tool"), call = p.optString("callId"); JSONObject args = p.getJSONObject("arguments");
+        if (turn == null) throw new IOException("This was stopped.");
+        if (turn.message == null) adopt(turn, call);
+        permit(turn, tool, args, call, decision -> { if (decision.allowed()) tool(turn, tool, args, call, reply); else reply.complete(null, new IOException(decision.refusal())); });
     }
 
     private static List<String> agents(JSONArray ids) {

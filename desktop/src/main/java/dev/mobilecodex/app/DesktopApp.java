@@ -43,10 +43,6 @@ final class DesktopApp implements Engine.Ui {
 
     DesktopApp(DesktopContext context, String version) {
         this.context = context; this.version = version;
-        // On a phone the app's own sandbox bounds what agents can touch. On a PC they run as the
-        // user, so a new installation starts with approvals instead of unrestricted access.
-        android.content.SharedPreferences settings = context.getSharedPreferences("settings", 0);
-        if (!settings.contains("fullTeamAccess")) settings.edit().putBoolean("fullTeamAccess", false).commit();
         engine = new Engine(context, "pc", version);
         context.onBroadcast(this::taskNotification);
     }

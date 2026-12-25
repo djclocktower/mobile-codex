@@ -75,21 +75,10 @@ public final class LinuxRuntime implements AutoCloseable {
         if (!supported()) throw new IllegalStateException(t("This device does not support the Linux runtime."));
         if (installed()) { state = "ready"; changed(); return; }
         if (hasFiles()) throw new IllegalStateException(t("The previous Linux installation is incomplete. Remove it, then install again."));
-        startDownload(codexHome,aliases,rootfs);
-    }
-
-    /** Create a separate, verified provider environment without touching the existing shell or user files. */
-    synchronized void repairAgents(File codexHome,File aliases){
-        if(busy||!enabled||!installed()||!supported())throw new IllegalStateException("Enable phone tools and wait for setup to finish.");
-        if(Files.exists(agentRoot.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IllegalStateException("Separate provider tools already exist.");
-        startDownload(codexHome,aliases,agentRoot);
-    }
-
-    private void startDownload(File codexHome, File aliases,File destination){
         if (availableBytes() < requiredFreeBytes()) throw new IllegalStateException(t("There is not enough free space to install the Linux runtime."));
         busy = true; cancelled.set(false); error = ""; downloaded = 0; total = manifest.optLong("compressedBytes"); state = "downloading";
         changed();
-        worker.execute(() -> installWorker(codexHome, aliases,destination));
+        worker.execute(() -> installWorker(codexHome, aliases));
     }
 
     public void cancel() {
@@ -171,7 +160,7 @@ public final class LinuxRuntime implements AutoCloseable {
     public void stop() { cancel(); }
     @Override public void close() { cancel(); worker.shutdownNow(); }
 
-    private void installWorker(File codexHome, File aliases,File destination) {
+    private void installWorker(File codexHome, File aliases) {
         File stage = null;
         try {
             cleanupStaging();
@@ -197,8 +186,8 @@ public final class LinuxRuntime implements AutoCloseable {
                 StandardOpenOption.CREATE_NEW);
             synchronized (this) {
                 checkCancelled(); committing = true;
-                if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Linux rootfs changed during installation");
-                Files.move(new File(stage, ROOTFS).toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE);
+                if (Files.exists(rootfs.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Linux rootfs changed during installation");
+                Files.move(new File(stage, ROOTFS).toPath(), rootfs.toPath(), StandardCopyOption.ATOMIC_MOVE);
                 state = "ready"; error = ""; downloaded = total;
             }
         } catch (Exception e) {

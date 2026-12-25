@@ -83,7 +83,7 @@ public class LinuxCodexStartupTest {
 
     @After public void tearDown() throws Exception {
         if (engine == null) return;
-        try { call("runtime.stop", obj()); }
+        try { OnEngine.stop(engine); }
         finally {
             engine.io.shutdownNow();
             ((ScheduledExecutorService) field(Engine.class, "timer").get(engine)).shutdownNow();

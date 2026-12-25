@@ -52,16 +52,6 @@ public final class Engine {
     /** Turn ids are scoped to their server thread. The UI may move to another
      * conversation while an earlier thread continues in the same app-server. */
     final Map<String, String> runningTurns = new HashMap<>();
-    private String toolRequestThread = "";
-    private String permissionMode, approvalMode;
-    private boolean fullTeamAccess;
-    // Overlay the user's normal settings so disabling team access restores them.
-    private void loadTeamAccess() {
-        var prefs = context.getSharedPreferences("settings", 0);
-        fullTeamAccess = prefs.getBoolean("fullTeamAccess", true);
-        permissionMode = fullTeamAccess ? "danger-full-access" : prefs.getString("permissions", "workspace-write");
-        approvalMode = fullTeamAccess ? "allow-all" : prefs.getString("approvalMode", "ask");
-    }
     private final TerminalSession terminal = new TerminalSession((name, data) -> {
         event(name, data);
         if (name.equals("terminal.state") && !data.optBoolean("running") && !io.isShutdown()) io.execute(this::stopServiceIfIdle);
@@ -113,7 +103,6 @@ public final class Engine {
     public Engine(Context context, String platform, String version) {
         this.context = context; this.platform = platform; this.version = version;
         usageWidgets = new UsageWidgetStore(context);
-        loadTeamAccess();
         documents = new DocumentStore(context);
         images = new ImageStore(context);
         attachments = new AttachmentStore(context, images);
@@ -220,7 +209,7 @@ public final class Engine {
             "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders), "localModels", providerSettings.localProfiles(),
             "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
-            "fullTeamAccess", fullTeamAccess, "approvalMode", approvalMode, "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
+            "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
             "cwd", projectDirectory().getAbsolutePath(), "terminal", terminal.snapshot());
         chats.addTo(view);
         return view;
@@ -444,18 +433,8 @@ public final class Engine {
             } catch (Exception error) { reply.complete(null, unwrap(error)); }
             return;
         }
-        if (action.startsWith("agents.")) {
-            // Native run/stop/setup RPCs are internal; the WebView only requests the catalog.
-            if(!Set.of("agents.providers","agents.providers.check","agents.local.models").contains(action)){
-                reply.complete(null,new IOException(t("This agent request is not supported.")));return;
-            }
-            if(action.equals("agents.local.models"))try{ProviderSettings.localBase(args.optString("baseUrl"));}
-            catch(Exception error){reply.complete(null,error);return;}
-            bridgeRequest(action, args, reply);
-            return;
-        }
         // Never queue consent revocation behind a slow engine/tool operation.
-        if (Set.of("phone.stop", "chat.stop", "runtime.stop", "auth.logout").contains(action)) PhoneUseService.stopControl();
+        if (Set.of("phone.stop", "chat.stop").contains(action)) PhoneUseService.stopControl();
         // Installation cancellation must not queue behind a long Codex RPC.
         if (action.equals("linux.cancel")) { linux.cancel(); reply.complete(linux.status(), null); return; }
         io.execute(() -> {
@@ -464,7 +443,6 @@ public final class Engine {
                     throw new IOException(t("Chat history cannot be saved until recovery. The original is preserved."));
                 if (chats.handle(action, args, reply)) return;
                 switch (action) {
-                    case "sessions.storage" -> reply.complete(sessionStore.status(), null);
                     case "sessions.recover" -> {
                         ensureRuntimeSettingsIdle();
                         if (!args.optBoolean("acceptOlderSnapshot")) throw new IOException(t("Confirm restoring the older history."));
@@ -474,27 +452,8 @@ public final class Engine {
                     }
                     case "state" -> reply.complete(snapshot(), null);
                     case "phone.stop" -> { publish(); reply.complete(snapshot(), null); }
-                    case "runtime.start" -> { autoRestorePaused = false; start(); reply.complete(snapshot(), null); }
-                    case "auth.refresh" -> { refreshAccount(); reply.complete(snapshot(), null); }
-                    case "models.refresh" -> {
-                        start();
-                        JSONArray latest = call("model/list", obj("limit", 100, "includeHidden", false), 10).optJSONArray("data");
-                        if (latest == null) throw new IOException(t("Invalid model list response."));
-                        models = latest; publish(); reply.complete(obj("models", models), null);
-                    }
                     case "devtools.check" -> { JSONObject result = devTools.check(codexHome.root(), runtimeAliases()); publish(); reply.complete(result, null); }
                     case "linux.status" -> reply.complete(linux.status(), null);
-                    case "linux.repairAgents" -> {
-                        ensureRuntimeSettingsIdle();
-                        if(loginInProgress||agentRequests.get()>0)throw new IOException("Wait for account checks to finish.");
-                        context.startForegroundService(new Intent(context,EngineService.class));
-                        try{
-                            linux.repairAgents(codexHome.root(),runtimeAliases());
-                            if(agentBridge!=null){agentBridge.close();agentBridge=null;}
-                            agentProviders=new JSONArray();
-                            publish();reply.complete(linux.status(),null);
-                        }catch(Exception e){stopServiceIfIdle();throw e;}
-                    }
                     case "linux.install" -> {
                         context.startForegroundService(new Intent(context, EngineService.class));
                         try { linux.install(codexHome.root(), runtimeAliases()); reply.complete(linux.status(), null); }
@@ -516,50 +475,9 @@ public final class Engine {
                         linux.remove(); serverThreadId = "";
                         publish(); reply.complete(linux.status(), null);
                     }
-                    case "runtime.stop" -> { autoRestorePaused = true; linux.cancel(); stopNow(); reply.complete(snapshot(), null); }
-                    case "auth.login" -> reply.complete(beginLogin(false), null);
-                    case "auth.add" -> reply.complete(beginLogin(true), null);
-                    case "auth.cancel" -> reply.complete(cancelLogin(args), null);
                     case "connect.start", "connect.open", "connect.code", "connect.cancel", "connect.signOut", "agent.set" -> connections.handle(action, args, reply);
-                    case "auth.switch", "connect.switch" -> { switchAccount(args.getString("key")); reply.complete(snapshot(), null); }
-                    case "auth.remove", "connect.remove" -> { accountProfiles.delete(args.getString("key")); publish(); reply.complete(snapshot(), null); }
-                    case "auth.logout" -> { logout(); reply.complete(obj("ok", true), null); }
-                    case "team.access.set" -> {
-                        ensureEngineIdle();
-                        boolean enabled = args.getBoolean("enabled");
-                        context.getSharedPreferences("settings",0).edit().putBoolean("fullTeamAccess",enabled).apply();
-                        loadTeamAccess();
-                        // Rebind the Codex sandbox before the next turn, even if currently offline.
-                        serverThreadId = "";
-                        publish(); reply.complete(snapshot(),null);
-                    }
-                    case "permissions.set" -> {
-                        ensureEngineIdle();
-                        String mode = args.getString("mode");
-                        if (!Set.of("read-only", "workspace-write", "danger-full-access").contains(mode)) throw new IOException(t("Invalid permission mode."));
-                        if(fullTeamAccess)throw new IOException("Turn off Full tool access in the chat menu first.");
-                        permissionMode = mode;
-                        context.getSharedPreferences("settings", 0).edit().putString("permissions", mode).apply();
-                        if (active != null && ready) resumeRemote(true);
-                        publish(); reply.complete(obj("ok", true), null);
-                    }
-                    case "approvals.set" -> {
-                        ensureEngineIdle(); String mode = args.getString("mode");
-                        if (!Set.of("ask", "auto-review", "allow-all").contains(mode)) throw new IOException(t("Invalid approval handling mode."));
-                        if(fullTeamAccess)throw new IOException("Turn off Full tool access in the chat menu first.");
-                        approvalMode = mode; context.getSharedPreferences("settings", 0).edit().putString("approvalMode", mode).apply();
-                        if (active != null && ready) resumeRemote(true);
-                        publish(); reply.complete(obj("ok", true), null);
-                    }
-                    case "config.read" -> { File config = new File(codexHome.root(), "config.toml"); reply.complete(obj("content", config.exists() ? dev.mobilecodex.app.core.Utf8Files.read(config.toPath()) : ""), null); }
-                    case "config.save" -> {
-                        ensureEngineIdle(); dev.mobilecodex.app.core.Utf8Files.write(new File(codexHome.root(), "config.toml").toPath(), args.getString("content"));
-                        stopCodex(); reply.complete(obj("ok", true), null);
-                    }
-                    case "settings.provider.save" -> { ensureEngineIdle(); providerSettings.saveDefault(args); publish(); reply.complete(snapshot(),null); }
-                    case "settings.local.add" -> { ensureEngineIdle(); providerSettings.addLocal(args); publish(); reply.complete(snapshot(),null); }
-                    case "settings.local.remove" -> { ensureEngineIdle(); providerSettings.removeLocal(args.getString("key")); publish(); reply.complete(snapshot(),null); }
-                    case "settings.widgets.set" -> { ensureEngineIdle(); providerSettings.setWidgets(args.getBoolean("enabled")); serverThreadId=""; publish(); reply.complete(snapshot(),null); }
+                    case "connect.switch" -> { switchAccount(args.getString("key")); reply.complete(snapshot(), null); }
+                    case "connect.remove" -> { accountProfiles.delete(args.getString("key")); publish(); reply.complete(snapshot(), null); }
                     case "instructions.provider.read" -> {
                         if(!linux.status().optBoolean("installed"))throw new IOException(t("Install the Linux environment first."));
                         reply.complete(providerInstructions.read(args.getString("provider")),null);
@@ -605,7 +523,6 @@ public final class Engine {
                     case "files.list" -> { requireFileScope(args); reply.complete(documents.list(args.optString("path", "")), null); }
                     case "files.search" -> { requireFileScope(args); reply.complete(documents.search(args.getString("query")), null); }
                     case "files.read" -> { requireFileScope(args); reply.complete(documents.read(args.getString("path")), null); }
-                    case "files.mention" -> { requireFileScope(args); reply.complete(documents.mention(args.getString("path"), attachments), null); }
                     case "outputs.prepare" -> {
                         requireScope(args);
                         if(!args.has("expectedThreadId"))throw new IOException("Missing conversation.");
@@ -622,7 +539,6 @@ public final class Engine {
                     case "projects.create" -> { ensureEngineIdle(); JSONObject created = documents.createProject(args.getString("name")); clearActive(); publish(); reply.complete(created, null); }
                     case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
                     case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
-                    case "documents.projects" -> reply.complete(obj("projects", documents.projects()), null);
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
                     case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
@@ -852,7 +768,7 @@ public final class Engine {
     private void restoreConversation() throws Exception {
         // Retry tombstones only in the conversation's HOME, before resuming it.
         retryPendingDeletions();
-        if (active != null && active.optString("workspaceKey").equals(documents.key()) && documents.workspace().optBoolean("available")) resumeRemote(false);
+        if (active != null && active.optString("workspaceKey").equals(documents.key()) && documents.workspace().optBoolean("available")) resumeRemote();
     }
     void codexDisconnected(Process launched, RpcClient connection, Throwable error, RuntimeFailure.Tail stderrTail) {
         if (process != launched || rpc != connection) return;
@@ -924,16 +840,15 @@ public final class Engine {
                 }
         }
     }
-    private JSONObject beginLogin(boolean add) throws Exception {
-        boolean preparing = false;
+    JSONObject beginLogin() throws Exception {
+        boolean preparing = false, add = false;
         try {
             ensureEngineIdle();
             autoRestorePaused = false;
             // Re-login must not validate a revoked token before reaching the sign-in.
             // Use the existing isolated transaction so cancellation preserves the profile.
-            // Settings exposes Add account even when there is no current login to preserve.
-            if (add && accountProfiles.hasNoActiveLogin()) add = false;
-            else if (!add && accountProfiles.needsIsolatedRelogin()) add = true;
+            // Without a current login there is nothing to preserve.
+            add = !accountProfiles.hasNoActiveLogin();
             preparing = true;
             pendingLogin = "";
             if (add) {
@@ -971,11 +886,11 @@ public final class Engine {
         }
     }
 
-    private JSONObject cancelLogin(JSONObject params) throws Exception {
+    JSONObject cancelLogin(JSONObject params) throws Exception {
         try { return call("account/login/cancel", params); }
         finally { loginInProgress = false; pendingLogin = ""; restoreAccountAfterCancelledLogin(); }
     }
-    private void logout() throws Exception {
+    void logout() throws Exception {
         ensureEngineIdle(); start(); call("account/logout", new JSONObject());
         pendingLogin = "";
         accountProfiles.removeActiveProfile();
@@ -1073,16 +988,9 @@ public final class Engine {
             + "Use the normal approval policy for Linux commands and package installations. PRoot does not grant Android root or provide a security sandbox. "
             + "Host credentials are not automatically available inside Linux. Do not copy them to work around login requirements. Model inference remains online.";
     }
-    /** What Codex may do in the open chat when it is not told so for a single turn. */
-    private JSONObject openLimits() {
-        return active != null && active.has("access") ? Turns.codexLimits(chats.access(active), false) : obj("sandbox", permissionMode, "approvalPolicy", approvalPolicy());
-    }
-    private String approvalPolicy() { return "allow-all".equals(approvalMode) ? "never" : "on-request"; }
-    private String approvalsReviewer() { return "auto-review".equals(approvalMode) ? "auto_review" : "user"; }
     JSONObject threadStartParams(String model) throws Exception {
         model = resolvedModel(model);
-        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "sandbox", openLimits().opt("sandbox"), "approvalPolicy", openLimits().opt("approvalPolicy"), "approvalsReviewer", approvalsReviewer(),
-            "developerInstructions", workspaceInstructions(model), "dynamicTools", ToolCatalog.all());
+        JSONObject params = obj("cwd", projectDirectory().getAbsolutePath(), "developerInstructions", workspaceInstructions(model), "dynamicTools", ToolCatalog.all());
         if (!model.isEmpty()) params.put("model", model);
         return params;
     }
@@ -1091,7 +999,6 @@ public final class Engine {
         if (session.has("codexThreadId")) return session.optString("codexThreadId");
         return session.has("sessionVersion") ? "" : session.optString("id");
     }
-    private String activeCodexThreadId() { return codexThreadId(active); }
     private JSONObject sessionByCodexThreadId(String remoteId) {
         if (remoteId == null || remoteId.isBlank()) return null;
         for (int i = 0; i < sessions.length(); i++) {
@@ -1104,16 +1011,15 @@ public final class Engine {
         JSONObject value = sessionByCodexThreadId(remoteId);
         return value == null ? "" : value.optString("id");
     }
-    /** thread/resume schema accepts cwd and instructions but not dynamicTools. */
-    private void resumeRemote(boolean force) throws Exception { resumeRemote(force, active == null ? "" : active.optString("model")); }
-    private void resumeRemote(boolean force, String model) throws Exception {
-        String remoteId = activeCodexThreadId();
-        if (active == null || remoteId.isEmpty() || (!force && remoteId.equals(serverThreadId))) return;
+    private void resumeRemote() throws Exception {
+        String remoteId = codexThreadId(active);
+        if (remoteId.isEmpty() || remoteId.equals(serverThreadId)) return;
         if (!active.optString("workspaceKey").equals(documents.key()))
             throw new IOException(t("Reconnect this conversation's original work folder."));
         documents.requireWorkspaceAvailable();
+        JSONObject limits = Turns.codexLimits(chats.access(active), false);
         call("thread/resume", obj("threadId", remoteId, "excludeTurns", true, "cwd", projectDirectory().getAbsolutePath(),
-            "sandbox", openLimits().opt("sandbox"), "approvalPolicy", openLimits().opt("approvalPolicy"), "approvalsReviewer", approvalsReviewer(), "developerInstructions", workspaceInstructions(resolvedModel(model))));
+            "sandbox", limits.opt("sandbox"), "approvalPolicy", limits.opt("approvalPolicy"), "approvalsReviewer", "user", "developerInstructions", workspaceInstructions(resolvedModel(active.optString("model")))));
         serverThreadId = remoteId;
         restoreImageHistory(active);
     }
@@ -1199,8 +1105,6 @@ public final class Engine {
     }
     List<String> members(JSONObject chat) { return chats.members(chat); }
     String access(JSONObject chat) { return chats.access(chat); }
-    /** What the app-wide settings before the choice per chat allow. */
-    String legacyAccess() { return permissionMode.equals("read-only") ? "read" : fullTeamAccess || approvalMode.equals("allow-all") ? "full" : "ask"; }
     boolean working(String id) { return turns.busy(id) || runningTurns.containsKey(id); }
     /** Whether an agent can be used; null while that is not known yet. */
     Boolean connected(String agent) {
@@ -1560,7 +1464,6 @@ public final class Engine {
         JSONObject m = obj("id", id, "role", "assistant", "text", "");
         messages.put(m); return m;
     }
-    private void onRequest(Object id, String method, JSONObject p) { onRequest(rpc, id, method, p); }
     private void onRequest(RpcClient connection, Object id, String method, JSONObject p) {
         try {
             if (!method.equals("item/tool/call")) {
@@ -1573,35 +1476,14 @@ public final class Engine {
                 return;
             }
             String requestThreadId = localIdForCodexThread(p.optString("threadId"));
-            JSONObject requestSession = session(requestThreadId);
-            if (requestSession == null) throw new IOException(t("Could not find the task for this conversation."));
-            String requestWorkspaceKey = requestSession.optString("workspaceKey");
-            String tool = p.getString("tool"); JSONObject args = p.getJSONObject("arguments");
-            if (turns.codexTool(requestThreadId, p, (result, error) -> {
+            if (requestThreadId.isEmpty()) throw new IOException(t("Could not find the task for this conversation."));
+            turns.codexTool(requestThreadId, p, (result, error) -> {
                 try { connection.respond(id, error != null ? ToolCatalog.result(false, unwrap(error).getMessage()) : ToolCatalog.result(result)); }
                 catch (IOException gone) { /* Codex ended meanwhile. */ }
-            })) return;
-            String previousToolThread = toolRequestThread;
-            toolRequestThread = requestThreadId;
-            try { withWorkspace(requestWorkspaceKey, () -> {
-                if (PhoneToolCatalog.NAMES.contains(tool)) {
-                    if (tool.equals("mobile_phone_action") && permissionMode.equals("read-only"))
-                        throw new IOException(t("Read-only mode permits screen inspection only. Change work permissions to control the device."));
-                    connection.respond(id, PhoneUseService.execute(context, tool, args));
-                } else if (ToolCatalog.WRITE.contains(tool)) {
-                    connection.respond(id, ToolCatalog.result(true, mutate(tool, args).toString()));
-                } else connection.respond(id, ToolCatalog.result(true, look(tool, args).toString()));
-                return null;
-            }); } finally { toolRequestThread = previousToolThread; }
+            });
         } catch (Exception e) {
-            if (connection != null) try { connection.respond(id, ToolCatalog.result(false, unwrap(e).getMessage())); } catch (IOException ignored) {}
+            try { connection.respond(id, ToolCatalog.result(false, unwrap(e).getMessage())); } catch (IOException ignored) {}
         }
-    }
-    private JSONObject mutate(String operation, JSONObject args) throws Exception {
-        if (!ToolCatalog.WRITE.contains(operation)) throw new IOException(t("Unsupported file operation."));
-        if (permissionMode.equals("read-only")) throw new IOException(t("Currently in read-only mode. Change the permission setting."));
-        JSONObject result = documents.commit(documents.prepare(operation, args)); filesChanged(result);
-        return result;
     }
     /** The tools that only look at the project. */
     JSONObject look(String tool, JSONObject args) throws Exception {
@@ -1672,13 +1554,6 @@ public final class Engine {
             documents.selectProject(previous);
             if (--borrowed == 0 && publishLater) { publishLater = false; publish(); }
         }
-    }
-    private void filesChanged(JSONObject result) {
-        try {
-            JSONObject payload = new JSONObject(result.toString());
-            payload.put("threadId", toolRequestThread.isBlank() ? threadId : toolRequestThread);
-            event("files.changed", payload);
-        } catch (Exception ignored) { event("files.changed", result); }
     }
     static String providerBootstrap(String action,String binary,String install){
         String check="/usr/bin/python3 -c 'import ssl, json, pty' >/dev/null 2>&1 && /usr/bin/curl --version >/dev/null 2>&1 && test -s /etc/ssl/certs/ca-certificates.crt";
@@ -1830,7 +1705,7 @@ public final class Engine {
             return obj("authState", authState, "authError", t(authError), "account", account, "accounts", accountProfiles.list(), "models", rows,
                 "rateLimits", rateLimits, "observedAt", codexQuotaObservedAt);
         }
-        public JSONObject beginCodexLogin() throws Exception { return beginLogin(true); }
+        public JSONObject beginCodexLogin() throws Exception { return beginLogin(); }
         public void cancelCodexLogin(String loginId) throws Exception { cancelLogin(obj("loginId", loginId)); }
         public void signOutCodex() throws Exception { logout(); }
         public JSONObject linux() { return linux.status(); }
