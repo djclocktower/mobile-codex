@@ -64,7 +64,9 @@ public final class Engine {
     public final DocumentStore documents;
     final ImageStore images;
     final AttachmentStore attachments;
-    public final ExecutorService io = Executors.newSingleThreadExecutor();
+    public final ExecutorService io = Executors.newSingleThreadExecutor(work -> {
+        Thread thread = new Thread(work, "engine"); thread.setUncaughtExceptionHandler(this::survive); return thread;
+    });
     final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private volatile Ui ui;
     private final Set<Ui> observers = new CopyOnWriteArraySet<>();
@@ -359,6 +361,14 @@ public final class Engine {
         if (persisting) return;
         persisting = true;
         timer.schedule(() -> later(() -> { if (persisting) persist(); }), 10, TimeUnit.SECONDS);
+    }
+    /** A mistake in one piece of work is told, but does not end the app and with it every agent at work. */
+    private void survive(Thread thread, Throwable failure) {
+        Thread.UncaughtExceptionHandler end = Thread.getDefaultUncaughtExceptionHandler();
+        if (!(failure instanceof Exception) && end != null) { end.uncaughtException(thread, failure); return; }
+        failure.printStackTrace();
+        event("error", obj("operation", "engine", "message", t("Something went wrong in the app. If an agent does not go on, stop it and try again.")));
+        later(this::publish);
     }
     void later(Runnable work) { if (!io.isShutdown()) io.execute(work); }
     /** A JobService owns the execution window; quota refresh never sends a model prompt. */

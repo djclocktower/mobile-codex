@@ -261,8 +261,11 @@ final class Teams {
     private void look(Member member, Collection<HostCommand> commands, Runnable then) {
         Live live = member.live;
         engine.rewind.look(live.watch, List.copyOf(commands), (found, last) -> {
-            if (lives.get(live.local) == live) {
+            try {
+                if (lives.get(live.local) != live) return;
                 Map<Change, List<String>> changes = new LinkedHashMap<>();
+                // A name that would be a place elsewhere on another system, such as "C:notes", cannot be claimed.
+                found.keySet().retainAll(inside(member, List.copyOf(found.keySet())));
                 found.entrySet().stream().limit(MOST_FILES).forEach(file -> {
                     // The time a file was written tells apart commands of several members. A copied file can carry an older one.
                     long written = file.getValue() >= last ? file.getValue() : last;
@@ -277,8 +280,7 @@ final class Teams {
                 List<TeamRun.Command> next = new ArrayList<>();
                 changes.forEach((change, paths) -> next.addAll(live.run.commandChanged(change.who.id, change.written, paths, change.others, System.currentTimeMillis())));
                 if (!changes.isEmpty()) act(live, next);
-            }
-            then.run();
+            } finally { then.run(); } // The team waits for this.
         });
     }
 

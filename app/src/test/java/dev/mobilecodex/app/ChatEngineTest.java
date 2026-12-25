@@ -368,6 +368,15 @@ public class ChatEngineTest {
         act("chat.delete", obj("id", id)); File[] stores = new File(context.getFilesDir(), "checkpoints").listFiles(); assertEquals(1, stores.length);
         until(() -> { String[] kept = new File(stores[0], "skipped").list(); return kept == null || kept.length == 0; });
     }
+    @Test public void aMistakeInOnePieceOfWorkEndsNeitherTheAppNorTheAgents() throws Exception {
+        act("chat.setup", obj("members", array("claude"))); send("Hi", "threadId", ""); launched(1); Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler(); List<Throwable> ended = new CopyOnWriteArrayList<>();
+        Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> ended.add(failure));
+        try {
+            events.clear(); engine.later(() -> { throw new IllegalArgumentException("C:notes.txt"); }); until(() -> events.stream().anyMatch(row -> row.optString("name").equals("error"))); assertEquals(List.of(), ended);
+            agent("final", "text", "Hello", "sessionId", "n"); assertEquals("complete", message(0).getString("status"));
+            engine.later(() -> { throw new OutOfMemoryError("test"); }); until(() -> ended.size() == 1);
+        } finally { Thread.setDefaultUncaughtExceptionHandler(before); }
+    }
     @Test public void aTeamThatWasCutOffWithTheAppCanStillBeUndone() throws Exception {
         act("chat.setup", obj("members", array("claude", "gemini"), "lead", "claude", "access", "full")); String id = send("Build it", "threadId", ""); launched(1);
         tool("team_assign", obj("tasks", array(obj("title", "One", "brief", "Do it", "owner", "gemini"))), "t1").get(5, TimeUnit.SECONDS); launched(2);
