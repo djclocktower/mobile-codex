@@ -516,7 +516,8 @@ final class Turns {
     void codexCompleted(String local, JSONObject ended) {
         String id = ended == null ? "" : ended.optString("id"), status = ended == null ? "" : ended.optString("status"); JSONObject error = ended == null ? null : ended.optJSONObject("error");
         for (Turn turn : new ArrayList<>(turns.values())) {
-            if (!turn.local.equals(local) || !turn.agent.equals("codex") || !id.isEmpty() && !turn.codexTurn.isEmpty() && !turn.codexTurn.equals(id)) continue;
+            // The end of a stopped turn can arrive when the next one is still waiting for its snapshot.
+            if (!turn.local.equals(local) || !turn.agent.equals("codex") || !id.isEmpty() && !turn.codexTurn.equals(id)) continue;
             if (turn.message == null) { turns.remove(turn.id); approvals.cancel(turn.id); past.add(id); }
             else if (status.equals("interrupted")) finish(turn, "interrupted", "");
             else if (status.equals("failed") || error != null) fail(turn, error == null ? "" : (error.optString("codexErrorInfo") + " " + error.optString("message")).replaceFirst("^(other|null)? ", ""));

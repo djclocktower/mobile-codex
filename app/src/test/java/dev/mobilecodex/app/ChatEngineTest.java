@@ -213,6 +213,18 @@ public class ChatEngineTest {
         assertEquals("the step ends where it began", "done", messages.getJSONObject(1).getJSONArray("parts").getJSONObject(0).getString("state"));
         assertEquals("Skip the tests", messages.getJSONObject(2).getString("text")); assertEquals("Skipped them.", messages.getJSONObject(3).getString("text")); assertFalse(thread().getBoolean("working"));
     }
+    @Test public void theLateEndOfAStoppedCodexTurnLeavesTheNextOneAlone() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"))); String id = send("Build it", "threadId", ""); until(() -> count("turn/start") == 1);
+        Method notified = Engine.class.getDeclaredMethod("onNotification", String.class, JSONObject.class); notified.setAccessible(true);
+        // All at once, so that the next turn is still waiting for its snapshot.
+        engine.io.submit(() -> {
+            engine.turns.stop(id); engine.turns.send(obj("threadId", id, "text", "Do that instead"));
+            return notified.invoke(engine, "turn/completed", obj("threadId", "remote-1", "turn", obj("id", "turn-1", "status", "interrupted")));
+        }).get(10, TimeUnit.SECONDS);
+        until(() -> count("turn/start") == 2); assertEquals("streaming", message(0).getString("status"));
+        item("item/completed", obj("id", "m1", "type", "agentMessage", "text", "Done.")); notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-2", "status", "completed"));
+        assertEquals("complete", message(0).getString("status")); assertEquals("Done.", message(0).getString("text"));
+    }
     @Test public void stopKeepsWhatWasDoneAndTheQueue() throws Exception {
         act("chat.setup", obj("members", array("claude"))); send("Work", "threadId", ""); launched(1); agent("delta", "text", "Half"); send("Later");
         CompletableFuture<JSONObject> waiting = permission("mobile_exec", obj("command", "rm -r x"), "c1"); approval();
