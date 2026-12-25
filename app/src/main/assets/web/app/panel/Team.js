@@ -8,7 +8,7 @@ import {RUN_STATUS, towards} from '../work.js';
 import {Markdown} from '../chat/Markdown.js';
 import {stepLabel} from '../chat/Steps.js';
 
-const ACTIVE = ['working', 'changes', 'review'], CLOSED = ['done', 'failed', 'skipped'];
+const CLOSED = ['done', 'failed', 'skipped'];
 const TASK_ICON = {waiting: 'clock', review: 'eye', done: 'check', failed: 'warn', skipped: 'minus'};
 const TASK_WORD = {waiting: 'Waiting', working: 'Working', review: 'Being checked', changes: 'Fixing', done: 'Done', failed: 'Did not work', skipped: 'Stopped'};
 const quoted = title => '“' + title + '”';
