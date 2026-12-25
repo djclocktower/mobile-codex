@@ -78,10 +78,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private boolean loaded, foreground;
     private AppUpdates updates;
     private String pendingPickerId, pendingSkillId;
-    private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40;
-    private String pendingProjectRequest, pendingProjectExport;
     private String pendingImageId;
-    private String reconnectProjectKey = "", pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
+    private String pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
     private final java.util.ArrayDeque<String> pendingUiEvents = new java.util.ArrayDeque<>();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -94,11 +92,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
         engine = ((MobileCodexApp) getApplication()).engine();
         updates = ((MobileCodexApp) getApplication()).updates();
         if (savedInstanceState != null) { pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
-        // Request IDs belong to the old WebView. A recreated page must start a new import preview.
-        if (savedInstanceState != null) { pendingProjectExport = savedInstanceState.getString("projectExport"); }
         if (savedInstanceState != null) pendingImageId = savedInstanceState.getString("imageId");
         if (savedInstanceState != null) {
-            reconnectProjectKey = savedInstanceState.getString("reconnectProjectKey", "");
             attachmentDraftKey = savedInstanceState.getString("attachmentDraftKey");
             exportAttachmentId = savedInstanceState.getString("exportAttachmentId");
         }
@@ -199,11 +194,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
         super.onStop();
     }
     @Override protected void onSaveInstanceState(Bundle out) {
-        out.putString("reconnectProjectKey", reconnectProjectKey);
         out.putString("attachmentDraftKey", attachmentDraftKey);
         out.putString("exportAttachmentId", exportAttachmentId);
         out.putString("imageId", pendingImageId);
-        out.putString("projectExport", pendingProjectExport);
         out.putString("skillId", pendingSkillId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
@@ -267,65 +260,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private void respond(String id, JSONObject result, Throwable error) {
         event("response", obj("id", id, "result", result, "error", error == null ? null : error.getMessage()));
     }
-    private void chooseFolder(String id, String projectKey) {
+    private void chooseFolder(String id) {
         if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("Folder selection is already in progress."))); return; }
         pendingPickerId = id;
-        reconnectProjectKey = projectKey;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(pick, PICK_FOLDER); }
-        catch (Exception e) { pendingPickerId = null; reconnectProjectKey = ""; respond(id, null, e); }
-    }
-    private void chooseProjectFile(String id, String content) {
-        if (pendingProjectRequest != null) { respond(id, null, new IllegalStateException(t("File selection is already in progress."))); return; }
-        pendingProjectRequest = id;
-        try {
-            if (content != null) {
-                java.io.File cache = java.io.File.createTempFile("project-export-", ".json", getCacheDir());
-                pendingProjectExport = cache.getName();
-                try (var out = new java.io.FileOutputStream(cache)) { ProjectTransferFiles.write(out, content); }
-            }
-            Intent pick = new Intent(content == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
-            if (content != null) pick.putExtra(Intent.EXTRA_TITLE, "mobile-codex-project.json");
-            startActivityForResult(pick, content == null ? IMPORT_PROJECTS : EXPORT_PROJECTS);
-        } catch (Exception e) {
-            if (pendingProjectExport != null) new java.io.File(getCacheDir(), pendingProjectExport).delete();
-            pendingProjectRequest = null; pendingProjectExport = null; respond(id, null, e);
-        }
+        catch (Exception e) { pendingPickerId = null; respond(id, null, e); }
     }
     @SuppressLint("WrongConstant") // URI grant flags are explicitly masked to the two accepted constants.
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == IMPORT_PROJECTS || request == EXPORT_PROJECTS) {
-            String id = pendingProjectRequest, cacheName = pendingProjectExport;
-            pendingProjectRequest = null; pendingProjectExport = null;
-            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
-            engine.io.execute(() -> {
-                java.io.File cache = cacheName == null ? null : new java.io.File(getCacheDir(), cacheName);
-                try {
-                    if (uri == null) { if (id != null) respond(id, obj("cancelled", true), null); return; }
-                    if (!"content".equals(uri.getScheme())) throw new IllegalArgumentException("Invalid document URI");
-                    if (request == IMPORT_PROJECTS) {
-                        try (var in = getContentResolver().openInputStream(uri)) {
-                            String content = ProjectTransferFiles.read(in);
-                            // A recreated WebView has no pending confirmation; never import silently.
-                            if (id != null) respond(id, obj("content", content), null);
-                            else event("notice", obj("message", t("The screen was recreated. Select the project file again.")));
-                        }
-                    } else {
-                        if (cache == null) throw new java.io.IOException(t("Please export again."));
-                        String content;
-                        try (var in = new java.io.FileInputStream(cache)) { content = ProjectTransferFiles.read(in); }
-                        try (var out = getContentResolver().openOutputStream(uri, "wt")) { ProjectTransferFiles.write(out, content); }
-                        if (id != null) respond(id, obj("saved", true), null);
-                        event("notice", obj("message", t("Project information saved.")));
-                    }
-                } catch (Exception e) { if (id != null) respond(id, null, e); event("error", obj("message", e.getMessage())); }
-                finally { if (cache != null) cache.delete(); }
-            });
-        }
-        else if (request == INSTALL_UPDATE) { updates.installEnded(); event("updates.changed", updates.snapshot()); }
+        if (request == INSTALL_UPDATE) { updates.installEnded(); event("updates.changed", updates.snapshot()); }
         else if (request == PICK_ATTACHMENTS) {
             String id = pendingAttachmentRequest, scope = attachmentDraftKey;
             pendingAttachmentRequest = null; attachmentDraftKey = null;
@@ -384,7 +330,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
             });
         } else if (request == PICK_FOLDER) {
             String id = pendingPickerId; pendingPickerId = null;
-            String projectKey = reconnectProjectKey; reconnectProjectKey = "";
             if (result != RESULT_OK || data == null || data.getData() == null) { respond(id, obj("cancelled", true), null); return; }
             Uri uri = data.getData();
             try {
@@ -392,7 +337,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 getContentResolver().takePersistableUriPermission(uri, flags);
                 engine.io.execute(() -> {
                     try {
-                        respond(id, projectKey == null ? engine.openFolder(uri) : engine.selectProjectFolder(uri, projectKey), null);
+                        respond(id, engine.openFolder(uri), null);
                     }
                     catch (Exception e) { respond(id, null, e); }
                 });
@@ -583,14 +528,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         } catch (Exception e) { respond(id, null, e); }
                     }); return;
                 }
-                if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id, null)); return; }
-                if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
-                if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
-                if (action.equals("ui.projects.exportFile")) {
-                    String content = args.getString("content");
-                    dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
-                    runOnUiThread(() -> chooseProjectFile(id, content)); return;
-                }
+                if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id)); return; }
                 if (action.equals("connect.start")) {
                     runOnUiThread(() -> {
                         if (Build.VERSION.SDK_INT >= 33 && getSharedPreferences("notifications", 0).getBoolean("enabled", true)

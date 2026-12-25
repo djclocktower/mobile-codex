@@ -529,15 +529,6 @@ public final class Engine {
                         reply.complete(new GeneratedFiles(context,documents).prepare(GeneratedFiles.path(args.getString("path")),attachments),null);
                     }
                     case "images.read" -> { requireChatScope(args); reply.complete(readImage(args.getString("path")), null); }
-                    case "projects.select" -> { documents.selectProject(args.optString("key", "")); clearActive(); publish(); reply.complete(snapshot(), null); }
-                    case "projects.remove" -> reply.complete(removeProject(args.getString("key")), null);
-                    case "projects.rename" -> { JSONObject renamed = documents.renameProject(args.getString("key"), args.getString("name")); publish(); reply.complete(renamed, null); }
-                    case "projects.export" -> reply.complete(documents.exportProject(args.getString("key")), null);
-                    case "projects.import.preview" -> reply.complete(documents.previewProjects(args.getString("content")), null);
-                    case "projects.import.apply" -> { ensureEngineIdle(); JSONObject imported = documents.importProjects(args.getString("content"), args.getString("token")); publish(); reply.complete(imported, null); }
-                    case "projects.create" -> { ensureEngineIdle(); JSONObject created = documents.createProject(args.getString("name")); clearActive(); publish(); reply.complete(created, null); }
-                    case "projects.merge" -> { ensureEngineIdle(); JSONObject merged = documents.mergeProjects(args.getString("sourceKey"), args.getString("targetKey")); publish(); reply.complete(merged, null); }
-                    case "projects.prefer" -> { ensureEngineIdle(); JSONObject result = documents.preferProject(args.getString("key")); publish(); reply.complete(result, null); }
                     case "chat.rename" -> { renameSession(args.getString("id"), args.getString("title")); publish(); reply.complete(obj("ok", true), null); }
                     case "chat.fork" -> { forkChat(args.getString("id"),args.optString("messageId")); reply.complete(obj("ok",true,"id",threadId),null); }
                     case "chat.delete" -> {
@@ -576,13 +567,6 @@ public final class Engine {
         publish();
         removed.put("movedChats", moved).put("workspace", documents.workspace());
         return removed;
-    }
-    /** Runs folder binding on the engine queue and rechecks all background work. */
-    JSONObject selectProjectFolder(Uri uri, String projectKey) throws Exception {
-        ensureEngineIdle();
-        JSONObject workspace = documents.select(uri, projectKey);
-        clearActive(); publish();
-        return workspace;
     }
     /** Opens the folder the user picked. A project whose folder was lost is connected again when a folder of the same name comes back. */
     JSONObject openFolder(Uri uri) throws Exception {

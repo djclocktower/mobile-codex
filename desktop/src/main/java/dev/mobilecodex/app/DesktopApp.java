@@ -11,7 +11,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Map;
@@ -114,12 +113,6 @@ final class DesktopApp implements Engine.Ui {
                     offer(page, args.optString("name", "codex-image.png"), engine.images.mime(imageId), () -> engine.images.open(imageId));
                     respond(page, id, obj("ok", true), null);
                 }
-                case "ui.projects.exportFile" -> {
-                    String content = args.getString("content");
-                    dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
-                    offer(page, "mobile-codex-project.json", "application/json", () -> new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
-                    respond(page, id, obj("saved", true), null);
-                }
                 case "notifications.state" -> respond(page, id, notifications(), null);
                 case "notifications.configure" -> {
                     context.getSharedPreferences("notifications", 0).edit().putBoolean("enabled", args.optBoolean("enabled", true)).putBoolean("vibration", false).apply();
@@ -147,16 +140,6 @@ final class DesktopApp implements Engine.Ui {
                     if (folder.exists()) throw new IOException("There already is a folder with this name in " + parent + ". Choose another name, or open that folder.");
                     Files.createDirectories(folder.toPath());
                     open(page, id, tree(folder.getPath()));
-                }
-                case "files.pick" -> {
-                    String path = args.optString("path"), projectKey = args.optString("projectKey", "");
-                    if (path.isEmpty()) { respond(page, id, obj("cancelled", true), null); return; }
-                    Uri tree = tree(path);
-                    context.getContentResolver().takePersistableUriPermission(tree, 0);
-                    engine.io.execute(() -> {
-                        try { respond(page, id, engine.selectProjectFolder(tree, projectKey), null); }
-                        catch (Exception e) { respond(page, id, null, e); }
-                    });
                 }
                 case "skills.import" -> {
                     String path = args.optString("path");

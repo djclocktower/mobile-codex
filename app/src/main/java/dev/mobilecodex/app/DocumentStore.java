@@ -56,20 +56,16 @@ public final class DocumentStore {
                 staged.put(uri.toString(), node.name, WorkspacePath.hash(uri.toString())); projects = staged;
             } catch (Exception ignored) { legacyDeferred = true; }
         }
-        if (!legacyDeferred && (registry.isBlank() || !dev.mobilecodex.app.core.Json.parse(registry).has("identities"))) {
+        // A list from a version that shared projects between devices is kept aside.
+        boolean old = !registry.isBlank() && parse(registry).has("identities");
+        if (!legacyDeferred && (registry.isBlank() || old)) {
             android.content.SharedPreferences.Editor migration = context.getSharedPreferences("projects", 0).edit();
-            if (!registry.isBlank()) migration.putString("registry-before-identities-v1", registry);
+            if (old) migration.putString("registry-with-identities-v1", registry);
             if (!migration.putString("registry", projects.toJson()).commit())
                 throw new IllegalStateException(t("Could not save changes to the project list."));
         }
-        if (!legacyDeferred && !registry.isBlank() && dev.mobilecodex.app.core.Json.parse(registry).has("identities")
-            && !dev.mobilecodex.app.core.Json.parse(registry).optJSONObject("identities").has("history")) {
-            if (!context.getSharedPreferences("projects", 0).edit().putString("registry-before-portable-v1", registry)
-                .putString("registry", projects.toJson()).commit()) throw new IllegalStateException(t("Could not save changes to the project list."));
-        }
         try { activate(projects.selected()); } catch (Exception ignored) { tree = null; }
     }
-    public synchronized JSONObject select(Uri uri) throws Exception { return select(uri, ""); }
     String folderName(Uri uri) throws IOException { return query(documentUri(uri)).name; }
     /** Registers a new project or reconnects the stable project key to a replacement SAF URI. */
     public synchronized JSONObject select(Uri uri, String projectKey) throws Exception {
@@ -77,7 +73,7 @@ public final class DocumentStore {
             throw new IllegalArgumentException(t("Choose a folder."));
         Node selected = query(documentUri(uri));
         if (!selected.directory()) throw new IOException(t("Not a folder."));
-        String stableKey = projectKey == null || projectKey.isBlank() ? WorkspacePath.hash(uri.toString()) : projectKey;
+        String known = projects.keyOf(uri.toString()), stableKey = !known.isEmpty() ? known : projectKey.isBlank() ? WorkspacePath.hash(uri.toString()) : projectKey;
         ProjectRegistry.Project existing = projects.get(stableKey);
         String displayName = existing == null ? selected.name : existing.name;
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
@@ -103,27 +99,6 @@ public final class DocumentStore {
         return workspace();
     }
     public synchronized JSONArray projects() { return projects.entries(this::available); }
-    public synchronized String projectId(String key) { return projects.projectId(key); }
-    public synchronized JSONObject exportProject(String key) { return projects.exportProject(key); }
-    public synchronized JSONObject previewProjects(String raw) {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        JSONObject result = staged.importProjects(raw);
-        return obj("result", result, "projects", staged.entries(this::available), "token", WorkspacePath.hash(projects.toJson() + "\n" + raw));
-    }
-    public synchronized JSONObject importProjects(String raw, String token) throws IOException {
-        if (!WorkspacePath.hash(projects.toJson() + "\n" + raw).equals(token)) throw new IllegalArgumentException(t("The project list changed. Import the file again."));
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson()); staged.importProjects(raw);
-        commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
-        return obj("projects", projects(), "workspace", workspace());
-    }
-    public synchronized JSONObject createProject(String name) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        staged.createUnbound(name);
-        commitProjects(staged);
-        tree = null; label = projects.displayName(projects.selectedKey());
-        return workspace();
-    }
     /** Makes a project with an empty folder of its own, inside the app's storage. */
     synchronized void newProject(String name) throws IOException {
         String clean = name.trim(), folder = clean.replaceAll("[^\\p{L}\\p{N}._ -]", "-").replaceFirst("^[. ]+", "");
@@ -136,19 +111,6 @@ public final class DocumentStore {
         staged.put(OWN + free, clean, "own_" + UUID.randomUUID());
         commitProjects(staged);
         tree = null; label = clean;
-    }
-    public synchronized JSONObject mergeProjects(String sourceKey, String targetKey) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        String projectId = staged.merge(sourceKey, targetKey);
-        commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
-        return obj("projectId", projectId, "projects", projects());
-    }
-    public synchronized JSONObject preferProject(String key) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        staged.prefer(key);
-        commitProjects(staged);
-        return obj("projects", projects());
     }
     private void commitProjects(ProjectRegistry staged) throws IOException {
         if (!context.getSharedPreferences("projects", 0).edit().putString("registry", staged.toJson()).commit())
@@ -169,7 +131,7 @@ public final class DocumentStore {
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
         ProjectRegistry.Project renamed = staged.rename(key, name);
         commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
+        if (projects.selected() != null) label = projects.selected().name;
         return obj("key", renamed.key, "name", renamed.name);
     }
     public synchronized String restoreProjectKey(String sessionId, String oldKey, String oldName) {
@@ -204,11 +166,8 @@ public final class DocumentStore {
     }
     public synchronized JSONObject workspace() {
         ProjectRegistry.Project project = projects.selected();
-        if (project == null) return obj("selected", false, "name", "Codex", "key", "", "projectId", "",
-            "hasLocalFolder", true, "available", generalAvailable(), "defaultWorkspace", true);
-        return obj("selected", true, "name", projects.displayName(project.key),
-            "key", project == null ? "" : project.key, "projectId", project == null ? "" : projects.projectId(project.key),
-            "hasLocalFolder", project != null && !project.uri.isBlank(), "available", (own(project) || tree != null) && available(project));
+        if (project == null) return obj("selected", false, "name", "Codex", "key", "", "available", generalAvailable());
+        return obj("selected", true, "name", project.name, "key", project.key, "available", (own(project) || tree != null) && available(project));
     }
     public synchronized String key() { return projects.selectedKey(); }
     public synchronized void requireWorkspaceAvailable() throws IOException {
@@ -285,15 +244,11 @@ public final class DocumentStore {
     synchronized Set<File> codexDirectories() {
         Set<File> dirs = new LinkedHashSet<>();
         dirs.add(generalRoot);
-        JSONArray entries = projects();
-        for (int i = 0; i < entries.length(); i++) {
-            JSONArray bindings = entries.optJSONObject(i).optJSONArray("bindings");
-            for (int j = 0; j < bindings.length(); j++) {
-                JSONObject binding = bindings.optJSONObject(j);
-                if (!binding.optBoolean("available")) continue;
-                File dir = directory(binding.optString("key"));
-                if (dir != null) dirs.add(dir);
-            }
+        JSONArray known = projects();
+        for (int i = 0; i < known.length(); i++) {
+            JSONObject project = known.optJSONObject(i);
+            File dir = project.optBoolean("available") ? directory(project.optString("key")) : null;
+            if (dir != null) dirs.add(dir);
         }
         return dirs;
     }

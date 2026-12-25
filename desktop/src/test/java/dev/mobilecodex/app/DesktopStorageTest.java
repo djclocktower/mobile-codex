@@ -48,7 +48,7 @@ public class DesktopStorageTest {
         DesktopContext context = new DesktopContext(data);
         context.getContentResolver().takePersistableUriPermission(tree, 0);
         DocumentStore store = new DocumentStore(context);
-        JSONObject workspace = store.select(tree);
+        JSONObject workspace = store.select(tree, "");
         assertTrue(workspace.getBoolean("available"));
         // The shell, Git and Codex itself all need the real directory, not a copy.
         assertEquals(project, store.directDirectory());

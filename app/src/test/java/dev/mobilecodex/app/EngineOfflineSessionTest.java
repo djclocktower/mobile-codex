@@ -345,7 +345,6 @@ public class EngineOfflineSessionTest {
         JSONObject workspace = resumed.getJSONObject("workspace");
         assertEquals("", workspace.getString("key")); assertEquals("Codex", workspace.getString("name"));
         assertFalse(workspace.getBoolean("selected")); assertTrue(workspace.getBoolean("available"));
-        assertTrue(workspace.getBoolean("hasLocalFolder")); assertTrue(workspace.getBoolean("defaultWorkspace"));
         assertEquals("preserved", resumed.getJSONObject("thread").getJSONArray("messages").getJSONObject(0).getString("text"));
         JSONObject stored = new JSONArray(dev.mobilecodex.app.core.Utf8Files.read(new File(context.getFilesDir(), "sessions.json").toPath())).getJSONObject(0);
         assertEquals("", stored.getString("workspaceKey")); assertEquals("", stored.getString("workspace"));

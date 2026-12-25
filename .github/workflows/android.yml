@@ -155,12 +155,6 @@ jobs:
       - name: Build and check Android app
         if: ${{ !inputs.apk_only && needs.checks.outputs.tested != 'true' }}
         run: ./gradlew --no-daemon --build-cache assembleDebug testDebugUnitTest lintDebug assembleDebugAndroidTest assembleRelease testReleaseUnitTest lintRelease
-      - name: Verify Android and desktop project transfer interoperability
-        if: ${{ !inputs.apk_only && needs.checks.outputs.tested != 'true' }}
-        run: |
-          JSON_JAR="$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.json/json" -name 'json-*.jar' -type f -print -quit)"
-          test -n "$JSON_JAR"
-          JAVA_HOME="$JAVA_HOME" JSON_JAR="$JSON_JAR" npm run test:project-transfer
       - name: Build APK without repeating tested checks
         if: ${{ inputs.apk_only || needs.checks.outputs.tested == 'true' }}
         run: ./gradlew --no-daemon --build-cache assembleRelease
