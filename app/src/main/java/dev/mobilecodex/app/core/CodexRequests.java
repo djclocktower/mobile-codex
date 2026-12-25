@@ -37,12 +37,12 @@ public final class CodexRequests {
             default -> null;
         };
     }
-    /** What "always" stands for, or empty when the request cannot be allowed for the whole chat. */
-    public static String rule(String method, JSONObject params) {
+    /** What "always" stands for, or empty when the request cannot be allowed for the whole chat. {@code ordinary}: it only changes files of the project. */
+    public static String rule(String method, JSONObject params, boolean ordinary) {
         JSONObject network = params.optJSONObject("networkApprovalContext");
         return switch (method) {
             case "item/commandExecution/requestApproval" -> network != null ? "network:" + network.optString("host") : "command:" + ToolSteps.command(text(params, "command"));
-            case "item/fileChange/requestApproval" -> text(params, "grantRoot").isEmpty() ? "edit" : "";
+            case "item/fileChange/requestApproval" -> ordinary && text(params, "grantRoot").isEmpty() ? "edit" : "";
             case "item/permissions/requestApproval" -> "permission:" + params.optJSONObject("permissions");
             default -> "";
         };

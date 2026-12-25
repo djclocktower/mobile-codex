@@ -136,7 +136,8 @@ Approval = {
   id, threadId, agent, taskId,
   kind: 'command'|'edit'|'tool'|'question'|'permission',
   title, detail, command, path, diff, reason,
-  canAlways: bool,                  // offer "Always allow in this chat"
+  outside: '',                      // where an edit really lands, one path per line, when that is not in the project
+  canAlways: bool,                  // offer "Always allow in this chat"; never for edits outside the project or in .git
   questions: [{id, header, question, options: [{label, description}], multiple, secret, other: bool}],
 }
 ```
