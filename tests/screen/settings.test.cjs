@@ -31,6 +31,10 @@ check('instructions that were not saved are still there after Settings was close
   await open(); await field.fill('Answer in Korean.'); await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({state: 'detached'});
   await open(); assert.equal(await field.inputValue(), 'Answer in Korean.'); assert.equal((await calls('instructions.save')).length, 0); await button('Save').click(); await page.getByText('Saved.').waitFor();
 });
+check('a text size that could not be saved is not shown as chosen', {}, async ({page, button}) => {
+  await open(page, 'General'); await button('Text size: Normal').waitFor(); await page.evaluate(() => { window.__mock.actions['ui.textSize'] = () => { throw Error('Not saved.'); }; });
+  await button('Text size: Normal').click(); await page.getByRole('menuitemradio', {name: 'Larger'}).click(); await page.getByText('Not saved.').waitFor(); await button('Text size: Normal').waitFor();
+});
 check('tools: skills, plugins and connectors', {}, async ({page, calls, called, button}) => {
   const sent = async method => { await page.waitForFunction(m => window.__mock.calls.some(c => c.action === 'rpc' && c.args.method === m), method); return (await calls('rpc')).filter(c => c.method === method).at(-1).params; };
   await open(page, 'Tools'); await page.getByRole('switch', {name: 'pdf'}).click(); assert.deepEqual(await sent('skills/config/write'), {path: '/skills/pdf', enabled: true});
