@@ -23,7 +23,6 @@ public class LinuxRuntimeTest {
         LinuxRuntime runtime = new LinuxRuntime(context, new DevTools(context), () -> {});
         assertFalse(runtime.status().optBoolean("enabled"));
         assertFalse(runtime.status().optBoolean("installed"));
-        assertFalse(runtime.status().getBoolean("voiceEnabled"));
         assertEquals("not_installed", runtime.status().optString("state"));
         runtime.close();
     }
@@ -70,11 +69,8 @@ public class LinuxRuntimeTest {
         Files.write(root.resolve(".mobile-codex-ready"), pinned.getString("id").getBytes(StandardCharsets.UTF_8));
         try {
             runtime.setEnabled(true);
-            runtime.setVoiceEnabled(false);
-            assertFalse(runtime.status().getBoolean("voiceEnabled"));
-            runtime.setVoiceEnabled(true);
             try (LinuxRuntime reloaded = new LinuxRuntime(context, new DevTools(context), () -> {})) {
-                assertTrue(reloaded.status().getBoolean("voiceEnabled"));
+                assertTrue(reloaded.status().getBoolean("enabled"));
             }
             assertTrue(new JSONObject(new String(Files.readAllBytes(home.resolve("state.json")), StandardCharsets.UTF_8)).getBoolean("enabled"));
             runtime.setEnabled(false);

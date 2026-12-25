@@ -115,15 +115,6 @@ public final class Engine {
     private JSONArray models = new JSONArray();
     private JSONArray sessions = new JSONArray();
     private JSONObject active;
-    private volatile String liveRemote = "", liveLocal = "", liveKey = "";
-    private String liveTaskTurn = "", liveTaskAnswer = "";
-    private final Map<String, String> liveTaskCommands = new LinkedHashMap<>();
-    private LiveShellStop pendingLiveShellStop;
-    private record LiveShellStop(RpcClient connection, String key, String remote, String turn,
-                                 Map<String, String> commands, Reply reply) {}
-    private String liveConfiguredModel = "", liveReroutedModel = "";
-    private boolean liveDeviceSpeech;
-    private String liveDeviceInstructions = "";
     private File stateFile;
     private SessionStore sessionStore;
     private final File workDir;
@@ -140,7 +131,6 @@ public final class Engine {
     private final LinuxCodexRuntime linuxCodex;
     private File processRelease;
     private Set<File> mountedProjects = Collections.emptySet();
-    private boolean voiceStartup;
     private AgentBridge agentBridge;
     final Connections connections;
     private final java.util.concurrent.atomic.AtomicInteger agentRequests = new java.util.concurrent.atomic.AtomicInteger();
@@ -282,8 +272,7 @@ public final class Engine {
         JSONObject view = obj("ready", ready, "version", version, "platform", platform, "busy", busy, "status", t(status), "account", account, "sessionStorage", sessionStore.status(),
             "authState", authState, "authError", t(authError),
             "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
-            "threadId", threadId, "turnId", turnId, "live", obj("key", liveKey, "threadId", liveLocal,
-                "model", liveConfiguredModel, "reroutedModel", liveReroutedModel),
+            "threadId", threadId, "turnId", turnId,
             "fastMode", active != null && active.optBoolean("fastMode"),
             "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders), "localModels", providerSettings.localProfiles(),
             "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
@@ -473,220 +462,8 @@ public final class Engine {
         return moved;
     }
     public void updatesChanged(JSONObject data) { event("updates.changed", data); }
-    public boolean canInstallUpdate() { return liveRemote.isBlank() && (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
+    public boolean canInstallUpdate() { return (agentBridge == null || !agentBridge.busy()) && roomLeases.isEmpty() && turns.idle() && runningTurns.isEmpty() && !VoiceInput.active() && !linux.status().optBoolean("busy") && !terminal.busy(); }
     public void voiceInputChanged() { event("voice.changed", obj()); }
-    void liveAudioChanged(JSONObject state) { event("live.audio", state); }
-    private JSONObject startLive(JSONObject args) throws Exception {
-        ensureEngineIdle();
-        String key = args.getString("key"), sdp = args.optString("sdp");
-        boolean deviceSpeech = args.optBoolean("deviceSpeech");
-        String language = args.optString("language", "auto");
-        if (!Set.of("auto", "en").contains(language)) throw new IOException(t("This language setting is not supported."));
-        String effectiveLanguage = language.equals("auto") ? AppLanguage.locale(context).getLanguage() : language;
-        String replyLanguage = switch (effectiveLanguage) {
-            case "en" -> " Respond in English unless the user asks to switch languages.";
-            default -> "";
-        };
-        if (key.isBlank() || key.length() > 100 || (!deviceSpeech && (!sdp.startsWith("v=0") || sdp.length() > 100000)))
-            throw new IOException(t("Invalid voice connection request."));
-        if (deviceSpeech && !linux.voiceEnabled()) throw new IOException(t("Enable Linux Codex for Live first."));
-        documents.requireWorkspaceAvailable(); startVoiceEngine();
-        if (deviceSpeech && processRelease == null) throw new IOException(t("Enable Linux Codex for Live first."));
-        if (account.length() == 0) throw new IOException(t("Sign in with your ChatGPT account."));
-        String voice = "";
-        if (!deviceSpeech) {
-            JSONObject catalog = call("thread/realtime/listVoices", obj()).getJSONObject("voices");
-            JSONArray voices = catalog.optJSONArray("v3");
-            if (voices == null || voices.length() == 0) voices = catalog.getJSONArray("v1");
-            voice = args.optString("voice", catalog.optString("defaultV1"));
-            boolean found = false;
-            for (int i = 0; i < voices.length(); i++) if (voice.equals(voices.optString(i))) found = true;
-            if (!found) throw new IOException(t("This voice is not supported. Refresh the voice list."));
-        }
-        String model = resolvedModel(args.optString("model"));
-        JSONObject config = obj();
-        if (!args.optString("effort").isBlank()) config.put("model_reasoning_effort", args.getString("effort"));
-        if (processRelease != null && "workspace-write".equals(permissionMode))
-            config.put("sandbox_workspace_write", obj("writable_roots", array(), "network_access", false,
-                "exclude_tmpdir_env_var", false, "exclude_slash_tmp", false));
-        JSONObject params = threadStartParams(model);
-        params.put("config", config);
-        params.put("serviceTier", args.optBoolean("fastMode") ? fastServiceTier(model) : "default");
-        String confirmedModel = "";
-        String previousRemote = activeCodexThreadId();
-        JSONObject resumed = previousRemote.isBlank() ? null : resumeLiveThread(previousRemote, params);
-        if (resumed == null) {
-            JSONObject started = call("thread/start", params);
-            if (processRelease != null) confirmedModel = requireLinuxLiveSettings(started, model);
-            String remote = started.getJSONObject("thread").getString("id");
-            if (active == null) {
-                threadId = "local-" + UUID.randomUUID();
-                active = obj("id", threadId, "sessionVersion", 2, "title", t("Voice conversation"), "workspace", sessionWorkspaceName(),
-                    "workspaceKey", documents.key(), "model", model, "messages", new JSONArray(), "imageHistoryVersion", 1, "phoneToolsVersion", 1);
-                sessions.put(active);
-            }
-            active.put("codexThreadId", remote); serverThreadId = remote;
-        } else {
-            serverThreadId = previousRemote;
-            restoreImageHistory(active);
-            if (processRelease != null) confirmedModel = updateLinuxLiveSettings(model, args.optString("effort"), params.getString("serviceTier"), resumed);
-        }
-        active.put("model", model).put("fastMode", args.optBoolean("fastMode")); persist();
-        liveRemote = activeCodexThreadId(); liveLocal = threadId; liveKey = key;
-        liveConfiguredModel = confirmedModel;
-        liveDeviceSpeech = deviceSpeech;
-        if (deviceSpeech) {
-            // Loaded thread/resume does not replace developer instructions. Scope this to the current input.
-            liveDeviceInstructions = "For this reply only, the final answer is read aloud as written. Keep it concise unless the user asks otherwise. For a tool or device request, report the actual result or a concrete failure without guessing."
-                + replyLanguage;
-            publish();
-            return obj("key", key, "threadId", threadId);
-        }
-        String instructions = "You are the voice interface for this Codex conversation. Delegate requested file and coding work to Codex. Existing permissions and approvals apply. Do not treat ordinary speech interruption as cancelling work.";
-        boolean clientReadsResults = processRelease != null;
-        if (clientReadsResults) instructions += " For any request requiring a tool or device information, delegate it to Codex. Do not guess results or announce success, refusal, or failure yourself. Wait for the client to supply the completed task result for you to read aloud. Read that result faithfully, including exact values.";
-        if (language.equals("en")) instructions += " Speak English unless the user requests another language.";
-        JSONObject request = obj("threadId", liveRemote, "version", "v3", "outputModality", "audio", "voice", voice,
-            "transport", obj("type", "webrtc", "sdp", sdp), "clientManagedHandoffs", clientReadsResults,
-            "includeStartupContext", true, "prompt", instructions, "realtimeSessionId", key);
-        if (clientReadsResults) request.put("realtimeStartInstructions", "Your completed answer will be read aloud. For tool or device requests, base it on the actual completed tool result. If a check failed, state what failed without guessing the result. Keep the answer concise and preserve exact values.");
-        try { call("thread/realtime/start", request); publish(); return obj("key", key, "threadId", threadId); }
-        catch (Exception error) { stopLive(); throw error; }
-    }
-    /** A null result allows one fresh thread for an empty local chat whose rollout never materialized. */
-    private JSONObject resumeLiveThread(String remote, JSONObject startParams) throws Exception {
-        if (!active.optString("workspaceKey").equals(documents.key()))
-            throw new IOException(t("Reconnect this conversation's original work folder."));
-        JSONObject resumeParams = new JSONObject(startParams.toString());
-        resumeParams.remove("dynamicTools");
-        resumeParams.put("threadId", remote).put("excludeTurns", true);
-        try {
-            return call("thread/resume", resumeParams);
-        } catch (Exception failure) {
-            Throwable cause = unwrap(failure);
-            if (!(cause instanceof DiagnosticFailure.RpcFailure rpcFailure) || !rpcFailure.hasCode(-32600)
-                    || !("no rollout found for thread id " + remote).equals(rpcFailure.getMessage()))
-                throw failure;
-            // An absent rollout alone does not make a saved chat disposable.
-            JSONArray messages = active.optJSONArray("messages");
-            if (messages != null && messages.length() == 0
-                    && !active.optBoolean("deletionPending") && !active.optBoolean("approvalPending")
-                    && active.optString("turnDiff").isBlank() && !loginInProgress && stagedSwitchKey.isBlank()
-                    && !accountProfiles.hasPendingAddLogin() && processHome.equals(codexHome.root()))
-                return null;
-            throw new IOException(t("Live could not reopen this conversation. Its history is still saved in the app. Start a new chat to use Live."), cause);
-        }
-    }
-    private String linuxLiveSandboxType() {
-        return switch (permissionMode) {
-            case "read-only" -> "readOnly";
-            case "danger-full-access" -> "dangerFullAccess";
-            default -> "workspaceWrite";
-        };
-    }
-    private JSONObject linuxLiveSandboxPolicy() {
-        return switch (linuxLiveSandboxType()) {
-            case "dangerFullAccess" -> obj("type", "dangerFullAccess");
-            case "readOnly" -> obj("type", "readOnly", "networkAccess", false);
-            default -> obj("type", "workspaceWrite", "networkAccess", false, "writableRoots", array(),
-                "excludeTmpdirEnvVar", false, "excludeSlashTmp", false);
-        };
-    }
-    private boolean matchesLinuxLiveSandbox(JSONObject policy) {
-        if (policy == null || !linuxLiveSandboxType().equals(policy.optString("type"))) return false;
-        if ("dangerFullAccess".equals(policy.optString("type"))) return true;
-        if (!Boolean.FALSE.equals(policy.opt("networkAccess"))) return false;
-        if (!"workspaceWrite".equals(policy.optString("type"))) return true;
-        JSONArray roots = policy.optJSONArray("writableRoots");
-        return roots != null && roots.length() == 0 && Boolean.FALSE.equals(policy.opt("excludeTmpdirEnvVar"))
-            && Boolean.FALSE.equals(policy.opt("excludeSlashTmp"));
-    }
-    private String updateLinuxLiveSettings(String model, String effort, String serviceTier, JSONObject resumed) throws Exception {
-        String remote = activeCodexThreadId();
-        JSONObject settings = obj("threadId", remote, "approvalPolicy", approvalPolicy(),
-            "approvalsReviewer", approvalsReviewer(), "serviceTier", serviceTier);
-        if (!model.isBlank()) settings.put("model", model);
-        if (!effort.isBlank()) settings.put("effort", effort);
-        if (!matchesLinuxLiveSandbox(resumed.optJSONObject("sandbox"))) settings.put("sandboxPolicy", linuxLiveSandboxPolicy());
-        // A resume of a loaded thread can return its old model and policy.
-        call("thread/settings/update", settings);
-        return requireLinuxLiveSettings(call("thread/resume", obj("threadId", remote, "excludeTurns", true)), model);
-    }
-    private String requireLinuxLiveSettings(JSONObject effective, String requested) throws IOException {
-        String model = effective.optString("model");
-        if (model.isBlank() || (!requested.isBlank() && !requested.equals(model)))
-            throw new IOException(t("Linux Live could not apply the selected model.") + " " + requested);
-        String reviewer = effective.optString("approvalsReviewer");
-        if ("guardian_subagent".equals(reviewer)) reviewer = "auto_review";
-        if (!matchesLinuxLiveSandbox(effective.optJSONObject("sandbox"))
-                || !approvalPolicy().equals(effective.optString("approvalPolicy")) || !approvalsReviewer().equals(reviewer)
-                || !matchesLinuxLiveWorkspaceRoots(effective.optJSONArray("runtimeWorkspaceRoots")))
-            throw new IOException(t("Linux Live could not apply the selected permissions. Check your settings and start a new voice chat."));
-        return model;
-    }
-    private boolean matchesLinuxLiveWorkspaceRoots(JSONArray roots) throws IOException {
-        if (!"workspace-write".equals(permissionMode) || roots == null) return true;
-        File workspace = projectDirectory().getCanonicalFile();
-        for (int i = 0; i < roots.length(); i++) {
-            String root = roots.optString(i);
-            if (root.isBlank() || !new File(root).isAbsolute() || !workspace.equals(new File(root).getCanonicalFile())) return false;
-        }
-        return true;
-    }
-    private void clearLive(String reason) {
-        if (liveKey.isBlank()) return;
-        String key = liveKey;
-        liveRemote = ""; liveLocal = ""; liveKey = "";
-        liveTaskTurn = ""; liveTaskAnswer = "";
-        liveTaskCommands.clear();
-        liveConfiguredModel = ""; liveReroutedModel = "";
-        if (liveDeviceSpeech) serverThreadId = "";
-        liveDeviceSpeech = false;
-        liveDeviceInstructions = "";
-        event("live.event", obj("key", key, "method", "thread/realtime/closed", "params", obj("reason", reason)));
-    }
-    private void speakLinuxLiveResult(String remote, String turn, String status, JSONObject failure) {
-        if (turn.isBlank() || !turn.equals(liveTaskTurn) || !remote.equals(liveRemote)) return;
-        String result = switch (status) {
-            case "completed" -> liveTaskAnswer.isBlank() ? t("Codex finished without a result to read aloud.") : liveTaskAnswer;
-            case "interrupted" -> t("The Codex turn was interrupted.");
-            default -> failure == null ? t("The Codex task failed.") : failure.optString("message", t("The Codex task failed."));
-        };
-        liveTaskTurn = ""; liveTaskAnswer = "";
-        if (liveDeviceSpeech) {
-            event("live.event", obj("key", liveKey, "method", "deviceSpeech.result", "params", obj("text", result)));
-            return;
-        }
-        try { call("thread/realtime/appendSpeech", obj("threadId", remote, "text", result), 5); }
-        catch (Exception e) { error("live.result", obj("threadId", liveLocal, "message", unwrap(e).getMessage()), e); }
-    }
-    private void stopLive() {
-        String remote = liveRemote;
-        boolean deviceSpeech = liveDeviceSpeech;
-        clearLive("requested");
-        if (!remote.isBlank() && !deviceSpeech) try { call("thread/realtime/stop", obj("threadId", remote), 10); } catch (Exception ignored) { }
-    }
-    private void liveNotification(String method, JSONObject params) throws Exception {
-        // An earlier Realtime session can still emit events for the thread while Android owns speech.
-        boolean currentLive = !liveDeviceSpeech && !liveRemote.isBlank() && liveRemote.equals(params.optString("threadId"));
-        if (currentLive) event("live.event", obj("key", liveKey, "method", method, "params", params));
-        if (method.equals("thread/realtime/item/completed")) {
-            // Canonical transcript tails may arrive after stop was acknowledged.
-            JSONObject item = params.optJSONObject("item"), owner = sessionByCodexThreadId(params.optString("threadId"));
-            if (item != null && owner != null && "transcriptSegment".equals(item.optString("type")) && !item.optString("text").isBlank()) {
-                String id = "live-" + item.getString("id"), role = item.getString("role");
-                JSONArray messages = owner.getJSONArray("messages");
-                boolean exists = false;
-                for (int i = 0; i < messages.length(); i++) if (id.equals(messages.getJSONObject(i).optString("id"))) exists = true;
-                if (!exists && Set.of("user", "assistant").contains(role)) {
-                    messages.put(obj("id", id, "role", role, "text", item.getString("text"), "kind", "liveTranscript", "createdAt", System.currentTimeMillis()));
-                    persist(); publish();
-                }
-            }
-        }
-        if (currentLive && method.equals("thread/realtime/error")) stopLive();
-        else if (currentLive && method.equals("thread/realtime/closed")) clearLive("closed");
-    }
     public void phoneStateChanged() {
         io.execute(() -> {
             publish();
@@ -898,7 +675,6 @@ public final class Engine {
     }
     /** Starts the chat of a delegated task. The policy limits this one turn, and the server has to confirm it. */
     private void sendDelegated(String text, String model, String effort, DelegatedTurnPolicy policy) throws Exception {
-        if (!liveRemote.isBlank()) throw new IOException(t("Send your message from the voice screen or end the voice conversation."));
         documents.requireWorkspaceAvailable();
         if (text.isBlank()) throw new IOException(t("Add a message or attachment."));
         if (text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
@@ -1005,27 +781,6 @@ public final class Engine {
                         active = null; threadId = ""; serverThreadId = "";
                         restoreSessionProjects(); publish(); reply.complete(sessionStore.status(), null);
                     }
-                    case "live.voices" -> { startVoiceEngine(); reply.complete(call("thread/realtime/listVoices", obj()), null); }
-                    case "live.start" -> { requireChatScope(args); reply.complete(startLive(args), null); }
-                    case "live.stop" -> { if (args.optString("key").equals(liveKey)) stopLive(); reply.complete(obj("ok", true), null); }
-                    case "live.text" -> {
-                        if (liveRemote.isBlank() || !args.optString("key").equals(liveKey)) throw new IOException(t("The voice connection has ended."));
-                        String text = args.optString("text").trim();
-                        if (text.isEmpty() || text.length() > 50000) throw new IOException(t("Messages can contain up to 50,000 characters."));
-                        JSONObject result;
-                        if (liveDeviceSpeech) {
-                            if (runningTurns.containsKey(liveLocal)) throw new IOException(t("Wait until the current Codex task finishes before speaking again."));
-                            result = call("turn/start", obj("threadId", liveRemote, "model", liveConfiguredModel,
-                                "input", array(obj("type", "text", "text", text),
-                                    obj("type", "text", "text", liveDeviceInstructions))));
-                            String started = result.getJSONObject("turn").getString("id");
-                            runningTurns.put(liveLocal, started);
-                            syncCurrentTurn();
-                        } else result = call("thread/realtime/appendText", obj("threadId", liveRemote, "role", "user", "text", text));
-                        JSONObject owner = session(liveLocal);
-                        if (owner != null) { owner.getJSONArray("messages").put(obj("id", UUID.randomUUID().toString(), "role", "user", "kind", "liveText", "text", text, "createdAt", System.currentTimeMillis())); persist(); publish(); }
-                        reply.complete(result, null);
-                    }
                     case "state" -> reply.complete(snapshot(), null);
                     case "phone.stop" -> { publish(); reply.complete(snapshot(), null); }
                     case "delegation.status" -> reply.complete(delegationView(), null);
@@ -1065,13 +820,6 @@ public final class Engine {
                         linuxCodex.check();
                         // Re-read developer instructions on the next turn, including restored chats.
                         serverThreadId = ""; publish(); reply.complete(linux.status(), null);
-                    }
-                    case "linux.voice" -> {
-                        ensureRuntimeSettingsIdle();
-                        if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
-                        linux.setVoiceEnabled(args.getBoolean("enabled"));
-                        linuxCodex.check();
-                        publish(); reply.complete(linux.status(), null);
                     }
                     case "linux.remove" -> {
                         ensureRuntimeSettingsIdle();
@@ -1275,10 +1023,9 @@ public final class Engine {
         busy = !turnId.isBlank() || !threadId.isBlank() && turns.busy(threadId);
         status = busy ? t("Working") : ready ? t("Connected") : status;
     }
-    void clearActive() { stopLive(); active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
+    void clearActive() { active = null; threadId = ""; turnId = ""; serverThreadId = ""; busy = false; if (ready) status = t("Connected"); }
     private boolean hasRunningTurns() { return !runningTurns.isEmpty(); }
     private void ensureSessionIdle(String id) throws IOException {
-        if (!liveLocal.isBlank() && liveLocal.equals(id)) throw new IOException(t("End the voice conversation first."));
         if (runningTurns.containsKey(id) || turns.busy(id))
             throw new IOException(t("Stop the current task in this conversation first."));
     }
@@ -1291,7 +1038,6 @@ public final class Engine {
         }
     }
     private void ensureEngineIdle() throws IOException {
-        if (!liveRemote.isBlank()) throw new DiagnosticFailure.EngineBusy(t("End the voice conversation first."));
         if (!roomLeases.isEmpty()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
         if (!turns.idle() || hasRunningTurns()) throw new DiagnosticFailure.EngineBusy(t("Stop the current task first."));
     }
@@ -1315,7 +1061,6 @@ public final class Engine {
     }
     void reconcileService() { if (!io.isShutdown()) io.execute(this::stopServiceIfIdle); }
     private void clearRunningState() {
-        clearLive("runtimeStopped");
         turns.codexGone("");
         // The transport is gone before the turn's own completion was observed: keep that ambiguity.
         finishDelegatedTask("uncertain", "runtime_stopped", "", "");
@@ -1325,11 +1070,6 @@ public final class Engine {
             if (value != null) try { value.put("approvalPending", false); } catch (Exception ignored) {}
         }
         busy = false; turnId = "";
-    }
-    private void startVoiceEngine() throws Exception {
-        voiceStartup = true;
-        // Voice catalog loading only needs the engine. Live owns resuming the selected chat.
-        try { start(false); } finally { voiceStartup = false; }
     }
 
     private void start() throws Exception {
@@ -1343,7 +1083,6 @@ public final class Engine {
         StartupDiagnostics diagnostic = new StartupDiagnostics();
         RuntimeFailure.Tail stderrTail = new RuntimeFailure.Tail();
         boolean replacing = false, spawnAttempted = false, handshakeCompleted = false;
-        boolean linuxVoiceStartup = voiceStartup && linux.voiceEnabled();
         File preferred = null;
         try {
             diagnostic.stage("runtime_prepare");
@@ -1357,23 +1096,13 @@ public final class Engine {
                 return;
             }
             linuxCodex.check();
-            if (linuxVoiceStartup || (!voiceStartup && liveRemote.isBlank())) preferred = linuxCodex.selected();
-            if (linuxVoiceStartup && preferred == null) {
-                JSONObject environment = linux.status();
-                if (!environment.optBoolean("installed"))
-                    throw new IOException(t("The Linux environment required by Live is unavailable. Repair the installation or turn off Use Linux Codex for Live."));
-                if (!environment.optBoolean("enabled"))
-                    throw new IOException(t("Enable the Linux environment to use Linux Live, or turn off Use Linux Codex for Live."));
-                throw new IOException(t("No usable official Codex CLI is available for Linux Live. Check the installation or turn off Use Linux Codex for Live."));
-            }
+            preferred = linuxCodex.selected();
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
                     && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
-                    && !loginInProgress && !hasRunningTurns() && liveRemote.isBlank()) {
+                    && !loginInProgress && !hasRunningTurns()) {
                 stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
-                if (linuxVoiceStartup && processRelease == null)
-                    throw new DiagnosticFailure.EngineBusy(t("Finish the current Codex task before starting Linux voice."));
                 if (restoreConversation) retryPendingDeletions();
                 publish();
                 return;
@@ -1478,13 +1207,9 @@ public final class Engine {
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
             if (preferred != null && !handshakeCompleted) {
                 linuxCodex.reject(preferred);
-                if (!linuxVoiceStartup) {
-                    start(restoreConversation, foregroundRuntime);
-                    return;
-                }
+                start(restoreConversation, foregroundRuntime);
+                return;
             }
-            if (linuxVoiceStartup && preferred != null)
-                detail = t("Linux Live could not start the official Codex runtime.") + " " + detail;
             throw new DiagnosticFailure(detail, e, diagnosticOperation, measured);
         }
     }
@@ -1922,7 +1647,6 @@ public final class Engine {
     /** What the app-wide settings before the choice per chat allow. */
     String legacyAccess() { return permissionMode.equals("read-only") ? "read" : fullTeamAccess || approvalMode.equals("allow-all") ? "full" : "ask"; }
     boolean working(String id) { return turns.busy(id) || runningTurns.containsKey(id); }
-    boolean speaking() { return !liveRemote.isBlank(); }
     /** Whether an agent can be used; null while that is not known yet. */
     Boolean connected(String agent) {
         Boolean known = connections.connected(agent);
@@ -1948,7 +1672,6 @@ public final class Engine {
         return Chats.attachments(files);
     }
     void resume(String id) throws Exception {
-        if (!id.equals(threadId)) stopLive();
         for (int i = 0; i < sessions.length(); i++) {
             JSONObject session = sessions.getJSONObject(i);
             if (!session.optBoolean("deletionPending") && session.optString("id").equals(id)) {
@@ -2117,7 +1840,6 @@ public final class Engine {
         Object previousOperation = diagnosticOperation;
         diagnosticOperation = new Object();
         try {
-            if (method.startsWith("thread/realtime/")) { liveNotification(method, p); return; }
             if (method.equals("account/login/completed")) {
                 // A cancelled sign-in may still report its end after the next one has begun.
                 if (pendingLogin != null && p.opt("loginId") instanceof String id && !id.equals(pendingLogin.id())) return;
@@ -2204,32 +1926,14 @@ public final class Engine {
             JSONObject target = implicitCurrentThread ? active : (eventThreadId.isBlank() ? null : session(eventThreadId));
             boolean currentThread = implicitCurrentThread || eventThreadId.equals(threadId);
             if (method.startsWith("item/") && target != null) {
-                JSONObject item = p.optJSONObject("item");
-                boolean completed = method.equals("item/completed");
-                trackLiveShell(remoteEventThreadId, p.optString("turnId"), item, completed);
-                if (completed && item != null && item.optString("type").equals("agentMessage") && !item.optString("text").isBlank()
-                        && !liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId")) && liveRemote.equals(remoteEventThreadId)
-                        && Set.of("", "final_answer").contains(item.optString("phase"))) liveTaskAnswer = item.optString("text");
                 turns.item(eventThreadId, method, p);
             } else if (method.equals("turn/started")) {
                 JSONObject turn = p.optJSONObject("turn"); String started = turn == null ? "" : turn.optString("id");
                 if (!eventThreadId.isBlank() && !started.isBlank() && !turns.owns(eventThreadId, started)) {
-                    LiveShellStop pending = pendingLiveShellStop;
-                    if (pending != null && pending.remote().equals(remoteEventThreadId) && !pending.turn().equals(started))
-                        finishLiveShellStop(pending, false);
-                    if (processRelease != null && !liveRemote.isBlank() && liveRemote.equals(remoteEventThreadId)) {
-                        liveTaskTurn = started; liveTaskAnswer = "";
-                        liveTaskCommands.clear();
-                        liveReroutedModel = "";
-                    }
                     runningTurns.put(eventThreadId, started);
                     persist();
                 }
                 syncCurrentTurn(); publish();
-            } else if (method.equals("model/rerouted") && !liveTaskTurn.isBlank() && liveTaskTurn.equals(p.optString("turnId"))
-                    && liveRemote.equals(remoteEventThreadId) && !p.optString("toModel").isBlank()) {
-                liveReroutedModel = p.optString("toModel");
-                publish();
             } else if (method.equals("turn/completed")) {
                 JSONObject completedTurn = p.optJSONObject("turn");
                 String completedId = completedTurn == null ? "" : completedTurn.optString("id");
@@ -2259,7 +1963,6 @@ public final class Engine {
                     interrupted ? t("Task stopped") : failed ? t("Task failed") : t("Reply complete"),
                     interrupted ? t("The Codex task was stopped.") : failed ? t("The Codex task failed.") : t("Codex finished the task."), eventThreadId, "");
                 persist(); publish();
-                speakLinuxLiveResult(remoteEventThreadId, completedId, failed ? "failed" : completionStatus, error);
             } else if (method.equals("error")) {
                 // Codex tries again by itself, or ends the turn and says why.
                 if (p.optBoolean("willRetry") || turns.owns(eventThreadId, p.optString("turnId"))) return;
@@ -2397,110 +2100,7 @@ public final class Engine {
         linux.cancel();
         io.execute(() -> { autoRestorePaused = true; stopNow(); });
     }
-    private void trackLiveShell(String remote, String turn, JSONObject item, boolean completed) {
-        if (remote.isBlank() || turn.isBlank() || item == null || !"commandExecution".equals(item.optString("type"))
-                || !"unifiedExecStartup".equals(item.optString("source"))) return;
-        if (!(item.opt("id") instanceof String itemId) || itemId.isBlank()) return;
-        String processId = item.opt("processId") instanceof String id ? id : "";
-        if (liveRemote.equals(remote) && liveTaskTurn.equals(turn))
-            updateLiveCommand(liveTaskCommands, itemId, processId, item, completed);
-        LiveShellStop pending = pendingLiveShellStop;
-        if (pending != null && pending.remote().equals(remote) && pending.turn().equals(turn))
-            updateLiveCommand(pending.commands(), itemId, processId, item, completed);
-    }
 
-    private static void updateLiveCommand(Map<String, String> commands, String itemId, String processId,
-                                          JSONObject item, boolean completed) {
-        if (completed) {
-            if (commands.containsKey(itemId) && Objects.equals(commands.get(itemId), processId)
-                    && item.opt("exitCode") instanceof Number)
-                commands.remove(itemId);
-        } else {
-            // An ambiguous or missing process identity is never a termination target.
-            commands.merge(itemId, processId, (first, next) -> first.equals(next) ? first : "");
-        }
-    }
-
-    /** Stops what Codex does for a voice conversation on Linux, and the commands it left running. False when that is not what runs in this chat. */
-    boolean stopLiveTurn(String local, Reply reply) throws Exception {
-        String remote = liveRemote, turn = liveTaskTurn;
-        if (processRelease == null || liveKey.isBlank() || !local.equals(liveLocal) || turn.isBlank() || !turn.equals(runningTurns.get(local))) return false;
-        JSONObject request = obj("threadId", remote, "turnId", turn);
-        if (pendingLiveShellStop != null) throw liveShellStopUncertain();
-        LiveShellStop stop = new LiveShellStop(rpc, liveKey, remote, turn, new LinkedHashMap<>(liveTaskCommands), reply);
-        pendingLiveShellStop = stop;
-        try {
-            call("turn/interrupt", request);
-        } catch (Exception failure) {
-            pendingLiveShellStop = null;
-            throw failure;
-        }
-        // Drain notifications the transport queued before acknowledging the interrupt.
-        io.execute(() -> listLiveShells(stop));
-        return true;
-    }
-
-    private boolean liveShellStopCurrent(LiveShellStop stop) {
-        return stop.connection() == rpc && stop.key().equals(liveKey) && stop.remote().equals(liveRemote);
-    }
-
-    private void listLiveShells(LiveShellStop stop) {
-        if (pendingLiveShellStop != stop) return;
-        if (!liveShellStopCurrent(stop)) {
-            finishLiveShellStop(stop, false);
-            return;
-        }
-        if (stop.commands().isEmpty()) {
-            finishLiveShellStop(stop, true);
-            return;
-        }
-        try {
-            JSONArray terminals = call("thread/backgroundTerminals/list", obj("threadId", stop.remote()), 5).getJSONArray("data");
-            // A newer turn or replacement connection may have been queued while list was in flight.
-            io.execute(() -> terminateNextLiveShell(stop, terminals, 0, new HashSet<>()));
-        } catch (Exception failure) {
-            finishLiveShellStop(stop, false);
-        }
-    }
-
-    private void terminateNextLiveShell(LiveShellStop stop, JSONArray terminals, int start,
-                                        Set<String> attemptedProcesses) {
-        if (pendingLiveShellStop != stop) return;
-        if (!liveShellStopCurrent(stop)) {
-            finishLiveShellStop(stop, false);
-            return;
-        }
-        for (int i = start; i < terminals.length(); i++) {
-            JSONObject terminal = terminals.optJSONObject(i);
-            if (terminal == null) continue;
-            if (!(terminal.opt("itemId") instanceof String itemId)
-                    || !(terminal.opt("processId") instanceof String processId)) continue;
-            if (processId.isBlank() || !processId.equals(stop.commands().get(itemId))
-                    || !attemptedProcesses.add(processId)) continue;
-            try {
-                // The API cannot compare the item ID again after list or attest to OS exit.
-                JSONObject result = call("thread/backgroundTerminals/terminate", obj("threadId", stop.remote(), "processId", processId), 5);
-                if (result.optBoolean("terminated")) stop.commands().remove(itemId);
-            } catch (Exception failure) {
-                // Leave the command unresolved. A timed-out request must not be replayed.
-            }
-            int next = i + 1;
-            // Process queued Live or turn changes before another request or the final reply.
-            io.execute(() -> terminateNextLiveShell(stop, terminals, next, attemptedProcesses));
-            return;
-        }
-        finishLiveShellStop(stop, stop.commands().isEmpty());
-    }
-
-    private void finishLiveShellStop(LiveShellStop stop, boolean requested) {
-        pendingLiveShellStop = null;
-        if (requested) stop.reply().complete(obj("ok", true), null);
-        else stop.reply().complete(null, liveShellStopUncertain());
-    }
-
-    private IOException liveShellStopUncertain() {
-        return new IOException(t("Could not confirm that all matching shell commands stopped."));
-    }
     /** Stops Codex and the runner of Claude and Gemini, including installs and sign-ins. */
     private void stopNow() {
         stopTerminalProcess();

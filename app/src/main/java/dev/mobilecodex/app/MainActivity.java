@@ -22,7 +22,6 @@ import java.io.File;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.Set;
 import static dev.mobilecodex.app.core.Json.*;
 
 public final class MainActivity extends Activity implements Engine.Ui {
@@ -79,14 +78,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private Engine engine;
     private InlineDictation dictation;
     private static final int MICROPHONE_PERMISSION = 82;
-    private static final int LIVE_MICROPHONE_PERMISSION = 83;
-    private volatile boolean liveMicrophoneAllowed;
-    private String livePermissionRequest;
-    private boolean livePermissionReady;
-    private volatile String liveAudioKey = "";
-    private LiveAudioService liveAudioService;
-    private ServiceConnection liveAudioConnection;
-    private String liveAudioRequest;
     private boolean loaded, foreground;
     private AppUpdates updates;
     private String exportId = "";
@@ -150,7 +141,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     loaded = true;
                     while (!pendingUiEvents.isEmpty()) web.evaluateJavascript(pendingUiEvents.removeFirst(), null);
                     engine.attach(MainActivity.this);
-                    syncLiveAudio();
                     if (foreground) engine.restoreAccount();
                     handleNotificationIntent(getIntent());
                     event("viewport", obj("keyboardVisible", keyboardVisible));
@@ -159,7 +149,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
-                // Live capture belongs to the native service, never to web content.
+                // Dictation records natively, never in web content.
                 runOnUiThread(request::deny);
             }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
@@ -190,8 +180,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private static WebResourceResponse deniedResponse() {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), new ByteArrayInputStream(new byte[0]));
     }
-    @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
-    @Override protected void onResume() { super.onResume(); SignInBrowser.screen(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
+    @Override protected void onStart() { super.onStart(); if (loaded) engine.attach(this); }
+    @Override protected void onResume() { super.onResume(); SignInBrowser.screen(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); }
     @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
@@ -209,9 +199,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     @Override protected void onStop() {
         if (dictation != null) dictation.cancel();
-        // The service receives signaling without executing JavaScript in a hidden WebView.
-        if (!liveMicrophoneAllowed) interruptLiveAudio();
-        engine.unobserve(this);
         engine.detach(this);
         super.onStop();
     }
@@ -225,11 +212,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     @Override protected void onDestroy() {
         if (dictation != null) dictation.cancel();
-        if (!liveMicrophoneAllowed) interruptLiveAudio();
-        // A started service owns the call across Activity/WebView recreation.
-        if (liveAudioConnection != null) { unbindService(liveAudioConnection); liveAudioConnection = null; }
-        liveAudioService = null;
-        engine.unobserve(this);
         engine.detach(this);
         web.removeJavascriptInterface("Native"); web.destroy(); super.onDestroy();
     }
@@ -247,83 +229,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
-        if (code == LIVE_MICROPHONE_PERMISSION) {
-            String id = livePermissionRequest;
-            if (id != null) {
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    // Android can deliver the result before resuming the permission-covered Activity.
-                    livePermissionReady = true; resumeLivePermission();
-                } else { livePermissionRequest = null; respond(id, null, new IllegalStateException(t("Microphone permission is required."))); }
-            }
-        } else if (code == MICROPHONE_PERMISSION) {
+        if (code == MICROPHONE_PERMISSION) {
             if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) dictation.start(); else dictation.denied();
         } else if (code == 41) event("notifications.changed", obj());
-    }
-    private void resumeLivePermission() {
-        if (!foreground || !livePermissionReady || livePermissionRequest == null) return;
-        String id = livePermissionRequest; livePermissionRequest = null; livePermissionReady = false;
-        beginLiveAudio(id);
-    }
-    private void beginLiveAudio(String id) {
-        try {
-            if (!foreground || liveAudioKey.isBlank()) throw new IllegalStateException(t("Could not start the voice connection."));
-            if (dictation != null) dictation.cancel();
-            String key = liveAudioKey;
-            liveAudioRequest = id;
-            ServiceConnection connection = new ServiceConnection() {
-                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    if (liveAudioConnection != this) return;
-                    try {
-                        if (!foreground || !key.equals(liveAudioKey)) throw new IllegalStateException(t("The voice connection was canceled."));
-                        liveAudioService = ((LiveAudioService.LocalBinder) binder).service();
-                        liveAudioService.begin(key, () -> {});
-                        liveMicrophoneAllowed = true;
-                        liveAudioRequest = null;
-                        respond(id, obj("ok", true), null);
-                    } catch (Exception error) { liveAudioRequest = null; endLiveAudio(); respond(id, null, error); }
-                }
-                @Override public void onServiceDisconnected(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-                @Override public void onNullBinding(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-                @Override public void onBindingDied(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-            };
-            liveAudioConnection = connection;
-            if (!bindService(new Intent(this, LiveAudioService.class), connection, BIND_AUTO_CREATE)) {
-                liveAudioConnection = null;
-                throw new IllegalStateException(t("Could not start the voice connection."));
-            }
-        } catch (Exception error) { liveAudioRequest = null; endLiveAudio(); respond(id, null, error); }
-    }
-    private void interruptLiveAudio() {
-        String key = liveAudioKey;
-        endLiveAudio();
-        if (key.isBlank()) return;
-        event("live.interrupted", obj("key", key));
-        engine.handle("live.stop", obj("key", key), (result, error) -> {});
-    }
-    private void syncLiveAudio() {
-        LiveAudioService service = LiveAudioService.active();
-        if (service == null) {
-            if (liveMicrophoneAllowed) {
-                String endedKey = liveAudioKey;
-                endLiveAudio();
-                event("live.audio", obj("key", endedKey, "phase", "ended"));
-            }
-            return;
-        }
-        liveAudioService = service; liveMicrophoneAllowed = true;
-        liveAudioKey = service.snapshot().optString("key");
-        if (loaded) event("live.audio", service.snapshot());
-    }
-    private void endLiveAudio() {
-        String key = liveAudioKey;
-        liveMicrophoneAllowed = false;
-        livePermissionReady = false;
-        liveAudioKey = "";
-        if (livePermissionRequest != null) { respond(livePermissionRequest, null, new IllegalStateException(t("The voice connection was canceled."))); livePermissionRequest = null; }
-        if (liveAudioRequest != null) { respond(liveAudioRequest, null, new IllegalStateException(t("The voice connection was canceled."))); liveAudioRequest = null; }
-        if (liveAudioService != null) { LiveAudioService service = liveAudioService; liveAudioService = null; service.stop(key); }
-        if (liveAudioConnection != null) { ServiceConnection connection = liveAudioConnection; liveAudioConnection = null; unbindService(connection); }
-        if (!foreground) engine.unobserve(this);
     }
     private void requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -367,9 +275,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
         }
         runOnUiThread(() -> {
             if (isDestroyed()) return;
-            if ("live.audio".equals(name) && "ended".equals(data.optString("phase")) && liveAudioKey.equals(data.optString("key"))) endLiveAudio();
-            if ("live.event".equals(name) && liveAudioKey.equals(data.optString("key"))
-                && Set.of("thread/realtime/closed", "thread/realtime/error").contains(data.optString("method"))) endLiveAudio();
             if ("state".equals(name)) getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).commit();
             String script = "window.mobileCodexEvent(" + JSONObject.quote(name) + "," + data + ");";
             if (loaded) web.evaluateJavascript(script, null); else pendingUiEvents.addLast(script);
@@ -578,43 +483,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         default -> respond(id, obj("status", "failed"), null);
                     }
                     return;
-                }
-                if (action.equals("live.microphone")) {
-                    runOnUiThread(() -> {
-                        if (!foreground || livePermissionRequest != null || liveAudioConnection != null || liveMicrophoneAllowed || LiveAudioService.active() != null) { respond(id, null, new IllegalStateException(t("Could not start the voice connection."))); return; }
-                        liveAudioKey = parameters.optString("key");
-                        boolean microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                        boolean bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
-                        if (microphone && bluetooth) beginLiveAudio(id);
-                        else {
-                            livePermissionRequest = id;
-                            requestPermissions(Build.VERSION.SDK_INT >= 31
-                                ? new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT}
-                                : new String[]{Manifest.permission.RECORD_AUDIO}, LIVE_MICROPHONE_PERMISSION);
-                        }
-                    }); return;
-                }
-                if (Set.of("live.start", "live.stop", "live.status", "live.mute", "live.listen", "live.text").contains(action)) {
-                    runOnUiThread(() -> {
-                        try {
-                            LiveAudioService service = LiveAudioService.active();
-                            String key = parameters.optString("key");
-                            if (action.equals("live.status")) respond(id, service == null ? obj("key", "") : service.snapshot(), null);
-                            else if (action.equals("live.stop")) {
-                                if (service != null) service.stop(key);
-                                if (key.equals(liveAudioKey)) endLiveAudio();
-                                engine.handle("live.stop", parameters, (result, error) -> respond(id, result, error));
-                            } else if (service == null || !key.equals(service.snapshot().optString("key"))) {
-                                respond(id, null, new IllegalStateException(t("The voice connection has ended.")));
-                            } else if (action.equals("live.listen")) {
-                                service.listen(key); respond(id, service.snapshot(), null);
-                            } else if (action.equals("live.mute")) {
-                                service.mute(key, parameters.optBoolean("muted")); respond(id, service.snapshot(), null);
-                            } else if (action.equals("live.text")) {
-                                service.submitText(parameters, (result, error) -> respond(id, result, error));
-                            } else service.connect(parameters, (result, error) -> respond(id, result, error));
-                        } catch (Exception error) { respond(id, null, error); }
-                    }); return;
                 }
                 if (action.equals("attachments.recover")) {
                     String saved = getSharedPreferences("attachment-result", 0).getString("pending", "");

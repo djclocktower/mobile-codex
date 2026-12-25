@@ -171,10 +171,7 @@ final class Chats {
             case "chat.open" -> open(engine.session(args.getString("id")));
             case "chat.setup" -> { setup(args); engine.publish(); }
             case "chat.send" -> put(result, "threadId", engine.turns.send(args));
-            case "chat.stop" -> {
-                if (engine.stopLiveTurn(args.getString("threadId"), reply)) return true;
-                engine.turns.stop(args.getString("threadId")); engine.publish();
-            }
+            case "chat.stop" -> { engine.turns.stop(args.getString("threadId")); engine.publish(); }
             case "chat.unqueue" -> { if (!engine.turns.unqueue(args.getString("id"))) throw new IOException(t("This message was already sent.")); }
             case "chat.history" -> result = history(args.getString("beforeId"));
             case "team.note" -> engine.turns.teams.note(args.getString("runId"), args.getString("to"), args.getString("text"));

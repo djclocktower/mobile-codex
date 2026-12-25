@@ -23,7 +23,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Optional, on-demand Arch Linux ARM runtime. It never downloads until install() is called. */
 public final class LinuxRuntime implements AutoCloseable {
-    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled", VOICE_ENABLED = "voiceEnabled";
+    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled";
     private static final String ROOTFS = "rootfs", READY = ".mobile-codex-ready";
     private final Context context;
     private final DevTools devTools;
@@ -63,7 +63,7 @@ public final class LinuxRuntime implements AutoCloseable {
         long archive = manifest == null ? 0 : manifest.optLong("compressedBytes");
         long required = manifest == null ? 0 : archive + manifest.optLong("maximumUncompressedBytes") + manifest.optLong("installationMarginBytes");
         return obj("separateAgents", installedAt(agentRoot), "supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
-            "voiceEnabled", voiceEnabled(), "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
+            "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
             "downloadedBytes", downloaded, "totalBytes", total == 0 ? archive : total,
             "downloadBytes", archive, "requiredFreeBytes", required, "availableBytes", available,
             "label", manifest == null ? "Linux" : manifest.optString("distribution", "Linux"), "error", error);
@@ -117,25 +117,13 @@ public final class LinuxRuntime implements AutoCloseable {
         changed();
     }
 
-    public synchronized boolean voiceEnabled() {
-        // This is the user’s preference. A damaged installation must not opt them out.
-        return context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
-    }
-
-    public synchronized void setVoiceEnabled(boolean value) {
-        if (value && (!enabled || !installed()))
-            throw new IllegalStateException(t("Enable the Linux environment first."));
-        context.getSharedPreferences(PREFS, 0).edit().putBoolean(VOICE_ENABLED, value).apply();
-        changed();
-    }
-
     /** Explicit UI removal only. It removes the isolated rootfs, never a workspace or Codex home. */
     public synchronized void remove() {
         if (busy) throw new IllegalStateException(t("Linux cannot be removed while installation is running."));
         try {
             deleteTree(agentRoot.toPath()); deleteTree(rootfs.toPath()); cleanupStaging();
             enabled = false; state = "not_installed"; error = ""; downloaded = total = 0;
-            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).remove(VOICE_ENABLED).apply();
+            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).apply();
             persistWrapperState();
         } catch (IOException e) { state = "error"; error = safeError(e); }
         changed();

@@ -110,10 +110,7 @@ final class DesktopApp implements Engine.Ui {
                 case "reports.status" -> respond(page, id, obj("available", false), null);
                 case "reports.invalidLoginResponse", "reports.cancel" -> respond(page, id, obj("ok", true), null);
                 case "reports.preview", "reports.send" -> respond(page, id, obj("status", "failed"), null);
-                case "live.status" -> respond(page, id, obj("key", ""), null);
-                case "live.stop" -> engine.handle("live.stop", args, (result, error) -> respond(page, id, result, error));
-                case "live.microphone", "live.start", "live.mute", "live.listen", "live.text",
-                     "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
+                case "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
                      "updates.check", "updates.download", "updates.install", "updates.permission" ->
                     respond(page, id, null, unavailable());
                 case "voice.recover" -> respond(page, id, obj("receipts", new JSONArray(), "active", false), null);

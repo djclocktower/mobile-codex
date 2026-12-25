@@ -87,7 +87,6 @@ final class Turns {
         if (text.isEmpty() && files.length() == 0) throw new IOException(t("Add a message or attachment."));
         JSONObject chat = local.isEmpty() ? null : engine.session(local);
         if (!local.isEmpty() && (chat == null || chat.optBoolean("deletionPending"))) throw new IOException(t("Conversation not found."));
-        if (engine.speaking()) throw new IOException(t("End the voice conversation first."));
         List<String> to = agents(args.optJSONArray("to"));
         if (chat == null) chat = engine.newChat(text.isEmpty() ? files.optJSONObject(0).optString("name") : text);
         engine.requireFolder(chat);

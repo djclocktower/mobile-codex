@@ -119,7 +119,6 @@ final class Teams {
             JSONObject saved = saved(chat, runId);
             if (saved == null) continue;
             if (engine.working(chat.optString("id"))) throw new IOException(t("Wait until the agents are done, or stop them first."));
-            if (engine.speaking()) throw new IOException(t("End the voice conversation first."));
             engine.requireFolder(chat);
             File root = engine.documents.directory(chat.optString("workspaceKey"));
             TeamRun run = TeamRun.restore(copy(saved), root == null ? "" : root.getPath(), now);

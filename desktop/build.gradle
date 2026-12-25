@@ -17,7 +17,6 @@ def androidOnly = [
     'MainActivity', 'MobileCodexApp', 'SafeWebViewLayout',
     'PhoneUseService', 'PhoneScreen', 'FloatingChat', 'EngineService', 'CodexNotificationReceiver',
     'UsageWidgetProvider', 'UsageWidgetRenderer', 'UsageWidgetJobService',
-    'LiveAudioService', 'LiveAudioRoute', 'LiveRtc', 'NativeLiveRtc', 'LivePlaybackWatchdog', 'DeviceLiveSpeech',
     'InlineDictation', 'VoiceInput', 'VoiceInputActivity',
     'AppUpdates', 'CharacterPacks', 'ChatIconStore', 'BuiltinIcons',
     'DevTools', 'LinuxRuntime', 'ErrorReports', 'SignInBrowser',

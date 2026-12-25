@@ -12,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -27,12 +26,11 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowBuild;
 import static dev.mobilecodex.app.core.Json.obj;
-import static dev.mobilecodex.app.core.Texts.t;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 29, application = Application.class, shadows = LinuxLiveStartupTest.HostSymlinks.class)
-public class LinuxLiveStartupTest {
+@Config(sdk = 29, application = Application.class, shadows = LinuxCodexStartupTest.HostSymlinks.class)
+public class LinuxCodexStartupTest {
     private Application app;
     private Engine engine;
     private LinuxCodexRuntime linuxCodex;
@@ -49,7 +47,7 @@ public class LinuxLiveStartupTest {
     @Before public void setUp() throws Exception {
         ShadowBuild.setSupportedAbis(new String[]{"arm64-v8a"});
         app = RuntimeEnvironment.getApplication();
-        nativeDir = Files.createDirectory(app.getCacheDir().toPath().resolve("voice-runtime-test"));
+        nativeDir = Files.createDirectory(app.getCacheDir().toPath().resolve("codex-startup-test"));
         app.getApplicationInfo().nativeLibraryDir = nativeDir.toString();
         executable("libcodex.so", """
             printf 'bundled\n' >> "$0.launches"
@@ -59,8 +57,6 @@ public class LinuxLiveStartupTest {
               id=${id%%[!0-9]*}
               case "$line" in
                 *'"account'*'read"'*) result='{"account":{"type":"chatgpt","email":"fixture@example.test"}}' ;;
-                *'listVoices"'*) result='{"voices":{"v3":["cove"]}}' ;;
-                *'"thread'*'start"'*) result='{"thread":{"id":"fixture-thread"}}' ;;
                 *) result='{}' ;;
               esac
               printf '{"id":%s,"result":%s}\n' "$id" "$result"
@@ -95,64 +91,26 @@ public class LinuxLiveStartupTest {
         }
     }
 
-    @Test public void defaultLiveLaunchesBundledWithLinuxAvailable() throws Exception {
+    @Test public void aLinuxCodexThatCannotStartGivesWayToTheBundledOne() throws Exception {
         installLinuxFixture();
         call("linux.enable", obj("enabled", true));
-        assertFalse(call("linux.status", obj()).getBoolean("voiceEnabled"));
-        assertEquals("cove", call("live.voices", obj()).getJSONObject("voices").getJSONArray("v3").getString(0));
-        assertEquals("normal", call("live.start", liveArgs("normal")).getString("key"));
-        assertEquals(List.of("bundled"), launches("libcodex.so"));
-        assertTrue(launches("libproot.so").isEmpty());
-    }
-
-    @Test public void optedInVoiceReportsMissingRootfsMarkerWithoutFallbackUntilRemoved() throws Exception {
-        Path marker = readyMarker();
-        installLinuxFixture();
-        optIn();
-        Files.delete(marker);
-        JSONObject status = call("linux.status", obj());
-        assertTrue(status.getBoolean("voiceEnabled"));
-        assertFalse(status.getBoolean("installed"));
-        String missing = t("The Linux environment required by Live is unavailable. Repair the installation or turn off Use Linux Codex for Live.");
-        assertTrue(failure("live.voices", obj()).contains(missing));
-        assertTrue(failure("live.start", liveArgs("missing")).contains(missing));
-        assertTrue(launches("libcodex.so").isEmpty());
-        assertTrue(launches("libproot.so").isEmpty());
-        assertFalse(call("linux.remove", obj()).getBoolean("voiceEnabled"));
-        assertFalse(app.getSharedPreferences("settings", 0).contains("voiceEnabled"));
-        call("live.voices", obj());
-        assertEquals(List.of("bundled"), launches("libcodex.so"));
-    }
-
-    @Test public void optedInVoiceRejectsARejectedReleaseWithoutFallback() throws Exception {
-        Path release = installLinuxFixture();
-        optIn();
-        linuxCodex.reject(release.toFile());
-        assertTrue(failure("live.voices", obj()).contains(t("No usable official Codex CLI is available for Linux Live. Check the installation or turn off Use Linux Codex for Live.")));
-        assertTrue(call("linux.status", obj()).getBoolean("voiceEnabled"));
-        assertTrue(launches("libcodex.so").isEmpty());
-        assertTrue(launches("libproot.so").isEmpty());
-    }
-
-    @Test public void optedInVoiceReportsLinuxInitializationFailureWithoutFallback() throws Exception {
-        installLinuxFixture();
-        optIn();
-        assertTrue(failure("live.start", liveArgs("failed")).contains(t("Linux Live could not start the official Codex runtime.")));
+        call("rpc", obj("method", "skills/list"));
         assertEquals(List.of("linux"), launches("libproot.so"));
-        assertTrue(launches("libcodex.so").isEmpty());
+        assertEquals(List.of("bundled"), launches("libcodex.so"));
         assertNull(linuxCodex.selected());
-        assertTrue(call("linux.status", obj()).getBoolean("voiceEnabled"));
     }
 
-    private void optIn() throws Exception {
+    @Test public void aRejectedLinuxCodexIsNotTriedAgain() throws Exception {
+        Path release = installLinuxFixture();
         call("linux.enable", obj("enabled", true));
-        assertTrue(call("linux.voice", obj("enabled", true)).getBoolean("voiceEnabled"));
+        linuxCodex.reject(release.toFile());
+        call("rpc", obj("method", "skills/list"));
+        assertTrue(launches("libproot.so").isEmpty());
+        assertEquals(List.of("bundled"), launches("libcodex.so"));
     }
-
-    private Path readyMarker() { return app.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready"); }
 
     private Path installLinuxFixture() throws Exception {
-        Path marker = readyMarker();
+        Path marker = app.getFilesDir().toPath().resolve("linux/rootfs/.mobile-codex-ready");
         Files.createDirectories(marker.getParent());
         try (InputStream input = app.getAssets().open("linux/manifest.json")) {
             String id = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8)).getString("id");
@@ -175,16 +133,6 @@ public class LinuxLiveStartupTest {
     private List<String> launches(String name) throws Exception {
         Path file = nativeDir.resolve(name + ".launches");
         return Files.exists(file) ? Files.readAllLines(file) : List.of();
-    }
-
-    private JSONObject liveArgs(String key) {
-        return obj("key", key, "sdp", "v=0\r\n", "voice", "cove", "model", "fixture-model");
-    }
-
-    private String failure(String action, JSONObject args) throws Exception {
-        try { call(action, args); }
-        catch (ExecutionException expected) { return expected.getCause().getMessage(); }
-        throw new AssertionError(action + " should fail without falling back");
     }
 
     private JSONObject call(String action, JSONObject args) throws Exception {
