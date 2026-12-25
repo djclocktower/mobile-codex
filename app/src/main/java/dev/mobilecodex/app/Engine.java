@@ -83,7 +83,6 @@ public final class Engine {
     private File processHome;
     private final AccountProfiles accountProfiles;
     private final PersonalInstructions instructions;
-    final ProviderSettings providerSettings;
     private final ProviderInstructions providerInstructions;
     private final DevTools devTools;
     private final LinuxRuntime linux;
@@ -113,8 +112,8 @@ public final class Engine {
         if (!accountProfiles.hasSavedLogin()) authState = "signed_out";
         processHome = codexHome.root();
         instructions = new PersonalInstructions(codexHome);
-        providerSettings=new ProviderSettings(context); providerInstructions=new ProviderInstructions(context);
-        connections = new Connections(new ConnectionsHost(), providerSettings);
+        providerInstructions=new ProviderInstructions(context);
+        connections = new Connections(new ConnectionsHost(), new ProviderSettings(context));
         devTools = new DevTools(context);
         linux = new LinuxRuntime(context, devTools, this::linuxChanged);
         linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
@@ -206,7 +205,7 @@ public final class Engine {
             "accounts", accountProfiles.list(), "rateLimits", rateLimits, "models", models, "workspace", documents.workspace(),
             "threadId", threadId, "turnId", turnId,
             "fastMode", active != null && active.optBoolean("fastMode"),
-            "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders), "localModels", providerSettings.localProfiles(),
+            "agents", connections.snapshot(), "agentProviders", uiJsonCopy(agentProviders),
             "pendingDeletionCount", pendingDeletionCount(), "linux", linux.status(),
             "phone", PhoneUseService.status(context), "phoneToolsAvailable", active == null || active.optInt("phoneToolsVersion") >= 1,
             "permissions", obj("allFilesAccess", (Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED)),
@@ -973,7 +972,7 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status(), processRelease != null) + WidgetInstructions.forEnabled(providerSettings.widgets());
+            + linuxInstructions(linux.status(), processRelease != null);
     }
     static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
         // A host that is itself the development environment has no guest to describe.
