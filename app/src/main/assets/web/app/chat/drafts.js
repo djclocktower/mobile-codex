@@ -1,6 +1,7 @@
 /* What the user is writing, for each chat. Kept in this window's storage, so it survives switching and restarts. */
 import {useEffect, useReducer} from '../../vendor/preact.js';
 import {call} from '../bridge.js';
+import {get} from '../store.js';
 
 const KEY = 'ensemble.drafts', EMPTY = {text: '', files: [], adding: []};
 // `receipts`: results of native pickers that are already in a draft. Saved together with it, so a restart cannot add one twice.
@@ -9,6 +10,8 @@ const subscribers = new Set();
 let timer = 0;
 
 export const draftKey = (thread, project) => thread ? 'chat:' + thread.id : 'new:' + (project?.key || '');
+/** The draft that is on screen. */
+export const openDraft = () => { const {thread, project} = get().engine; return draftKey(thread, project); };
 /** The name the engine uses for the same draft. Pickers and dropped files come back with it. */
 export const nativeKey = (thread, project) => JSON.stringify([(thread ? thread.projectKey : project?.key) || '', thread?.id || 'new']);
 export function fromNative(key) {

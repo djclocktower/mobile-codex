@@ -94,6 +94,7 @@
 .code-head { display: flex; align-items: center; min-height: 2.25rem; padding: 0 .25rem 0 var(--s3); color: var(--text-2); font-size: var(--t-xs); }
 .code-head > span { flex: 1; font-size: inherit; }
 .code-head .icon-btn { color: var(--text-3); }
+@media (pointer: coarse) { .code-head { min-height: 2.75rem; } .code-head .icon-btn { width: 2.75rem; } }
 .code pre { padding: .125rem var(--s3) var(--s3); overflow-x: auto; line-height: 1.6; tab-size: 2; overscroll-behavior-x: contain; }
 .code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tok-keyword { color: var(--tok-keyword); } .tok-string { color: var(--tok-string); } .tok-number { color: var(--tok-number); } .tok-title { color: var(--tok-title); } .tok-type { color: var(--tok-type); } .tok-attr { color: var(--tok-attr); }

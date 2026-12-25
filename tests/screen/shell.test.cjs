@@ -22,6 +22,10 @@ check('thirty projects stay readable: old ones are closed, long ones are short, 
   await group('project-3').getByText('Folder not found').waitFor(); assert.equal(await button('New chat in project-3').count(), 0);
   assert.match(await page.title(), /^\(2\) Ensemble$/);
 });
+check('a project leaves the list only after a question', {}, async ({page, called, calls, button}) => {
+  const remove = async answer => { await button('Options for portfolio').click(); await page.getByRole('menuitem', {name: 'Remove from list'}).click(); await button(answer).click(); await page.getByRole('dialog').waitFor({state: 'detached'}); };
+  await remove('Cancel'); assert.deepEqual(await calls('project.remove'), []); await remove('Remove'); assert.deepEqual(await called('project.remove'), {key: 'site'});
+});
 check('the palette finds chats, projects, actions and settings from the keyboard', {scene: 'solo'}, async ({page, called}) => {
   const top = () => page.locator('[role="option"][aria-selected="true"] .palette-label').innerText(), find = async () => { await page.keyboard.press('Control+k'); await page.getByRole('combobox').waitFor(); };
   await find();

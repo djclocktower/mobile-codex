@@ -26,9 +26,10 @@ function Crew({agents, setup}) {
     const next = members.includes(id) ? members.filter(m => m !== id) : AGENTS.filter(m => m === id || members.includes(m));
     if (next.length) act('chat.setup', {members: next, lead: next.includes(lead) ? lead : next[0]});
   };
+  const able = members.filter(id => id === lead || agents[id]?.state !== 'disconnected');
   return html`<h3 class="who-title">Who works on this</h3>
     ${AGENTS.filter(id => agents[id]).map(id => html`<${AgentRow} key=${id} agent=${agents[id]} on=${members.includes(id)} last=${members.length === 1 && members[0] === id} tuning=${tuning === id} onToggle=${() => toggle(id)} onTune=${() => setTuning(tuning === id ? '' : id)}/>`)}
-    ${members.length > 1 && html`<div class="who-lead"><span id="who-leads">Leads the team</span><div class="lead-pick" role="radiogroup" aria-labelledby="who-leads">${members.map(id => html`<button key=${id} type="button" role="radio" aria-checked=${String(id === lead)} onClick=${() => act('chat.setup', {lead: id})}><${Mark} agent=${id} size="sm" bare/>${NAMES[id]}</button>`)}</div></div>`}
+    ${able.length > 1 && html`<div class="who-lead"><span id="who-leads">Leads the team</span><div class="lead-pick" role="radiogroup" aria-labelledby="who-leads">${able.map(id => html`<button key=${id} type="button" role="radio" aria-checked=${String(id === lead)} onClick=${() => act('chat.setup', {lead: id})}><${Mark} agent=${id} size="sm" bare/>${NAMES[id]}</button>`)}</div></div>`}
     <p class="who-note">${members.length > 1 ? `${NAMES[lead]} splits up the work. Everyone builds at the same time and checks each other's results.` : 'Add another agent and they work as a team.'}</p>`;
 }
 function AgentRow({agent, on, last, tuning, onToggle, onTune}) {

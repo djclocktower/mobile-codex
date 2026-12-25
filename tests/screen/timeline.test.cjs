@@ -80,6 +80,19 @@ test('continues in a new chat from an answer', async () => {
   assert.deepEqual(await page.calls('chat.fork'), [{id: 'th1', messageId: id}]);
 });
 
+test('asks an earlier question again with other words, in a new chat', async () => {
+  const page = await open('errors'), before = await page.evaluate(() => window.__mock.state.thread.messages[1].id);
+  await page.getByLabel('Edit and ask again in a new chat').nth(1).click();
+  await page.waitForFunction(() => document.querySelector('.composer textarea')?.value === 'Claude, take over please');
+  assert.deepEqual(await page.calls('chat.fork'), [{id: 'th1', messageId: before}]);
+  assert.deepEqual(await page.calls('chat.send'), []);
+  const first = await open('errors');
+  await first.getByLabel('Edit and ask again in a new chat').first().click();
+  await first.waitForFunction(() => document.querySelector('.composer textarea')?.value === 'Refactor the map layer.');
+  assert.deepEqual(await first.calls('chat.new'), [{projectKey: 'weather'}]);
+  assert.deepEqual([...page.problems, ...first.problems], []);
+});
+
 test('an error says what to do next, only at the end of the chat', async () => {
   const page = await open('errors');
   assert.equal(await page.getByRole('button', {name: 'Try again'}).count(), 0);

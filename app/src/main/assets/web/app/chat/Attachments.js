@@ -1,10 +1,10 @@
 /* Files that go with a message: picked, pasted or dropped. The app keeps the bytes; the draft holds their ids. */
 import {html, useEffect, useState} from '../../vendor/preact.js';
-import {act, get, toast} from '../store.js';
+import {act, toast} from '../store.js';
 import {call, on} from '../bridge.js';
 import {Icon} from '../icons.js';
 import {bytes, plural} from '../format.js';
-import {draftKey, fromNative, getDraft, nativeKey, setDraft, takeReceipt} from './drafts.js';
+import {draftKey, fromNative, getDraft, nativeKey, openDraft, setDraft, takeReceipt} from './drafts.js';
 
 function accept(result, fallback) {
   if (!result) return;
@@ -14,12 +14,11 @@ function accept(result, fallback) {
     if (result.errors?.length && !result.cancelled) toast(result.errors.join('\n'), {tone: 'error', ms: 6000});
   });
 }
-const here = () => { const {thread, project} = get().engine; return draftKey(thread, project); };
-on('attachments.picked', result => accept(result, here()));
+on('attachments.picked', result => accept(result, openDraft()));
 /** Android may restart the screen while its file picker is open; the result waits for us. */
 let recovered = false;
 export function useRecoveredFiles() {
-  useEffect(() => { if (recovered) return; recovered = true; call('attachments.recover').then(result => accept(result, here()), () => {}); }, []);
+  useEffect(() => { if (recovered) return; recovered = true; call('attachments.recover').then(result => accept(result, openDraft()), () => {}); }, []);
 }
 export async function pickFiles(thread, project) { accept(await act('attachments.pick', {draftKey: nativeKey(thread, project)}), draftKey(thread, project)); }
 
