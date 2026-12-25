@@ -5,8 +5,8 @@ own screen and the same engine as the Android version (both are compiled from
 `app/` unchanged), but works with the Codex CLI, Git, shell and project folders
 on your computer instead of the tools bundled in the APK.
 
-This is separate from `packages/desktop-companion`, which pairs a phone with a
-Codex session on a computer.
+This is separate from `packages/desktop-companion`, a command-line tool for
+Codex sessions on a computer that the app does not use.
 
 ## Install
 
@@ -57,10 +57,14 @@ The app opens in its own window. Closing the window ends the app a few seconds
 later, once no task is running. Starting it again while it runs opens another
 window on the same session.
 
+The address signs a browser in, so it is not on the browser's command line, which
+other users of the computer can see. The browser opens a small page in the data
+folder, which only you can read, and that page leads to an address that works once.
+
 | Option | Meaning |
 | --- | --- |
 | `--tab` | Open in a normal browser tab |
-| `--no-window` | Only print the address |
+| `--no-window` | Open nothing, only print the address. Works for a running app too |
 | `--port <n>` | Local port (default 47600, or a free one) |
 | `--data-dir <dir>` | Where settings, sign-in and chats are kept (also `ENSEMBLE_HOME`) |
 
@@ -88,9 +92,8 @@ screen lets you paste the address or code instead.
 - **No Linux guest.** On the phone, Claude and Gemini run inside a downloaded
   Linux environment; on a PC they run directly on your computer, so there is
   nothing to download or repair.
-- PDF previews are not rendered.
 - Not available: dictation, phone control, the floating chat, home-screen widgets,
-  the optional Linux environment, error-report upload and in-app updates.
+  the optional Linux environment and in-app updates.
 
 ## How it works
 

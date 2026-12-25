@@ -35,9 +35,8 @@ public class DocumentStoreGeneralWorkspaceTest {
         DocumentStore store = new DocumentStore(context);
         JSONObject workspace = store.workspace();
         assertFalse(workspace.getBoolean("selected")); assertEquals("", workspace.getString("key"));
-        assertEquals("", workspace.getString("projectId")); assertEquals("Codex", workspace.getString("name"));
-        assertTrue(workspace.getBoolean("available")); assertTrue(workspace.getBoolean("hasLocalFolder"));
-        assertTrue(workspace.getBoolean("defaultWorkspace"));
+        assertEquals("Codex", workspace.getString("name"));
+        assertTrue(workspace.getBoolean("available"));
         assertEquals(new File(context.getFilesDir(), "workspace").getCanonicalFile(), store.directDirectory());
         assertEquals("kept", store.read("general-workspace-test/existing.txt").getString("content"));
 

@@ -20,7 +20,7 @@ import dev.mobilecodex.app.core.WorkspacePath;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=29,application=Application.class)
-public class RecoveryRestoreTest {
+public class ProviderFolderTest {
     private static String readText(java.nio.file.Path path)throws IOException{return new String(Files.readAllBytes(path),java.nio.charset.StandardCharsets.UTF_8);}
     private static void writeText(java.nio.file.Path path,String text)throws IOException{Files.write(path,text.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
     private DocumentStore store; private File file;
@@ -45,14 +45,11 @@ public class RecoveryRestoreTest {
         store=new DocumentStore(context);
         store.select(tree,"recovery-project");
     }
-    private String edit()throws Exception{JSONObject read=store.read("a.txt");return store.commit(store.prepare("mobile_write",obj("path","a.txt","content","after","expectedSha256",read.getString("sha256")))).getString("recoveryId");}
-    @Test public void providerWriteCanBePreviewedRestoredAndBackedUpAgain()throws Exception{
-        String id=edit();JSONObject preview=store.previewRecovery(id);assertTrue(preview.getBoolean("canRestore"));assertEquals("before",preview.getString("before"));assertEquals("after",preview.getString("after"));
-        JSONObject restore=store.recoveryMutation(id);JSONObject result=store.commit(store.prepare(restore.getString("operation"),restore.getJSONObject("arguments")));
-        assertEquals("before",readText(file.toPath()));assertFalse(result.getString("recoveryId").isBlank());
-    }
-    @Test public void laterProviderEditsPreventRestore()throws Exception{
-        String id=edit();writeText(file.toPath(),"external edit");assertFalse(store.previewRecovery(id).getBoolean("canRestore"));assertThrows(IOException.class,()->store.recoveryMutation(id));assertEquals("external edit",readText(file.toPath()));
+    @Test public void aChangeKeepsTheOldContentsAside()throws Exception{
+        JSONObject read=store.read("a.txt");
+        String id=store.commit(store.prepare("mobile_write",obj("path","a.txt","content","after","expectedSha256",read.getString("sha256")))).getString("recoveryId");
+        assertEquals("after",readText(file.toPath()));
+        assertEquals("before",readText(new File(RuntimeEnvironment.getApplication().getFilesDir(),"recovery/"+id+".bin").toPath()));
     }
     @Test public void reconnectKeepsRenamedDisplayNameForStableKeyAndUriHash() throws Exception {
         Context context=RuntimeEnvironment.getApplication();

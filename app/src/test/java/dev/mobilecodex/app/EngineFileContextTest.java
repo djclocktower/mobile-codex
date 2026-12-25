@@ -62,7 +62,7 @@ public class EngineFileContextTest {
         catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The project changed")); }
     }
     @Test public void scopedFileRequestsRejectAnotherWorkspaceBeforeReading() throws Exception {
-        for (String action : new String[]{"files.list", "files.search", "files.read", "files.mention", "images.read"}) {
+        for (String action : new String[]{"files.list", "files.search", "files.read", "images.read"}) {
             assertStale(request(action, obj("workspaceKey", "another-project", "path", source.getName(), "query", "file-context")));
         }
         assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));

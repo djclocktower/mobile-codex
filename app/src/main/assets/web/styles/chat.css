@@ -24,6 +24,13 @@
 .text-btn:disabled { opacity: .45; }
 .inline-note { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s3); color: var(--text-2); font-size: var(--t-sm); }
 
+/* The list of chats is damaged */
+.recovery { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--warn-bg); }
+.recovery > .icon { align-self: start; margin-top: .125rem; color: var(--warn); }
+.recovery > div { flex-basis: 16rem; }
+.recovery h2 { font-size: var(--t-md); font-weight: 600; }
+.recovery p { color: var(--text-2); font-size: var(--t-sm); text-wrap: pretty; }
+
 /* What the user said */
 .user-message { position: relative; display: grid; justify-items: end; gap: var(--s2); }
 .bubble { max-width: min(85%, 36rem); padding: .625rem .875rem; border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl); background: var(--sunken); font-size: var(--t-read); }

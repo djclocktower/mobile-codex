@@ -7,7 +7,8 @@ import java.util.regex.*;
 
 /** Describes what an agent's tool call does in the user's terms: its kind, and the command, file or query itself. */
 public final class ToolSteps {
-    private static final Pattern SHELL = Pattern.compile("^(?:\\S*/)?(?:ba|z|da)?sh(?:\\.exe)? -l?c (.+)$", Pattern.DOTALL);
+    /** Only a shell of the system: one from anywhere else is itself what runs, so it stays visible. */
+    private static final Pattern SHELL = Pattern.compile("^(?:/(?:usr/(?:local/)?)?bin/|/system/bin/)?(?:ba|z|da)?sh(?:\\.exe)? -l?c (.+)$", Pattern.DOTALL);
     private ToolSteps() {}
 
     /** The app's own tools, which every agent gets under the same names. */

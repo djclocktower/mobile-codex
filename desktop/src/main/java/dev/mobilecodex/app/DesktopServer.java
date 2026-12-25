@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Serves the packaged UI to this computer only. The page talks to the engine over two
  * requests: {@code POST /bridge} carries one message in, {@code GET /events} streams events out.
- * Every request must present the per-launch session secret, so other local programs and
- * web pages cannot drive the engine.
+ * Every request must present the per-launch session secret, and what drives the engine also the
+ * page's token, so other local programs and web pages cannot.
  */
 final class DesktopServer implements DesktopApp.Pages {
     private static final String COOKIE = "mobile_codex_session";
@@ -37,6 +37,11 @@ final class DesktopServer implements DesktopApp.Pages {
     /** A reloading page reconnects within this window and keeps its queued events. */
     private static final long PAGE_LINGER_MS = 30_000;
     private static final String CLOSE = new String("close");
+    /** Long enough for a browser that starts cold. */
+    private static final long LINK_MS = 120_000;
+
+    /** The page keeps its token where only pages of this very address can read it, so other windows and a reload find it too. */
+    private static final String SIGNED_IN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Ensemble</title><script>localStorage.setItem('ensemble-page', '%s'); location.replace('/index.html');</script>";
 
     private static final class Page {
         final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
@@ -46,7 +51,12 @@ final class DesktopServer implements DesktopApp.Pages {
 
     private final DesktopApp app;
     private final HttpServer server;
-    private final String secret;
+    /**
+     * What the browser presents by itself, what the page adds to everything it does, and what this user's own programs
+     * present to get a browser in. Browsers send a cookie to every port of this computer, so it proves nothing alone.
+     */
+    private final String secret = random(), token = random(), key = random();
+    private final Map<String, Long> links = new ConcurrentHashMap<>();
     private final Map<String, Page> pages = new ConcurrentHashMap<>();
     private final AtomicInteger streams = new AtomicInteger();
     private volatile long lastStreamClosed = System.currentTimeMillis();
@@ -55,9 +65,6 @@ final class DesktopServer implements DesktopApp.Pages {
 
     DesktopServer(DesktopApp app, int port) throws IOException {
         this.app = app;
-        byte[] random = new byte[32]; new SecureRandom().nextBytes(random);
-        StringBuilder hex = new StringBuilder(); for (byte b : random) hex.append(String.format("%02x", b & 255));
-        secret = hex.toString();
         index = page();
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 64);
         server.setExecutor(Executors.newCachedThreadPool(runnable -> { Thread thread = new Thread(runnable, "desktop-http"); thread.setDaemon(true); return thread; }));
@@ -68,8 +75,19 @@ final class DesktopServer implements DesktopApp.Pages {
     void stop() { pages.values().forEach(page -> page.queue.offer(CLOSE)); server.stop(0); }
     int port() { return server.getAddress().getPort(); }
     String origin() { return "http://127.0.0.1:" + port(); }
-    /** The address that signs a browser in. It carries the session secret, so it stays on this computer. */
-    String entry() { return origin() + "/?session=" + secret; }
+    /** The address that signs a browser in as long as the app runs. Only for the user's own eyes and files. */
+    String entry() { return origin() + "/?key=" + key; }
+    /** An address that signs one browser in, once and soon. */
+    String link() {
+        long now = System.currentTimeMillis(); links.values().removeIf(until -> until < now);
+        String code = random(); links.put(code, now + LINK_MS);
+        return origin() + "/?code=" + code;
+    }
+    private static String random() {
+        byte[] random = new byte[32]; new SecureRandom().nextBytes(random);
+        StringBuilder hex = new StringBuilder(); for (byte b : random) hex.append(String.format("%02x", b & 255));
+        return hex.toString();
+    }
     int openPages() { return streams.get(); }
     boolean everConnected() { return everConnected; }
     long idleMillis() { return streams.get() > 0 ? 0 : System.currentTimeMillis() - lastStreamClosed; }
@@ -114,22 +132,23 @@ final class DesktopServer implements DesktopApp.Pages {
         // A rebound DNS name reaches this socket with a foreign Host header.
         if (host == null || !(host.equals("127.0.0.1:" + port()) || host.equals("localhost:" + port()))) throw new SecurityException();
         Map<String, String> query = query(exchange.getRequestURI().getRawQuery());
-        if (method.equals("GET") && path.equals("/") && query.containsKey("session")) {
-            if (!same(query.get("session"))) throw new SecurityException();
+        boolean known = same(key, query.get("key"));
+        if (method.equals("GET") && path.equals("/link") && known) { text(exchange, 200, link()); return; }
+        if (method.equals("GET") && path.equals("/") && (query.containsKey("code") || query.containsKey("key"))) {
+            Long until = query.containsKey("code") ? links.remove(query.get("code")) : null;
+            if (!known && (until == null || until < System.currentTimeMillis())) { text(exchange, 403, "This link was used already or is too old. Start Ensemble again to open it."); return; }
             exchange.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + secret + "; Path=/; HttpOnly; SameSite=Strict");
-            exchange.getResponseHeaders().add("Location", "/index.html");
-            exchange.getResponseHeaders().add("Cache-Control", "no-store");
-            exchange.sendResponseHeaders(302, -1); return;
+            // A redirect would still count as coming from the file that led here, and the browser would keep the cookie back.
+            bytes(exchange, "text/html; charset=utf-8", SIGNED_IN.formatted(token).getBytes(StandardCharsets.UTF_8), "no-store"); return;
         }
-        if (!same(cookie(exchange))) {
+        if (!same(secret, cookie(exchange))) {
             text(exchange, 403, "This page belongs to a running Ensemble. Open the app from its launcher to sign this browser in.");
             return;
         }
         if (method.equals("POST")) {
             String origin = exchange.getRequestHeaders().getFirst("Origin");
             if (origin != null && !(origin.equals("http://127.0.0.1:" + port()) || origin.equals("http://localhost:" + port()))) throw new SecurityException();
-            // Only script on this page can add the header; a cross-site form cannot.
-            if (!"1".equals(exchange.getRequestHeaders().getFirst("X-Mobile-Codex"))) throw new SecurityException();
+            if (!same(token, exchange.getRequestHeaders().getFirst("X-Mobile-Codex"))) throw new SecurityException();
             String pageId = pageId(query);
             if (path.equals("/bridge")) {
                 byte[] body = exchange.getRequestBody().readNBytes(BRIDGE_LIMIT + 1);
@@ -152,7 +171,8 @@ final class DesktopServer implements DesktopApp.Pages {
             throw new java.io.FileNotFoundException();
         }
         if (!method.equals("GET")) { text(exchange, 405, "Method not allowed"); return; }
-        if (path.equals("/events")) { events(exchange, pageId(query)); return; }
+        // An event stream cannot carry a header.
+        if (path.equals("/events")) { if (!same(token, query.get("token"))) throw new SecurityException(); events(exchange, pageId(query)); return; }
         if (path.equals("/index.html")) { bytes(exchange, "text/html; charset=utf-8", index.getBytes(StandardCharsets.UTF_8), "no-store"); return; }
         if (path.equals("/desktop/shim.js")) {
             String boot = "window.__mobileCodexDesktop=" + obj("textSize", app.textSize()) + ";\n";
@@ -208,7 +228,7 @@ final class DesktopServer implements DesktopApp.Pages {
         try (InputStream in = download.source().open()) { stream(exchange, "application/octet-stream", in, "no-store"); }
     }
 
-    private boolean same(String presented) {
+    private static boolean same(String secret, String presented) {
         return presented != null && MessageDigest.isEqual(presented.getBytes(StandardCharsets.UTF_8), secret.getBytes(StandardCharsets.UTF_8));
     }
     private static String cookie(HttpExchange exchange) {

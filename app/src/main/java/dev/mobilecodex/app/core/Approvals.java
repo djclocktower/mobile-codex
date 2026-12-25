@@ -30,7 +30,7 @@ public final class Approvals {
     public synchronized String add(JSONObject view, String source, String rule, Consumer<Decision> answer) {
         if (!rule.isEmpty() && always.getOrDefault(view.optString("threadId"), Set.of()).contains(rule)) { answer.accept(Decision.ALLOWED); return ""; }
         String id = UUID.randomUUID().toString();
-        JSONObject full = obj("id", id, "taskId", "", "title", "", "detail", "", "command", "", "path", "", "diff", "", "reason", "", "canAlways", !rule.isEmpty(), "questions", new JSONArray());
+        JSONObject full = obj("id", id, "taskId", "", "title", "", "detail", "", "command", "", "path", "", "diff", "", "outside", "", "reason", "", "canAlways", !rule.isEmpty(), "questions", new JSONArray());
         for (Iterator<String> names = view.keys(); names.hasNext();) { String name = names.next(); if (!view.isNull(name)) put(full, name, view.opt(name)); }
         requests.put(id, new Request(full, source, rule, answer));
         return id;

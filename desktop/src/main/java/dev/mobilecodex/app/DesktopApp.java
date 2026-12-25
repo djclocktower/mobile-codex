@@ -8,18 +8,12 @@ import android.provider.DocumentsContract;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -48,10 +42,6 @@ final class DesktopApp implements Engine.Ui {
 
     DesktopApp(DesktopContext context, String version) {
         this.context = context; this.version = version;
-        // On a phone the app's own sandbox bounds what agents can touch. On a PC they run as the
-        // user, so a new installation starts with approvals instead of unrestricted access.
-        android.content.SharedPreferences settings = context.getSharedPreferences("settings", 0);
-        if (!settings.contains("fullTeamAccess")) settings.edit().putBoolean("fullTeamAccess", false).commit();
         engine = new Engine(context, "pc", version);
         context.onBroadcast(this::taskNotification);
     }
@@ -64,8 +54,6 @@ final class DesktopApp implements Engine.Ui {
     void shutdown() { engine.stop(); }
 
     @Override public void event(String name, JSONObject data) {
-        // Diagnostic capture feeds Android's report relay, which the PC build does not use.
-        if ("diagnostics.available".equals(name) || "diagnostics.cleared".equals(name)) return;
         if ("state".equals(name)) context.getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).apply();
         pages.broadcast(name, data);
     }
@@ -107,13 +95,7 @@ final class DesktopApp implements Engine.Ui {
                     Files.createDirectory(created.toPath());
                     respond(page, id, browse(created.getPath()), null);
                 }
-                case "reports.status" -> respond(page, id, obj("available", false), null);
-                case "reports.invalidLoginResponse", "reports.cancel" -> respond(page, id, obj("ok", true), null);
-                case "reports.preview", "reports.send" -> respond(page, id, obj("status", "failed"), null);
-                case "live.status" -> respond(page, id, obj("key", ""), null);
-                case "live.stop" -> engine.handle("live.stop", args, (result, error) -> respond(page, id, result, error));
-                case "live.microphone", "live.start", "live.mute", "live.listen", "live.text",
-                     "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable", "ui.delegationEnable",
+                case "voice.start", "ui.floatingChat", "ui.phoneSettings", "ui.phoneEnable",
                      "updates.check", "updates.download", "updates.install", "updates.permission" ->
                     respond(page, id, null, unavailable());
                 case "voice.recover" -> respond(page, id, obj("receipts", new JSONArray(), "active", false), null);
@@ -131,45 +113,19 @@ final class DesktopApp implements Engine.Ui {
                     offer(page, args.optString("name", "codex-image.png"), engine.images.mime(imageId), () -> engine.images.open(imageId));
                     respond(page, id, obj("ok", true), null);
                 }
-                case "recovery.export" -> {
-                    String recoveryId = args.getString("id");
-                    offer(page, args.getString("name"), "application/octet-stream", () -> {
-                        File copy = File.createTempFile("recovery-", ".bin", context.getCacheDir());
-                        try {
-                            engine.documents.exportRecovery(recoveryId, Uri.parse("content://" + DocumentsContract.AUTHORITY + "/document/" + Uri.encode(DocumentsContract.documentId(copy))));
-                            return new java.io.ByteArrayInputStream(Files.readAllBytes(copy.toPath()));
-                        } finally { copy.delete(); }
-                    });
-                    respond(page, id, obj("ok", true), null);
-                }
-                case "ui.projects.exportFile" -> {
-                    String content = args.getString("content");
-                    dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
-                    offer(page, "mobile-codex-project.json", "application/json", () -> new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
-                    respond(page, id, obj("saved", true), null);
-                }
                 case "notifications.state" -> respond(page, id, notifications(), null);
                 case "notifications.configure" -> {
                     context.getSharedPreferences("notifications", 0).edit().putBoolean("enabled", args.optBoolean("enabled", true)).putBoolean("vibration", false).apply();
                     respond(page, id, notifications(), null);
                 }
-                case "updates.state", "updates.configure", "updates.cancel", "updates.clear" -> respond(page, id, updates(), null);
-                case "ensemble.zip" -> {
-                    if (!engine.documents.key().equals(args.getString("workspaceKey"))) throw new IOException("Project changed.");
-                    offer(page, "Ensemble-project.zip", "application/zip", () -> {
-                        File file = new Artifacts(context, engine.documents).zip();
-                        try { return new java.io.ByteArrayInputStream(Files.readAllBytes(file.toPath())); } finally { file.delete(); }
-                    });
-                    respond(page, id, obj("saved", true), null);
-                }
+                case "updates.state", "updates.configure", "updates.cancel" -> respond(page, id, updates(), null);
                 case "ui.textSize" -> {
                     if (args.has("percent")) AppTextSize.set(context, AppTextSize.requireSupportedNumber(args.get("percent")));
                     respond(page, id, AppTextSize.snapshot(context), null);
                 }
-                case "ui.externalBrowser", "ui.openLink" -> {
-                    boolean messageLink = action.equals("ui.openLink");
-                    URI link = web(args.getString("url"), messageLink);
-                    if (link == null) throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS addresses can be opened.") : t("Only HTTPS addresses can be opened."));
+                case "ui.openLink" -> {
+                    URI link = web(args.getString("url"));
+                    if (link == null) throw new IllegalArgumentException(t("Only valid HTTP or HTTPS addresses can be opened."));
                     Browser.open(link.toString()); respond(page, id, obj("ok", true), null);
                 }
                 case "project.pick" -> {
@@ -185,16 +141,6 @@ final class DesktopApp implements Engine.Ui {
                     Files.createDirectories(folder.toPath());
                     open(page, id, tree(folder.getPath()));
                 }
-                case "files.pick" -> {
-                    String path = args.optString("path"), projectKey = args.optString("projectKey", "");
-                    if (path.isEmpty()) { respond(page, id, obj("cancelled", true), null); return; }
-                    Uri tree = tree(path);
-                    context.getContentResolver().takePersistableUriPermission(tree, 0);
-                    engine.io.execute(() -> {
-                        try { respond(page, id, engine.selectProjectFolder(tree, projectKey), null); }
-                        catch (Exception e) { respond(page, id, null, e); }
-                    });
-                }
                 case "skills.import" -> {
                     String path = args.optString("path");
                     if (path.isEmpty()) { respond(page, id, obj("cancelled", true), null); return; }
@@ -205,7 +151,6 @@ final class DesktopApp implements Engine.Ui {
                     });
                 }
                 default -> {
-                    if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) { respond(page, id, null, new IllegalStateException(t("This feature has been removed."))); return; }
                     if (action.startsWith("desktop.")) { respond(page, id, null, new IllegalArgumentException("Unknown action")); return; }
                     engine.handle(action, args, (value, error) -> respond(page, id, value, error));
                 }
@@ -232,10 +177,10 @@ final class DesktopApp implements Engine.Ui {
             "busy", false, "ready", false, "received", 0, "candidate", JSONObject.NULL, "repository", "", "prereleases", false,
             "versionName", version, "versionCode", "PC", "canInstall", false, "canCancel", false);
     }
-    private static URI web(String value, boolean allowHttp) {
+    private static URI web(String value) {
         try {
             URI link = new URI(value);
-            boolean scheme = "https".equals(link.getScheme()) || (allowHttp && "http".equals(link.getScheme()));
+            boolean scheme = "https".equals(link.getScheme()) || "http".equals(link.getScheme());
             return scheme && link.getHost() != null && !link.getHost().isEmpty() && link.getRawUserInfo() == null ? link : null;
         } catch (Exception invalid) { return null; }
     }

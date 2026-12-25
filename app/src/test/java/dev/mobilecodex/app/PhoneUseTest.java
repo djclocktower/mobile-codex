@@ -64,18 +64,13 @@ public class PhoneUseTest {
     }
     // This protocol-only test follows EngineOfflineSessionTest's SDK: API 35's unconfigured
     // Robolectric storage volumes cannot satisfy Engine's unrelated all-files-access query.
-    @Test @Config(sdk = 29) public void newThreadsAdvertisePhoneToolsAndLegacyHistoryReportsMissingTools() throws Exception {
+    @Test @Config(sdk = 29) public void newThreadsAdvertisePhoneTools() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         Engine engine = new Engine(context);
         try {
             Method start = Engine.class.getDeclaredMethod("threadStartParams", String.class); start.setAccessible(true);
             JSONObject params = (JSONObject) start.invoke(engine, "");
             assertTrue(params.getJSONArray("dynamicTools").toString().contains("mobile_phone_screen"));
-            java.lang.reflect.Field active = Engine.class.getDeclaredField("active"); active.setAccessible(true);
-            active.set(engine, obj("id", "legacy", "messages", array()));
-            CompletableFuture<JSONObject> state = new CompletableFuture<>();
-            engine.handle("state", obj(), (value, error) -> { if (error != null) state.completeExceptionally(error); else state.complete(value); });
-            assertFalse(state.get(5, TimeUnit.SECONDS).getBoolean("phoneToolsAvailable"));
         } finally { engine.io.shutdownNow(); }
     }
 }

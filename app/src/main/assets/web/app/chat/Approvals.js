@@ -53,13 +53,14 @@ function Whole({children, label}) {
     ${(more || open) && html`<button type="button" class="ask-more" onClick=${() => setOpen(!open)}>${open ? 'Show less' : 'Show all'}</button>`}</div>`;
 }
 function Permission({request, ready, busy, respond}) {
-  const {kind, title, detail, command, path, diff, reason, canAlways} = request, name = NAMES[request.agent];
+  const {kind, title, detail, command, path, diff, outside, reason, canAlways} = request, name = NAMES[request.agent];
   const [note, setNote] = useState(null), plain = !command && !diff;
   return html`<div class="ask-body">
       ${reason && html`<p>${reason}</p>`}
       ${kind !== 'command' && kind !== 'edit' && title && html`<p class="ask-what">${title}</p>`}
       ${command && html`<${Whole} label="The command">${highlight(command, 'bash')}<//>`}
       ${path && (plain || basename(path) !== path) && html`<p class="mono ask-path">${path}</p>`}
+      ${outside && html`<p class="ask-outside" role="note"><${Icon} name="warn" size="sm"/><span>Outside this project: <span class="mono">${outside}</span></span></p>`}
       ${diff && html`<div class="ask-diff"><${Diff} diff=${diff} path=${path} wrap maxLines=${200}/></div>`}
       ${detail && (plain && !path ? html`<${Whole} label="Details">${detail}<//>` : html`<p class="muted">${detail}</p>`)}
     </div>

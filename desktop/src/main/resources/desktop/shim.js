@@ -4,6 +4,8 @@
   'use strict';
   const boot = window.__mobileCodexDesktop || {};
   const pageId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 12));
+  /* Left here by the page that signed this browser in. Another program's page on this computer gets our cookie, but not this. */
+  const token = (() => { try { return localStorage.getItem('ensemble-page') || ''; } catch { return ''; } })();
   const textSizeJson = JSON.stringify(boot.textSize || {});
   /* Everything on the page is sized in rem. */
   const applyTextSize = percent => { document.documentElement.style.fontSize = percent && percent !== 100 ? percent + '%' : ''; };
@@ -22,7 +24,7 @@
   /* Requests are sent one at a time so the engine sees them in the order the app made them. */
   let outbox = Promise.resolve();
   function post(message) {
-    outbox = outbox.then(() => fetch('/bridge?page=' + pageId, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Mobile-Codex': '1'}, body: JSON.stringify(message)}))
+    outbox = outbox.then(() => fetch('/bridge?page=' + pageId, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Mobile-Codex': token}, body: JSON.stringify(message)}))
       .then(response => { if (!response.ok) throw new Error('Lost the connection to Ensemble. Start it again.'); })
       .catch(error => {
         const own = waiting.get(message.id), failure = error instanceof TypeError ? new Error('Ensemble is not running. Start it again.') : error;
@@ -100,7 +102,7 @@
     const attachments = [], errors = [];
     for (const file of files) {
       try {
-        const response = await fetch('/upload?page=' + pageId + '&name=' + encodeURIComponent(file.name), {method: 'POST', headers: {'Content-Type': file.type || 'application/octet-stream', 'X-Mobile-Codex': '1'}, body: file});
+        const response = await fetch('/upload?page=' + pageId + '&name=' + encodeURIComponent(file.name), {method: 'POST', headers: {'Content-Type': file.type || 'application/octet-stream', 'X-Mobile-Codex': token}, body: file});
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not read the file.');
         attachments.push(result);
@@ -139,7 +141,6 @@
       if (name === 'attachments.pick') return relay(id, pickAttachments(args));
       if ((name === 'project.pick' || name === 'skills.import') && !args.path)
         return void chooseFolder(name === 'project.pick' ? 'Open a folder' : 'Choose a skill folder').then(path => path ? post({id, action: name, args: {...args, path}}) : answer(id, {cancelled: true}));
-      if (name === 'ui.copyCode') return relay(id, navigator.clipboard.writeText(String(args.code || '')).then(() => ({ok: true})));
       if (name === 'ui.textSize') return relay(id, ask(name, args).then(result => { applyTextSize(result.percent); return result; }));
       if (name.startsWith('notifications.')) return relay(id, notifications(name, args));
       if (name === 'chat.send') allowNotifications();
@@ -150,7 +151,7 @@
   let connectedBefore = false;
   const ready = () => ask('desktop.ready').catch(() => {});
   function connect() {
-    const stream = new EventSource('/events?page=' + pageId), offline = on => document.documentElement.classList.toggle('desktop-offline', on);
+    const stream = new EventSource('/events?page=' + pageId + '&token=' + token), offline = on => document.documentElement.classList.toggle('desktop-offline', on);
     stream.onopen = () => { if (connectedBefore) ready(); connectedBefore = true; offline(false); };
     stream.onerror = () => offline(true);
     stream.onmessage = event => {

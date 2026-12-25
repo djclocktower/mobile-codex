@@ -56,20 +56,16 @@ public final class DocumentStore {
                 staged.put(uri.toString(), node.name, WorkspacePath.hash(uri.toString())); projects = staged;
             } catch (Exception ignored) { legacyDeferred = true; }
         }
-        if (!legacyDeferred && (registry.isBlank() || !dev.mobilecodex.app.core.Json.parse(registry).has("identities"))) {
+        // A list from a version that shared projects between devices is kept aside.
+        boolean old = !registry.isBlank() && parse(registry).has("identities");
+        if (!legacyDeferred && (registry.isBlank() || old)) {
             android.content.SharedPreferences.Editor migration = context.getSharedPreferences("projects", 0).edit();
-            if (!registry.isBlank()) migration.putString("registry-before-identities-v1", registry);
+            if (old) migration.putString("registry-with-identities-v1", registry);
             if (!migration.putString("registry", projects.toJson()).commit())
                 throw new IllegalStateException(t("Could not save changes to the project list."));
         }
-        if (!legacyDeferred && !registry.isBlank() && dev.mobilecodex.app.core.Json.parse(registry).has("identities")
-            && !dev.mobilecodex.app.core.Json.parse(registry).optJSONObject("identities").has("history")) {
-            if (!context.getSharedPreferences("projects", 0).edit().putString("registry-before-portable-v1", registry)
-                .putString("registry", projects.toJson()).commit()) throw new IllegalStateException(t("Could not save changes to the project list."));
-        }
         try { activate(projects.selected()); } catch (Exception ignored) { tree = null; }
     }
-    public synchronized JSONObject select(Uri uri) throws Exception { return select(uri, ""); }
     String folderName(Uri uri) throws IOException { return query(documentUri(uri)).name; }
     /** Registers a new project or reconnects the stable project key to a replacement SAF URI. */
     public synchronized JSONObject select(Uri uri, String projectKey) throws Exception {
@@ -77,7 +73,7 @@ public final class DocumentStore {
             throw new IllegalArgumentException(t("Choose a folder."));
         Node selected = query(documentUri(uri));
         if (!selected.directory()) throw new IOException(t("Not a folder."));
-        String stableKey = projectKey == null || projectKey.isBlank() ? WorkspacePath.hash(uri.toString()) : projectKey;
+        String known = projects.keyOf(uri.toString()), stableKey = !known.isEmpty() ? known : projectKey.isBlank() ? WorkspacePath.hash(uri.toString()) : projectKey;
         ProjectRegistry.Project existing = projects.get(stableKey);
         String displayName = existing == null ? selected.name : existing.name;
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
@@ -103,27 +99,6 @@ public final class DocumentStore {
         return workspace();
     }
     public synchronized JSONArray projects() { return projects.entries(this::available); }
-    public synchronized String projectId(String key) { return projects.projectId(key); }
-    public synchronized JSONObject exportProject(String key) { return projects.exportProject(key); }
-    public synchronized JSONObject previewProjects(String raw) {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        JSONObject result = staged.importProjects(raw);
-        return obj("result", result, "projects", staged.entries(this::available), "token", WorkspacePath.hash(projects.toJson() + "\n" + raw));
-    }
-    public synchronized JSONObject importProjects(String raw, String token) throws IOException {
-        if (!WorkspacePath.hash(projects.toJson() + "\n" + raw).equals(token)) throw new IllegalArgumentException(t("The project list changed. Import the file again."));
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson()); staged.importProjects(raw);
-        commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
-        return obj("projects", projects(), "workspace", workspace());
-    }
-    public synchronized JSONObject createProject(String name) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        staged.createUnbound(name);
-        commitProjects(staged);
-        tree = null; label = projects.displayName(projects.selectedKey());
-        return workspace();
-    }
     /** Makes a project with an empty folder of its own, inside the app's storage. */
     synchronized void newProject(String name) throws IOException {
         String clean = name.trim(), folder = clean.replaceAll("[^\\p{L}\\p{N}._ -]", "-").replaceFirst("^[. ]+", "");
@@ -136,19 +111,6 @@ public final class DocumentStore {
         staged.put(OWN + free, clean, "own_" + UUID.randomUUID());
         commitProjects(staged);
         tree = null; label = clean;
-    }
-    public synchronized JSONObject mergeProjects(String sourceKey, String targetKey) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        String projectId = staged.merge(sourceKey, targetKey);
-        commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
-        return obj("projectId", projectId, "projects", projects());
-    }
-    public synchronized JSONObject preferProject(String key) throws IOException {
-        ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
-        staged.prefer(key);
-        commitProjects(staged);
-        return obj("projects", projects());
     }
     private void commitProjects(ProjectRegistry staged) throws IOException {
         if (!context.getSharedPreferences("projects", 0).edit().putString("registry", staged.toJson()).commit())
@@ -169,7 +131,7 @@ public final class DocumentStore {
         ProjectRegistry staged = ProjectRegistry.fromJson(projects.toJson());
         ProjectRegistry.Project renamed = staged.rename(key, name);
         commitProjects(staged);
-        if (!projects.selectedKey().isBlank()) label = projects.displayName(projects.selectedKey());
+        if (projects.selected() != null) label = projects.selected().name;
         return obj("key", renamed.key, "name", renamed.name);
     }
     public synchronized String restoreProjectKey(String sessionId, String oldKey, String oldName) {
@@ -204,11 +166,8 @@ public final class DocumentStore {
     }
     public synchronized JSONObject workspace() {
         ProjectRegistry.Project project = projects.selected();
-        if (project == null) return obj("selected", false, "name", "Codex", "key", "", "projectId", "",
-            "hasLocalFolder", true, "available", generalAvailable(), "defaultWorkspace", true);
-        return obj("selected", true, "name", projects.displayName(project.key),
-            "key", project == null ? "" : project.key, "projectId", project == null ? "" : projects.projectId(project.key),
-            "hasLocalFolder", project != null && !project.uri.isBlank(), "available", (own(project) || tree != null) && available(project));
+        if (project == null) return obj("selected", false, "name", "Codex", "key", "", "available", generalAvailable());
+        return obj("selected", true, "name", project.name, "key", project.key, "available", (own(project) || tree != null) && available(project));
     }
     public synchronized String key() { return projects.selectedKey(); }
     public synchronized void requireWorkspaceAvailable() throws IOException {
@@ -285,15 +244,11 @@ public final class DocumentStore {
     synchronized Set<File> codexDirectories() {
         Set<File> dirs = new LinkedHashSet<>();
         dirs.add(generalRoot);
-        JSONArray entries = projects();
-        for (int i = 0; i < entries.length(); i++) {
-            JSONArray bindings = entries.optJSONObject(i).optJSONArray("bindings");
-            for (int j = 0; j < bindings.length(); j++) {
-                JSONObject binding = bindings.optJSONObject(j);
-                if (!binding.optBoolean("available")) continue;
-                File dir = directory(binding.optString("key"));
-                if (dir != null) dirs.add(dir);
-            }
+        JSONArray known = projects();
+        for (int i = 0; i < known.length(); i++) {
+            JSONObject project = known.optJSONObject(i);
+            File dir = project.optBoolean("available") ? directory(project.optString("key")) : null;
+            if (dir != null) dirs.add(dir);
         }
         return dirs;
     }
@@ -408,8 +363,13 @@ public final class DocumentStore {
         result.sort(Comparator.comparing((Node n) -> !n.directory()).thenComparing(n -> n.name.toLowerCase(Locale.ROOT)));
         return result;
     }
-    private Node resolve(String path) throws IOException {
+    /** Finds an item. Links are not followed where the device opens the folder directly: they may lead out of the project. */
+    private Node resolve(String path) throws IOException { return resolve(path, false); }
+    /** With {@code link}, the item may be a link itself, but not lie behind one. */
+    private Node resolve(String path, boolean link) throws IOException {
         Node n = root();
+        File direct = directDirectory();
+        if (direct != null) dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct, link ? WorkspacePath.parent(path) : path);
         for (String segment : WorkspacePath.segments(path)) {
             Node found = null;
             for (Node child : children(n)) {
@@ -422,6 +382,10 @@ public final class DocumentStore {
             n = found;
         }
         return n;
+    }
+    private boolean linked(String path) {
+        File direct = directDirectory();
+        return direct != null && Files.isSymbolicLink(new File(direct, path).toPath());
     }
     boolean exists(String path) throws IOException {
         if (ownSelected()) return localExists(path);
@@ -440,7 +404,7 @@ public final class DocumentStore {
             return obj("path", path, "entries", entries);
         }
         JSONArray entries = new JSONArray();
-        for (Node n : children(resolve(path))) entries.put(n.json(path.isEmpty() ? n.name : path + "/" + n.name));
+        for (Node n : children(resolve(path))) if (!linked(child(path, n.name))) entries.put(n.json(child(path, n.name)));
         return obj("path", path, "entries", entries);
     }
     public synchronized JSONObject search(String text) throws IOException {
@@ -458,7 +422,8 @@ public final class DocumentStore {
             if (!seen.add(parent.id)) continue;
             for (Node n : children(parent)) {
                 if (++visited > 3000) break;
-                String childPath = path.isEmpty() ? n.name : path + "/" + n.name;
+                String childPath = child(path, n.name);
+                if (linked(childPath)) continue;
                 if (n.name.toLowerCase(Locale.ROOT).contains(needle)) results.put(n.json(childPath));
                 if (n.directory() && WorkspacePath.segments(childPath).size() < 32) queue.add(childPath);
                 if (results.length() >= 200) break;
@@ -516,23 +481,6 @@ public final class DocumentStore {
         if(in==null)throw new FileNotFoundException(path);
         return in;
     }
-    synchronized JSONObject localLink(String value) throws Exception {
-        requireWorkspaceAvailable();
-        String path = dev.mobilecodex.app.core.LocalFileLink.relative(value,directDirectory());
-        boolean directory;
-        if (ownSelected()) {
-            File file=local(path);
-            if (!file.isDirectory()&&!file.isFile()) throw new FileNotFoundException(t("File not found."));
-            directory=file.isDirectory();
-        } else {
-            File direct=directDirectory();
-            if(direct!=null) dev.mobilecodex.app.core.LocalFileLink.checkDirect(direct,path);
-            directory=resolve(path).directory();
-        }
-        if(!directory&&Artifacts.kind(path).equals("Other"))
-            throw new IOException(t("This file type cannot be opened directly."));
-        return obj("path",path,"directory",directory);
-    }
     public synchronized JSONObject read(String path) throws IOException {
         if (ownSelected()) {
             byte[] data = localBytes(local(path), TEXT_LIMIT);
@@ -585,6 +533,8 @@ public final class DocumentStore {
         search.add(path, text);
     }
     public synchronized Mutation prepare(String operation, JSONObject args) throws Exception {
+        for (String name : List.of("path", "name", "destination")) for (String segment : WorkspacePath.segments(args.optString(name))) if (WorkspacePath.git(segment))
+            throw new IOException(t("Files inside .git cannot be changed with file tools."));
         if (operation.equals("mobile_edit")) {
             // The version of the text that was just read guards the write, so a change in between is refused.
             ToolArgs.check(ToolCatalog.find(operation), args);
@@ -600,43 +550,29 @@ public final class DocumentStore {
         if (path.isEmpty()) throw new IOException(t("The work folder itself cannot be changed."));
         Node n = null;
         byte[] before = null;
-        String title;
-        String preview = path;
         if (operation.equals("mobile_create") || operation.equals("mobile_mkdir")) {
             if (exists(path)) throw new IOException(t("A file or folder with this name already exists."));
             if (!resolve(WorkspacePath.parent(path)).directory()) throw new IOException(t("The parent folder does not exist."));
-            title = operation.equals("mobile_create") ? t("Create file") : t("Create folder");
         } else {
-            n = resolve(path);
-            title = switch (operation) {
-                case "mobile_write" -> t("Edit file");
-                case "mobile_delete" -> t("Delete file");
-                case "mobile_rename" -> t("Rename");
-                case "mobile_move" -> t("Move file");
-                default -> throw new IOException(t("Unsupported operation."));
-            };
+            n = resolve(path, operation.equals("mobile_delete"));
+            if (!Set.of("mobile_write", "mobile_delete", "mobile_rename", "mobile_move").contains(operation)) throw new IOException(t("Unsupported operation."));
         }
         if (operation.equals("mobile_write")) {
             before = bytes(n, TEXT_LIMIT);
             WorkspacePath.requireVersion(args.getString("expectedSha256"), before);
-            preview += t("\n\nCurrent content\n") + excerpt(decode(before)) + t("\n\nNew content\n") + excerpt(args.getString("content"));
         }
-        if (operation.equals("mobile_create")) preview += "\n\n" + excerpt(args.getString("content"));
         if (operation.equals("mobile_create") || operation.equals("mobile_write")) {
             if (args.getString("content").getBytes(StandardCharsets.UTF_8).length > TEXT_LIMIT)
                 throw new IOException(t("Text can be saved up to 1 MiB."));
         }
         if (operation.equals("mobile_delete")) {
-            if (!n.directory() && n.size <= BACKUP_LIMIT) before = bytes(n, BACKUP_LIMIT);
-            preview += n.directory() ? t("\n\nThis deletes the folder and its files. A recovery copy of the entire folder will not be created.") :
-                before != null ? t("\n\nA recovery copy will be kept inside the app before deletion.") : t("\n\nThis large file will be deleted without a recovery copy.");
+            if (!linked(path) && !n.directory() && n.size <= BACKUP_LIMIT) before = bytes(n, BACKUP_LIMIT);
         }
         if (operation.equals("mobile_rename")) {
             String name = args.getString("name"); WorkspacePath.checkName(name);
             String parent = WorkspacePath.parent(path);
             String target = parent.isEmpty() ? name : parent + "/" + name;
             if (exists(target)) throw new IOException(t("An item with this name already exists."));
-            preview += "\n→ " + target;
         }
         if (operation.equals("mobile_move")) {
             String destination = args.getString("destination"); WorkspacePath.segments(destination);
@@ -645,17 +581,12 @@ public final class DocumentStore {
             if ((n.flags & Document.FLAG_SUPPORTS_MOVE) == 0) throw new IOException(t("This storage provider does not support moving files."));
             String target = destination.isEmpty() ? n.name : destination + "/" + n.name;
             if (exists(target)) throw new IOException(t("An item with this name exists in the destination folder."));
-            preview += "\n→ " + target;
         }
         return new Mutation(operation, parse(args.toString()), tree.toString(), n == null ? "" : n.id,
-            n == null ? 0 : n.modified, before, title, preview);
+            n == null ? 0 : n.modified, before);
     }
     private String localScope() throws IOException { return "local:" + ownRoot(projects.selected()).getPath(); }
     private boolean localExists(String path) throws IOException { return local(path).exists(); }
-    private void requireMutableLocalPath(String path) throws IOException {
-        for (String segment : WorkspacePath.segments(path)) if (segment.equals(".git"))
-            throw new IOException(t("Files inside .git cannot be changed with file tools."));
-    }
     /** Preflight recursive mutations so an ancestor cannot bypass .git or symlink protection. */
     private void requireSafeLocalTreeMutation(File root) throws IOException {
         ArrayDeque<File> pending = new ArrayDeque<>(); pending.add(root);
@@ -665,7 +596,7 @@ public final class DocumentStore {
             if (++visited > 10_000) throw new IOException(t("More than 10,000 items cannot be changed at once."));
             if (Files.isSymbolicLink(value.toPath()))
                 throw new IOException(t("Folders containing symbolic links cannot be changed with file tools."));
-            if (value.getName().equals(".git"))
+            if (WorkspacePath.git(value.getName()))
                 throw new IOException(t("Files inside .git cannot be changed with file tools."));
             if (!value.isDirectory()) continue;
             File[] children = value.listFiles();
@@ -675,29 +606,20 @@ public final class DocumentStore {
     }
     private Mutation prepareLocal(String operation, JSONObject args) throws Exception {
         requireWorkspaceAvailable();
-        String path = args.getString("path"); requireMutableLocalPath(path);
+        String path = args.getString("path");
         if (path.isEmpty()) throw new IOException(t("The work folder itself cannot be changed."));
-        File value = local(path); byte[] before = null; String title; String preview = path;
+        File value = local(path); byte[] before = null;
         if (operation.equals("mobile_create") || operation.equals("mobile_mkdir")) {
             if (value.exists()) throw new IOException(t("A file or folder with this name already exists."));
             if (!local(WorkspacePath.parent(path)).isDirectory()) throw new IOException(t("The parent folder does not exist."));
-            title = operation.equals("mobile_create") ? t("Create file") : t("Create folder");
         } else {
             if (!value.exists()) throw new FileNotFoundException(t("File not found: ") + path);
-            title = switch (operation) {
-                case "mobile_write" -> t("Edit file");
-                case "mobile_delete" -> t("Delete file");
-                case "mobile_rename" -> t("Rename");
-                case "mobile_move" -> t("Move file");
-                default -> throw new IOException(t("Unsupported operation."));
-            };
+            if (!Set.of("mobile_write", "mobile_delete", "mobile_rename", "mobile_move").contains(operation)) throw new IOException(t("Unsupported operation."));
         }
         if (operation.equals("mobile_write")) {
             before = localBytes(value, TEXT_LIMIT);
             WorkspacePath.requireVersion(args.getString("expectedSha256"), before);
-            preview += t("\n\nCurrent content\n") + excerpt(decode(before)) + t("\n\nNew content\n") + excerpt(args.getString("content"));
         }
-        if (operation.equals("mobile_create")) preview += "\n\n" + excerpt(args.getString("content"));
         if (operation.equals("mobile_create") || operation.equals("mobile_write")) {
             if (args.getString("content").getBytes(StandardCharsets.UTF_8).length > TEXT_LIMIT)
                 throw new IOException(t("Text can be saved up to 1 MiB."));
@@ -705,31 +627,24 @@ public final class DocumentStore {
         if (operation.equals("mobile_delete")) {
             requireSafeLocalTreeMutation(value);
             if (value.isFile() && value.length() <= BACKUP_LIMIT) before = localBytes(value, BACKUP_LIMIT);
-            preview += value.isDirectory() ? t("\n\nThis deletes the folder and its files. A recovery copy of the entire folder will not be created.") :
-                before != null ? t("\n\nA recovery copy will be kept inside the app before deletion.") : t("\n\nThis large file will be deleted without a recovery copy.");
         }
         if (operation.equals("mobile_rename")) {
             requireSafeLocalTreeMutation(value);
             String name = args.getString("name"); WorkspacePath.checkName(name);
             String parent = WorkspacePath.parent(path), target = parent.isEmpty() ? name : parent + "/" + name;
-            requireMutableLocalPath(target);
             if (localExists(target)) throw new IOException(t("An item with this name already exists."));
-            preview += "\n→ " + target;
         }
         if (operation.equals("mobile_move")) {
             requireSafeLocalTreeMutation(value);
             String destination = args.getString("destination"); WorkspacePath.segments(destination);
-            requireMutableLocalPath(destination);
             if (destination.equals(path) || destination.startsWith(path + "/")) throw new IOException(t("Cannot move a folder into itself."));
             if (!local(destination).isDirectory()) throw new IOException(t("The destination is not a folder."));
             String target = destination.isEmpty() ? value.getName() : destination + "/" + value.getName();
             if (localExists(target)) throw new IOException(t("An item with this name exists in the destination folder."));
-            preview += "\n→ " + target;
         }
         return new Mutation(operation, parse(args.toString()), localScope(), value.getCanonicalPath(),
-            value.exists() ? value.lastModified() : 0, before, title, preview);
+            value.exists() ? value.lastModified() : 0, before);
     }
-    private String excerpt(String s) { return s.length() <= 6000 ? s : s.substring(0, 6000) + t("\n… (preview truncated)"); }
     public synchronized JSONObject commit(Mutation m) throws Exception {
         if (m.tree.startsWith("local:")) return commitLocal(m);
         requireTree();
@@ -753,7 +668,7 @@ public final class DocumentStore {
             }
             case "mobile_write" -> write(resolve(path).uri, m.args.getString("content").getBytes(StandardCharsets.UTF_8));
             case "mobile_delete" -> {
-                if (!DocumentsContract.deleteDocument(context.getContentResolver(), resolve(path).uri)) throw new IOException(t("Could not delete the item."));
+                if (!DocumentsContract.deleteDocument(context.getContentResolver(), resolve(path, true).uri)) throw new IOException(t("Could not delete the item."));
             }
             case "mobile_rename" -> {
                 Uri renamed = DocumentsContract.renameDocument(context.getContentResolver(), resolve(path).uri, m.args.getString("name"));
@@ -770,13 +685,6 @@ public final class DocumentStore {
                 path = destination.isEmpty() ? name : destination + "/" + name;
             }
             default -> throw new IOException(t("Unsupported operation."));
-        }
-        if (!recoveryId.isEmpty()) {
-            File metadata = new File(backups, recoveryId + ".json");
-            JSONObject saved = parse(dev.mobilecodex.app.core.Utf8Files.read(metadata.toPath()));
-            if (m.operation.equals("mobile_write")) saved.put("afterSha256", WorkspacePath.hash(bytes(resolve(path), TEXT_LIMIT)));
-            else if (m.operation.equals("mobile_delete")) saved.put("afterMissing", true);
-            saved.put("completed", true); dev.mobilecodex.app.core.Utf8Files.write(metadata.toPath(), saved.toString());
         }
         return obj("ok", true, "operation", m.operation, "path", path, "recoveryId", recoveryId);
     }
@@ -814,13 +722,6 @@ public final class DocumentStore {
         if ((m.operation.equals("mobile_create") || m.operation.equals("mobile_write")) &&
                 !Arrays.equals(localBytes(local(path), TEXT_LIMIT), m.args.getString("content").getBytes(StandardCharsets.UTF_8)))
             throw new IOException(t("Could not verify the saved content. Check the recovery copy."));
-        if (!recoveryId.isEmpty()) {
-            File metadata = new File(backups, recoveryId + ".json");
-            JSONObject saved = parse(dev.mobilecodex.app.core.Utf8Files.read(metadata.toPath()));
-            if (m.operation.equals("mobile_write")) saved.put("afterSha256", WorkspacePath.hash(localBytes(local(path), TEXT_LIMIT)));
-            else if (m.operation.equals("mobile_delete")) saved.put("afterMissing", true);
-            saved.put("completed", true); dev.mobilecodex.app.core.Utf8Files.write(metadata.toPath(), saved.toString());
-        }
         return obj("ok", true, "operation", m.operation, "path", path, "recoveryId", recoveryId);
     }
     private void deleteLocal(File value) throws IOException {
@@ -848,70 +749,14 @@ public final class DocumentStore {
         Files.write(new File(backups, id + ".json").toPath(), meta.toString().getBytes(StandardCharsets.UTF_8));
         return id;
     }
-    public synchronized JSONArray recoveryList() throws Exception {
-        JSONArray out = new JSONArray();
-        File[] files = backups.listFiles((d, n) -> n.endsWith(".json"));
-        if (files == null) return out;
-        Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
-        String scope = ownSelected() ? localScope() : tree == null ? "" : tree.toString();
-        for (File f : files) {
-            JSONObject meta = parse(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
-            if (!scope.isEmpty() && meta.optString("tree").equals(scope)) {
-                meta.remove("tree"); out.put(meta);
-            }
-            if (out.length() >= 100) break;
-        }
-        return out;
-    }
-    private JSONObject recoveryMetadata(String id) throws Exception {
-        requireWorkspaceAvailable();
-        if (!id.matches("[a-f0-9-]{36}")) throw new IOException(t("Invalid recovery item."));
-        JSONObject meta = parse(dev.mobilecodex.app.core.Utf8Files.read(new File(backups, id + ".json").toPath()));
-        String scope = ownSelected() ? localScope() : tree == null ? "" : tree.toString();
-        if (scope.isEmpty() || !scope.equals(meta.optString("tree"))) throw new IOException(t("This recovery item belongs to a different project."));
-        return meta;
-    }
-    public synchronized JSONObject previewRecovery(String id) throws Exception {
-        JSONObject meta = recoveryMetadata(id); byte[] before = Files.readAllBytes(new File(backups, id + ".bin").toPath());
-        WorkspacePath.requireVersion(meta.getString("sha256"), before);
-        String path = meta.getString("path"), current = "", reason = "", currentHash = "";
-        boolean localScope = meta.optString("tree").startsWith("local:");
-        boolean present = localScope ? localExists(path) : exists(path), canRestore = meta.optBoolean("completed") && before.length <= TEXT_LIMIT;
-        if (present) {
-            byte[] after = localScope ? localBytes(local(path), TEXT_LIMIT) : bytes(resolve(path), TEXT_LIMIT);
-            current = decode(after); currentHash = WorkspacePath.hash(after);
-            if (!WorkspacePath.hash(after).equals(meta.optString("afterSha256"))) { canRestore = false; reason = t("The file changed afterwards. Save the copy elsewhere to compare."); }
-        } else if (!meta.optBoolean("afterMissing")) { canRestore = false; reason = t("The current file is missing. Save the copy elsewhere."); }
-        if (!meta.optBoolean("completed")) reason = t("This is an older copy or its completion status is unknown. You can save it elsewhere.");
-        return obj("id", id, "path", path, "before", before.length <= TEXT_LIMIT ? decode(before) : t("[Copy larger than 1 MiB · save elsewhere to inspect]"), "after", current, "currentSha256", currentHash, "beforeExists", true, "afterExists", present,
-            "canRestore", canRestore, "actionLabel", t("Restore this copy"), "note", reason.isEmpty() ? t("This copy was made just before editing or deletion. The current file will be checked again before restoration.") : reason);
-    }
-    public synchronized JSONObject recoveryMutation(String id) throws Exception {
-        JSONObject preview = previewRecovery(id);
-        if (!preview.getBoolean("canRestore")) throw new IOException(preview.optString("note", t("This copy cannot be restored automatically.")));
-        String path = preview.getString("path");
-        if (preview.getBoolean("afterExists")) return obj("operation", "mobile_write", "arguments", obj("path", path, "content", preview.getString("before"), "expectedSha256", preview.getString("currentSha256")));
-        return obj("operation", "mobile_create", "arguments", obj("path", path, "content", preview.getString("before")));
-    }
-    /** Exports a backup to a fresh user-picked destination; never overwrites the source. */
-    public synchronized void exportRecovery(String id, Uri destination) throws Exception {
-        if (!id.matches("[a-f0-9-]{36}")) throw new IOException(t("Invalid recovery item."));
-        byte[] data = Files.readAllBytes(new File(backups, id + ".bin").toPath());
-        JSONObject meta = parse(dev.mobilecodex.app.core.Utf8Files.read(new File(backups, id + ".json").toPath()));
-        WorkspacePath.requireVersion(meta.getString("sha256"), data);
-        try (OutputStream out = context.getContentResolver().openOutputStream(destination, "wt")) {
-            if (out == null) throw new IOException(t("Cannot export the recovery copy."));
-            out.write(data);
-        }
-    }
     public static final class Mutation {
-        public final String operation, tree, documentId, title, preview;
+        public final String operation, tree, documentId;
         public final JSONObject args;
         public final long modified;
         public final byte[] before;
-        Mutation(String operation, JSONObject args, String tree, String documentId, long modified, byte[] before, String title, String preview) {
+        Mutation(String operation, JSONObject args, String tree, String documentId, long modified, byte[] before) {
             this.operation = operation; this.args = args; this.tree = tree; this.documentId = documentId;
-            this.modified = modified; this.before = before; this.title = title; this.preview = preview;
+            this.modified = modified; this.before = before;
         }
     }
     private static final class Node {

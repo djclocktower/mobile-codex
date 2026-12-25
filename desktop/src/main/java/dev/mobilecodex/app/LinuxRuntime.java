@@ -17,21 +17,18 @@ public final class LinuxRuntime {
     public JSONObject status() {
         String blocker = DevTools.providerBlocker();
         boolean ready = blocker.isEmpty();
-        return obj("native", true, "separateAgents", false, "supported", true, "installed", ready, "hasFiles", false, "enabled", ready,
-            "voiceEnabled", false, "busy", false, "state", ready ? "ready" : "error",
+        return obj("native", true, "supported", true, "installed", ready, "hasFiles", false, "enabled", ready,
+            "busy", false, "state", ready ? "ready" : "error",
             "downloadedBytes", 0, "totalBytes", 0, "downloadBytes", 0, "requiredFreeBytes", 0, "availableBytes", 0,
-            "label", "This computer", "error", ready ? "" : blocker);
+            "error", ready ? "" : blocker);
     }
     private static void requireReady() {
         String blocker = DevTools.providerBlocker();
         if (!blocker.isEmpty()) throw new IllegalStateException(blocker);
     }
     public void install(File codexHome, File aliases) { requireReady(); }
-    public void repairAgents(File codexHome, File aliases) { throw new UnsupportedOperationException("Nothing to repair: Claude and Gemini run directly on this computer. Use Install / update CLI instead."); }
     public void cancel() { }
     public void setEnabled(boolean value) { if (value) requireReady(); }
-    public boolean voiceEnabled() { return false; }
-    public void setVoiceEnabled(boolean value) { if (value) throw new UnsupportedOperationException(DesktopText.unavailable()); }
     public void remove() { throw new UnsupportedOperationException("There is no separate Linux environment to remove on a PC."); }
     /** A terminal line: the user's own shell in the project folder. */
     public ProcessBuilder command(String command, File cwd, File codexHome, File aliases) {

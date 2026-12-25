@@ -14,7 +14,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Fail closed on existing unreadable data. Backups are candidates, never automatic restores. */
 public class SessionStore {
-    public enum State { MISSING, LOADED, READ_FAILED, PARSE_FAILED }
+    private enum State { MISSING, LOADED, READ_FAILED, PARSE_FAILED }
     private final Path file, backup;
     private State state;
     private byte[] expected;
@@ -37,14 +37,15 @@ public class SessionStore {
     }
     public synchronized JSONArray sessions() throws IOException { return parse(loaded.toString().getBytes(StandardCharsets.UTF_8)); }
     public synchronized boolean recoveryRequired() { return state == State.READ_FAILED || state == State.PARSE_FAILED; }
-    public synchronized JSONObject status() {
-        JSONObject result = obj("state", state.name().toLowerCase(java.util.Locale.ROOT), "recoveryRequired", recoveryRequired());
-        return candidateSha.isEmpty() ? result : obj("state", state.name().toLowerCase(java.util.Locale.ROOT),
-            "recoveryRequired", recoveryRequired(), "candidateSha256", candidateSha, "candidateSessions", candidateCount);
-    }
+    /** What can be brought back while the store is locked, or null: the last good copy and how many chats it holds. No copy is "". */
+    public synchronized JSONObject recovery() { return recoveryRequired() ? obj("copy", candidateSha, "chats", candidateCount) : null; }
     private void refreshCandidate() {
         candidateSha = ""; candidateCount = 0;
-        try { byte[] bytes = candidate(); candidateSha = digest(bytes); candidateCount = parse(bytes).length(); }
+        try {
+            byte[] bytes = candidate(); JSONArray chats = parse(bytes);
+            for (int i = 0; i < chats.length(); i++) if (!chats.optJSONObject(i).optBoolean("deletionPending")) candidateCount++;
+            candidateSha = digest(bytes);
+        }
         catch (IOException ignored) { }
     }
     private static JSONArray parse(byte[] bytes) throws IOException {
@@ -111,18 +112,19 @@ public class SessionStore {
         try { atomic(backup, envelope(next)); } catch (IOException ignored) { }
         refreshCandidate();
     }
-    public synchronized JSONArray recover(String sha256) throws IOException {
-        byte[] bytes = candidate();
-        if (!digest(bytes).equals(sha256)) throw new IOException("Recovery candidate changed");
-        // Explicit caller consent is required because an older candidate may
-        // contain conversations deleted since that snapshot. Preserve evidence.
-        if (!Files.notExists(file)) {
-            byte[] original = Files.readAllBytes(file);
-            Path preserved = file.resolveSibling(file.getFileName() + ".recovery-" + UUID.randomUUID());
-            writeSynced(preserved, original);
-        }
-        atomic(file, bytes); load();
+    /** The user's choice: the copy they were shown, or an empty list when there is none. The damaged file is kept either way. */
+    public synchronized JSONArray recover(String copy) throws IOException {
+        if (!recoveryRequired()) throw new IOException("Nothing to recover");
         refreshCandidate();
+        if (!candidateSha.equals(copy)) throw new IOException("Recovery candidate changed");
+        Path preserved = file.resolveSibling(file.getFileName() + ".recovery-" + UUID.randomUUID());
+        if (copy.isEmpty()) replace(file, preserved);
+        else {
+            byte[] bytes = candidate();
+            if (!Files.notExists(file)) writeSynced(preserved, Files.readAllBytes(file));
+            atomic(file, bytes);
+        }
+        load();
         if (recoveryRequired()) throw new IOException("Recovered snapshot could not be loaded");
         return sessions();
     }

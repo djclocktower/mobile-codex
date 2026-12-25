@@ -52,7 +52,7 @@ jobs:
             '' \
             'Before merging:' \
             '- [ ] The "Android APK" run on this branch is green and its `mobile-codex-test-apk` artifact installs.' \
-            '- [ ] Codex starts, the model list loads, a conversation resumes and Pro consultation still works.' \
+            '- [ ] Codex starts, the model list loads and a conversation resumes.' \
             '- [ ] App-server calls used by the app (`thread/*`, `turn/*`, `model/list`, `mcpServerStatus/list`) did not change.' \
             '' \
             'Opened automatically by `.github/workflows/runtime-update.yml`.')

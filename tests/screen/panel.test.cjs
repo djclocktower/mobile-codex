@@ -114,6 +114,18 @@ test('everything not committed: read again after a change, then committed', () =
   assert.deepEqual(await page.calls('git.commit'), [{message: 'Add timeouts'}]);
 }));
 
+test('scripts of the project: asked once in plain words, and closing the question commits nothing', () => screen('solo', PHONE, async page => {
+  await page.evaluate(() => { const plain = window.__mock.actions['git.status']; let asked = false; window.__mock.actions['git.status'] = () => ({...plain(), askScripts: !asked}); window.__mock.actions['git.commit'] = a => { asked = asked || 'scripts' in a; return {ok: true}; }; });
+  await page.open('changes'); await page.click('text=Not committed');
+  await page.fill('.changes-commit input', 'One'); await page.click('.changes-commit .btn');
+  const dialog = page.getByRole('dialog', {name: 'Run this project’s scripts?'}); await dialog.waitFor(); await page.keyboard.press('Escape'); await dialog.waitFor({state: 'detached'});
+  assert.deepEqual(await page.calls('git.commit'), []);
+  await page.click('.changes-commit .btn'); await dialog.getByRole('button', {name: 'Commit without them'}).click(); await page.called('git.commit');
+  await page.waitForFunction(() => !document.querySelector('.changes-commit input').value);
+  await page.fill('.changes-commit input', 'Two'); await page.click('.changes-commit .btn'); await page.called('git.commit', 2);
+  assert.deepEqual(await page.calls('git.commit'), [{message: 'One', scripts: false}, {message: 'Two'}]);
+}));
+
 test('without Git only the turn is shown, and a running turn shows its edits so far', () => screen('team', PHONE, async page => {
   await page.engine(m => { m.state.project.git = false; });
   await page.open('changes');

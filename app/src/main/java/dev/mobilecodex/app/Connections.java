@@ -458,7 +458,7 @@ final class Connections {
         // An effort or speed the newly chosen model does not have falls back to its default.
         if (row != null && !contains(row.optJSONArray("efforts"), effort)) effort = "";
         boolean fast = args.optBoolean("fast", wanted.optBoolean("fastMode")) && (row == null || row.optBoolean("fast"));
-        settings.saveDefault(obj("provider", provider, "model", model, "effort", effort, "fastMode", fast));
+        settings.saveDefault(provider, model, effort, fast);
         host.changed();
     }
 

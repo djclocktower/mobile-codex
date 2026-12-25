@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.json.JSONArray;
@@ -27,7 +28,7 @@ import org.junit.rules.TemporaryFolder;
 public class DesktopLiveTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private DesktopServer server;
-    private String cookie;
+    private String cookie, token;
     private final String page = "live-page-0001";
     private final List<JSONObject> events = new ArrayList<>();
     private int next;
@@ -55,7 +56,7 @@ public class DesktopLiveTest {
         String id = "live-" + ++next;
         int from = mark();
         HttpURLConnection request = open("POST", "/bridge?page=" + page);
-        request.setRequestProperty("X-Mobile-Codex", "1"); request.setDoOutput(true);
+        request.setRequestProperty("X-Mobile-Codex", token); request.setDoOutput(true);
         request.getOutputStream().write(new JSONObject().put("id", id).put("action", action).put("args", args).toString().getBytes(StandardCharsets.UTF_8));
         assertEquals(204, request.getResponseCode());
         JSONObject response = await(action, from, seconds, e -> e.optString("name").equals("response") && id.equals(e.optJSONObject("data").optString("id"))).getJSONObject("data");
@@ -82,11 +83,11 @@ public class DesktopLiveTest {
         server.start();
         try {
             HttpURLConnection entry = open("GET", server.entry().substring(server.origin().length()));
-            entry.setInstanceFollowRedirects(false);
-            assertEquals(302, entry.getResponseCode());
+            assertEquals(200, entry.getResponseCode());
             String issued = entry.getHeaderField("Set-Cookie");
             cookie = issued.substring(0, issued.indexOf(';'));
-            HttpURLConnection stream = open("GET", "/events?page=" + page);
+            token = new String(entry.getInputStream().readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?s).*'ensemble-page', '([0-9a-f]+)'.*", "$1");
+            HttpURLConnection stream = open("GET", "/events?page=" + page + "&token=" + token);
             Thread reader = new Thread(() -> {
                 try (BufferedReader lines = new BufferedReader(new InputStreamReader(stream.getInputStream(), StandardCharsets.UTF_8))) {
                     for (String line; (line = lines.readLine()) != null;) if (line.startsWith("data: ")) { JSONObject event = new JSONObject(line.substring(6)); synchronized (events) { events.add(event); } }
@@ -97,16 +98,10 @@ public class DesktopLiveTest {
             // What the page does on load; engine events only reach an attached page.
             call("desktop.ready", new JSONObject(), 60);
             System.out.println("devtools: " + call("devtools.check", new JSONObject(), 120));
-            call("runtime.start", new JSONObject(), 120);
-            JSONObject state = null;
-            for (int i = 0; i < 60; i++) {
-                state = call("state", new JSONObject(), 30);
-                if (state.optBoolean("ready")) break;
-                Thread.sleep(1000);
-            }
-            System.out.println("codex: ready=" + state.optBoolean("ready") + " auth=" + state.optString("authState") + " status=" + state.optString("status"));
+            // Settings asks for the skills; that starts Codex, signed in or not.
+            call("rpc", new JSONObject().put("method", "skills/list"), 120);
+            JSONObject state = call("state", new JSONObject(), 30);
             assertTrue("Codex did not start: " + state.optString("status"), state.optBoolean("ready"));
-            assertTrue(state.getJSONObject("linux").getBoolean("enabled"));
 
             // One press installs the CLI and gets as far as the user's part: a sign-in page that returns by itself.
             for (String id : new String[] {"claude", "gemini"}) {
@@ -121,7 +116,9 @@ public class DesktopLiveTest {
                 call("connect.cancel", new JSONObject().put("agent", id), 60);
                 assertNotEquals(id, "connecting", agent(id).getString("state"));
             }
-            JSONObject checked = call("agents.providers.check", new JSONObject().put("force", true), 320);
+            CompletableFuture<JSONObject> check = new CompletableFuture<>();
+            app.engine().agentRequest("agents.providers.check", new JSONObject().put("force", true), (result, error) -> { if (error == null) check.complete(result); else check.completeExceptionally(error); });
+            JSONObject checked = check.get(320, TimeUnit.SECONDS);
             JSONArray providers = checked.getJSONArray("providers");
             for (int i = 0; i < providers.length(); i++) {
                 JSONObject provider = providers.getJSONObject(i);
@@ -144,7 +141,7 @@ public class DesktopLiveTest {
             running.getOutputStream().write((new JSONObject().put("type", "user").put("message", new JSONObject().put("role", "user")
                 .put("content", new JSONArray().put(new JSONObject().put("type", "text").put("text", "Reply with the single word OK.")))) + "\n").getBytes(StandardCharsets.UTF_8));
             running.getOutputStream().close();
-            java.util.concurrent.CompletableFuture<String> answer = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<String> answer = CompletableFuture.supplyAsync(() -> {
                 try { return new String(running.getInputStream().readAllBytes(), StandardCharsets.UTF_8); } catch (Exception e) { return "unreadable: " + e; }
             });
             boolean ended = running.waitFor(180, TimeUnit.SECONDS);

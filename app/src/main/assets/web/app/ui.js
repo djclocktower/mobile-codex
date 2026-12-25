@@ -142,7 +142,7 @@ export function MenuItem({icon, mark, hint, checked, danger, children, ...rest})
 export const MenuLabel = ({children}) => html`<div class="menu-label">${children}</div>`;
 export const MenuSep = () => html`<div class="menu-sep" role="separator"/>`;
 
-/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed, and with `check: 'Also …'` to `{checked}`. */
+/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed, to 'other' for the second choice, and with `check: 'Also …'` to `{checked}`. */
 let openAsk = null;
 export const ask = options => new Promise(resolve => openAsk ? openAsk({...options, resolve}) : resolve(null));
 export function AskHost() {
@@ -151,7 +151,7 @@ export function AskHost() {
   if (!request) return null;
   const done = result => { setRequest(null); request.resolve(result); };
   const input = request.input != null, ok = !input || value.trim();
-  return html`<${Dialog} title=${request.title} width="24rem" onClose=${() => done(null)} foot=${html`<${Button} kind="ghost" onClick=${() => done(null)}>Cancel<//>
+  return html`<${Dialog} title=${request.title} width="24rem" onClose=${() => done(null)} foot=${html`<${Button} kind="ghost" onClick=${() => done(request.other ? 'other' : null)}>${request.other || 'Cancel'}<//>
       <${Button} kind=${request.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => done(input ? value.trim() : request.check ? {checked} : true)} data-autofocus=${!input}>${request.confirm || 'OK'}<//>`}>
     ${request.message && html`<p class="muted">${request.message}</p>`}
     ${request.check && html`<label class="ask-check"><input type="checkbox" checked=${checked} onChange=${e => setChecked(e.target.checked)}/><span>${request.check}</span></label>`}

@@ -120,7 +120,7 @@ public class EngineUsageWidgetLifecycleTest {
         assertNotNull("widget takeover must start the foreground service", started);
         assertEquals(EngineService.class.getName(), started.getComponent().getClassName());
         assertNull("normal reuse must not restart the service", shadowOf(context).getNextStartedService());
-        assertEquals("widget-test-model", call("state").getJSONArray("models").getJSONObject(0).getString("model"));
+        assertEquals("widget-test-model", OnEngine.codex(call("state")).getJSONArray("models").getJSONObject(0).getString("id"));
     }
     @Test public void uiAttachingDuringWidgetQuotaReadPromotesTheSameProcessOnce() throws Exception {
         set("widgetProcess", child); set("ready", false);
@@ -129,12 +129,12 @@ public class EngineUsageWidgetLifecycleTest {
         assertTrue(quotaStarted.await(5, TimeUnit.SECONDS));
         engine.attach(UI); releaseQuota.countDown();
         completed.get(5, TimeUnit.SECONDS); drain();
-        engine.attach(UI); call("runtime.start"); drain();
+        engine.attach(UI); OnEngine.start(engine); drain();
         assertPromotedOnce();
     }
     @Test public void normalStartPromotesARetainedWidgetProcessWithoutRequiringUiAttachment() throws Exception {
         set("widgetProcess", child); set("ready", true);
-        call("runtime.start"); call("runtime.start");
+        OnEngine.start(engine); OnEngine.start(engine);
         assertPromotedOnce();
     }
     @Test public void observerAttachingDuringWidgetQuotaReadAlsoTakesOwnership() throws Exception {

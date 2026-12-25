@@ -36,7 +36,7 @@ test('required checks gate Android work; only trusted private artifact uploads t
   }
  }
  assert.equal(optionalCount,optionalUploads.size,'all expected private quota fallbacks are present');
- const androidStep=build.slice(build.indexOf('- name: Build and check Android app'),build.indexOf('- name: Verify Android'));
+ const androidStep=build.slice(build.indexOf('- name: Build and check Android app'),build.indexOf('- name: Build APK without'));
  assert.doesNotMatch(androidStep,/always\(|failure\(/);
 });
 test('cached packaging outputs are exact-keyed and still verified',()=>{

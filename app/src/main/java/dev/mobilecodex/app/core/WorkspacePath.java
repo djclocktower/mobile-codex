@@ -1,7 +1,9 @@
 package dev.mobilecodex.app.core;
 
 import static dev.mobilecodex.app.core.Texts.t;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
@@ -21,6 +23,25 @@ public final class WorkspacePath {
         if (name == null || name.isBlank() || name.equals(".") || name.equals("..") ||
             name.contains("/") || name.contains("\\") || name.chars().anyMatch(c -> c < 32))
             throw new IllegalArgumentException(t("Enter a valid file or folder name."));
+    }
+    /** A name some file system takes for ".git": in any case, with ignored characters, as a stream or as a short name. */
+    public static boolean git(String name) {
+        return name.replaceAll("\\p{Cf}", "").replaceAll(":.*|[. ]+$", "").matches("(?i)\\.git|git~\\d+");
+    }
+    /** Where a path of an agent really leads, through links and "..", also when nothing is there yet. */
+    public static Path target(Path root, String path) throws IOException {
+        Path whole = root.toRealPath().resolve(path);
+        for (int links = 0; links < 40; links++) {
+            Path there = whole;
+            while (!Files.exists(there, LinkOption.NOFOLLOW_LINKS)) if ((there = there.getParent()) == null) return whole.normalize();
+            Path rest = there.relativize(whole);
+            try { return there.toRealPath().resolve(rest).normalize(); }
+            catch (NoSuchFileException dangling) {
+                if (!Files.isSymbolicLink(there)) throw dangling;
+                whole = there.resolveSibling(Files.readSymbolicLink(there)).resolve(rest);
+            }
+        }
+        throw new IOException(t("Enter a valid file or folder name."));
     }
     public static String parent(String path) {
         segments(path);

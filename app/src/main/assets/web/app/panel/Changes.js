@@ -3,7 +3,7 @@ import {html, useEffect, useRef, useState} from '../../vendor/preact.js';
 import {NAMES, act, setUi, useStore} from '../store.js';
 import {call, on} from '../bridge.js';
 import {Icon, Marks} from '../icons.js';
-import {Button, DiffStat, Empty, IconButton, Segmented, Skeleton} from '../ui.js';
+import {Button, DiffStat, Empty, IconButton, Segmented, Skeleton, ask} from '../ui.js';
 import {ago, basename, cls, dirname, plural} from '../format.js';
 import {FileStatus, Left, putBack, useUndo} from '../work.js';
 import {Diff} from '../chat/Diff.js';
@@ -84,9 +84,15 @@ function Uncommitted({status, error, reload, version}) {
   const commit = async event => {
     event.preventDefault();
     if (!message.trim() || busy) return;
+    let scripts = {};
+    if (status.askScripts) {
+      const answer = await ask({title: 'Run this project’s scripts?', message: 'This project comes with its own scripts that start with every commit, for example to check the files. Run them only if you trust where the project comes from. Your answer is kept for this project.', confirm: 'Commit without them', other: 'Run them'});
+      if (!answer) return;
+      scripts = {scripts: answer === 'other'};
+    }
     setBusy(true);
-    if (await act('git.commit', {message: message.trim()}) !== undefined) { setMessage(''); await reload(); }
-    setBusy(false);
+    if (await act('git.commit', {message: message.trim(), ...scripts}) !== undefined) setMessage('');
+    await reload(); setBusy(false);
   };
   return html`<div class="panel-scroll">
       ${status.files.length ? html`<div class="changes-total">${plural(status.files.length, 'file')} changed<${DiffStat} additions=${sum('additions')} deletions=${sum('deletions')}/><span class="grow"/>${status.branch && html`<span class="changes-branch truncate" title=${'Branch ' + status.branch}><${Icon} name="branch" size="sm"/><span class="truncate">${status.branch}</span></span>`}</div>

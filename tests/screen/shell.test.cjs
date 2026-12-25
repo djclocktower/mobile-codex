@@ -81,3 +81,13 @@ check('a snapshot with fields missing does not break the window', {}, async ({pa
   await page.evaluate(() => window.mobileCodexEvent('state', {ready: true, sessions: [], agents: [], messages: []}));
   await page.getByRole('heading', {name: 'Connect your agents'}).waitFor();
 });
+for (const phone of [false, true]) check(`damaged chats are said once, across the chat area, and one press brings them back ${phone ? 'on a phone' : 'on a computer'}`, {scene: 'damaged', phone}, async ({page, called, calls, engine, button}) => {
+  const notice = page.getByRole('alert'), text = await notice.innerText(); assert.match(text, /Your chats could not be read/); assert.match(text, /good copy with 5 chats/);
+  assert.equal(await notice.getByRole('button').count(), 1);
+  assert.deepEqual(await notice.evaluate(n => { const at = n.getBoundingClientRect(), area = n.parentElement.getBoundingClientRect(); return [at.left - area.left, at.width - area.width]; }), [0, 0]);
+  await button('Restore my chats').click(); assert.deepEqual(await called('sessions.recover'), {copy: 'c0py'});
+  await notice.waitFor({state: 'detached'}); await page.getByText('Your chats are back.').waitFor(); await page.getByText('Forecast timeout').first().waitFor({state: 'attached'});
+  // Also with nothing connected and nothing else here, and without a copy.
+  await engine(`Object.assign(state, {threads: [], projects: [], project: null, recovery: {copy: '', chats: 0}}); for (const a of Object.values(state.agents)) a.state = 'disconnected';`);
+  await button('Start with an empty list').click(); await notice.waitFor({state: 'detached'}); assert.deepEqual(await calls('sessions.recover'), [{copy: 'c0py'}, {copy: ''}]);
+});

@@ -10,7 +10,7 @@ export const saved = key => { try { return JSON.parse(localStorage.getItem('ense
 export const persist = (key, value) => { try { localStorage.setItem('ensemble.' + key, JSON.stringify(value)); } catch { /* private window */ } };
 
 /** What a snapshot may leave out. */
-const EMPTY = {ready: false, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
+const EMPTY = {recovery: null, agents: {}, projects: [], project: null, threads: [], thread: null, draft: {members: [], access: 'ask'}, approvals: [], permissions: {}};
 let state = {
   loaded: false,
   engine: EMPTY,
@@ -161,6 +161,8 @@ export function boot() {
   on('notice', data => (data.tone === 'success' && state.ui.page?.name === 'connect') || toast(data.message, {tone: data.tone || 'info'}));
   on('error', data => data?.message && toast(data.message, {tone: 'error', ms: 6000}));
   on('viewport', data => setUi({keyboard: !!data.keyboardVisible}));
+  // Android says which one it is when it changes between light and dark.
+  on('theme', data => { document.documentElement.dataset.theme = data.theme; });
   start();
   applyTheme();
   const first = () => call('state').then(receive, error => toast(error.message || 'Ensemble could not start.', {tone: 'error', action: {label: 'Try again', run: first}, ms: 600e3}));

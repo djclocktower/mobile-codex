@@ -38,7 +38,7 @@ The chat list and stored messages are read locally. `chat.open` does not start t
 - Fast is a choice per agent. It is off by default and is only offered when the model list's `serviceTiers` or the compatibility `additionalSpeedTiers` contains `fast`/`priority`.
 - When fast is on for Codex (`agent.set`), `turn/start.serviceTierForTurn` receives the supported tier ID. Because it can incur additional usage and charges, it is never enabled automatically.
 
-- Native state passes only the latest 40 messages and `messageHistory {hasMore,beforeId,total}` to the web screen. Scrolling up in the existing chat area automatically loads up to 40 earlier messages with `chat.history {threadId,beforeId,limit}`. No separate scroll area or "load more" button is created.
+- Native state passes only the latest 40 messages and `history {hasMore, beforeId}` to the web screen. Scrolling up in the existing chat area automatically loads up to 40 earlier messages with `chat.history`. No separate scroll area or "load more" button is created.
 - When earlier messages are prepended, the reading position and existing DOM nodes are kept. Responses that arrive after switching chats are discarded, and other chats, deleted chats and stale cursors are also rejected natively. Locally stored history and the chat context passed to the model are not deleted or truncated. The on-disk storage format keeps the existing `sessions.json`.
 - The actual creation time of new user messages is stored as `createdAt` in milliseconds and shown small next to the bubble. No arbitrary date is invented for existing messages without a time record.
 

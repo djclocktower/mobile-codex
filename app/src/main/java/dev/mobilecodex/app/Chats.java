@@ -153,7 +153,7 @@ final class Chats {
         if (!ACCESS.contains(access)) throw new IOException(t("Invalid permission."));
         JSONObject target = chat == null ? obj() : chat;
         put(target, "members", new JSONArray(members)); put(target, "lead", lead); put(target, "access", access);
-        if (chat == null) engine.context.getSharedPreferences("chat", 0).edit().putString("draft", target.toString()).apply(); else engine.persist();
+        if (chat == null) engine.context.getSharedPreferences("chat", 0).edit().putString("draft", target.toString()).apply(); else { engine.persist(); engine.turns.accessChanged(chat.optString("id")); }
     }
     /** Starts a chat in the open project with the draft's setup. */
     JSONObject create(String title) throws IOException {
@@ -161,7 +161,7 @@ final class Chats {
         if (draft.optJSONArray("members").length() == 0) throw new IOException(t("Connect an agent first."));
         return obj("id", "local-" + UUID.randomUUID(), "sessionVersion", 2, "codexThreadId", "", "title", line.length() > 60 ? line.substring(0, 60) + "…" : line,
             "workspaceKey", key, "workspace", key.isEmpty() ? "" : engine.documents.workspace().optString("name"), "members", draft.opt("members"), "lead", draft.opt("lead"), "access", draft.opt("access"),
-            "messages", new JSONArray(), "createdAt", System.currentTimeMillis(), "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1);
+            "messages", new JSONArray(), "createdAt", System.currentTimeMillis(), "imageHistoryVersion", 1);
     }
     private static List<String> strings(JSONArray values) {
         List<String> out = new ArrayList<>();
@@ -179,10 +179,7 @@ final class Chats {
             case "chat.open" -> open(engine.session(args.getString("id")));
             case "chat.setup" -> { setup(args); engine.publish(); }
             case "chat.send" -> put(result, "threadId", engine.turns.send(args));
-            case "chat.stop" -> {
-                if (engine.stopLiveTurn(args.getString("threadId"), reply)) return true;
-                engine.turns.stop(args.getString("threadId")); engine.publish();
-            }
+            case "chat.stop" -> { engine.turns.stop(args.getString("threadId")); engine.publish(); }
             case "chat.unqueue" -> { if (!engine.turns.unqueue(args.getString("id"))) throw new IOException(t("This message was already sent.")); }
             case "chat.history" -> result = history(args.getString("beforeId"));
             case "team.note" -> engine.turns.teams.note(args.getString("runId"), args.getString("to"), args.getString("text"));
@@ -194,7 +191,7 @@ final class Chats {
             case "project.open" -> { open(args.optString("key")); result = opened(); }
             case "project.create" -> { engine.documents.newProject(args.getString("name")); open(engine.documents.key()); result = opened(); }
             case "project.rename" -> { engine.documents.renameProject(args.getString("key"), args.getString("name")); engine.publish(); result = project(args.getString("key")); }
-            case "project.remove" -> { result = engine.removeProject(args.getString("key")); engine.rewind.forget(args.getString("key")); }
+            case "project.remove" -> { result = engine.removeProject(args.getString("key")); engine.rewind.forget(args.getString("key")); engine.context.getSharedPreferences("commitScripts", 0).edit().remove(args.getString("key")).apply(); }
             case "git.status", "git.diff", "git.commit" -> { git(action, args, reply); return true; }
             case "files.grep" -> result = engine.documents.grep(args);
             default -> { return false; }
@@ -218,15 +215,19 @@ final class Chats {
         return page(list(chat, "messages"), at);
     }
     private void git(String action, JSONObject args, Engine.Reply reply) {
-        File root = engine.documents.directDirectory();
+        File root = engine.documents.directDirectory(); String key = engine.documents.key();
+        var answers = engine.context.getSharedPreferences("commitScripts", 0);
         worker.execute(() -> {
             try {
-                if (root == null && action.equals("git.status")) reply.complete(obj("git", false, "branch", "", "files", new JSONArray()), null);
+                if (root == null && action.equals("git.status")) reply.complete(obj("git", false, "branch", "", "files", new JSONArray(), "askScripts", false), null);
                 else if (root == null) throw new IOException(t("This project's folder cannot be found."));
                 else reply.complete(switch (action) {
-                    case "git.status" -> git.status(root);
+                    case "git.status" -> { JSONObject status = git.status(root); put(status, "askScripts", Boolean.TRUE.equals(status.remove("scripts")) && !answers.contains(key)); yield status; }
                     case "git.diff" -> git.diff(root, args.getString("path"));
-                    default -> git.commit(root, args.getString("message"));
+                    default -> {
+                        if (args.has("scripts")) answers.edit().putBoolean(key, args.getBoolean("scripts")).apply();
+                        yield git.commit(root, args.getString("message"), answers.contains(key) ? (Boolean) answers.getBoolean(key, false) : null);
+                    }
                 }, null);
                 if (action.equals("git.commit")) engine.later(() -> { branches.clear(); engine.publish(); });
             } catch (Exception error) { reply.complete(null, error); }

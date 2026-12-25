@@ -1,14 +1,12 @@
 # App updates and releases
 
-Check the [latest public release](https://github.com/nokryong/mobile-codex/releases/latest) for the currently distributed app version and the scope of device verification.
-
-When the official repository is used, the app automatically checks for updates at most once every 6 hours when it is opened or returned to. It only pre-downloads and verifies APKs on unmetered Wi-Fi. **Settings → Updates** shows the status and release notes, and you can also run **Check for updates** and **Download** yourself. A download can be cancelled while in progress; once complete, **Install update** opens the Android install confirmation screen. If the app is closed or the device interrupts the download, any leftover partial file is cleaned up on the next launch and the download can start again from the beginning. A completed APK is kept and verified again before installation.
+The app looks for a newer version only when you press the button under **Settings → About**; it never checks or downloads by itself. A download can be cancelled while in progress; once complete, the install button opens the Android install confirmation screen. If the app is closed or the device interrupts the download, any leftover partial file is cleaned up on the next launch and the download can start again from the beginning. A completed APK is kept and verified again before installation.
 
 If install permission is needed, **Allow installation from this app** opens Android settings; grant it yourself, come back and press the install button. The app never turns on the permission or installs automatically. Finish chat tasks, terminal commands and voice input before installing. Opening the install/settings screen stops phone automation and closes the floating window. Floating drafts are kept according to the existing retention policy.
 
 ## Release source
 
-The default source is the public repository `nokryong/mobile-codex`. The app checks the 20 most recent releases through the GitHub Releases API without a login token. The repository can be changed in `owner/repository` format; changing it releases the previous repository's install candidate. When a different repository is selected, release checks and downloads are run manually. Automatic downloads are bound to the selected Wi-Fi connection and do not continue over cellular if Wi-Fi drops. This automatic check does not run while the app is closed.
+The default source is the public repository `djclocktower/mobile-codex`. The app checks the 20 most recent releases through the GitHub Releases API without a login token.
 
 The supported APK file name format is `mobile-codex-<version>-arm64.apk`. Versions are compared numerically, with support for `alpha`, `beta`, `rc` and their numbers. The GitHub asset's `digest` must contain a SHA-256, and the file must be 2 GiB or smaller. ZIP bundles, other architectures, draft releases and assets without a hash are never install candidates. When prereleases are excluded, both prerelease releases and prerelease APK names are excluded. Access denied, rate limits, response errors and no suitable asset are never shown as meaning the app is up to date.
 
@@ -21,7 +19,7 @@ If the current public release is older than the installed development version, t
 - Right before installation the whole file is read again and the same verification is repeated. If the file has disappeared or changed, the install screen is not opened.
 - A candidate is accepted only if the current signer set is identical, or if the current signer is included in the new APK's signing lineage for a single-signer app. Reverting to an older key is never automatically allowed. Final verification of the actual APK signature and key rotation permissions is done by the Android package installer.
 - If the signature differs, the app explains that an update that keeps existing data cannot proceed. It never uninstalls the app or clears data. The APK must be built with a signing key compatible with the existing installation.
-- The install file is kept in the app cache, and only that APK URI, with read permission granted, is passed to the installer. The file provider only exposes the update directory. While the install screen is open, replacing or deleting the download and changing the repository are blocked.
+- The install file is kept in the app cache, and only that APK URI, with read permission granted, is passed to the installer. The file provider only exposes the update directory. While the install screen is open, replacing or deleting the download is blocked.
 
 ## Preparing a release
 

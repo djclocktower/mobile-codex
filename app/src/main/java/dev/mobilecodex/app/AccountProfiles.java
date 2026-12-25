@@ -43,11 +43,6 @@ final class AccountProfiles {
         return Files.notExists(activeFile.toPath(), LinkOption.NOFOLLOW_LINKS)
             && Files.notExists(liveAuth.toPath(), LinkOption.NOFOLLOW_LINKS);
     }
-    boolean needsIsolatedRelogin() {
-        String key = activeKey();
-        return !key.isEmpty() && readMetadata(new File(profilesRoot, key)).optBoolean("needsLogin", false)
-            && (hasSavedLogin() || savedAuthForMissingLive(key) != null);
-    }
 
     JSONArray list() {
         JSONArray result = new JSONArray();
@@ -245,21 +240,6 @@ final class AccountProfiles {
         File backup = child(root, SWITCH_BACKUP);
         if (backup.isFile()) copyAtomic(backup, liveAuth); else Files.deleteIfExists(liveAuth.toPath());
         Files.deleteIfExists(backup.toPath()); Files.deleteIfExists(marker.toPath());
-    }
-
-    void switchTo(String key) throws IOException {
-        File source = new File(profileDirectory(requireKey(key)), AUTH);
-        if (!source.isFile()) throw new IOException(t("The saved account was not found."));
-        File backup = child(root, ".live-auth-backup");
-        if (liveAuth.isFile()) copyAtomic(liveAuth, backup); else Files.deleteIfExists(backup.toPath());
-        try {
-            copyAtomic(source, liveAuth);
-            writeAtomic(activeFile, key + "\n");
-            Files.deleteIfExists(backup.toPath());
-        } catch (Exception error) {
-            if (backup.isFile()) copyAtomic(backup, liveAuth);
-            throw error instanceof IOException value ? value : new IOException(t("Could not switch accounts."), error);
-        } finally { Files.deleteIfExists(backup.toPath()); }
     }
 
     JSONObject delete(String key) throws IOException {

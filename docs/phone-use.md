@@ -7,7 +7,7 @@ Codex can operate the phone through four app-server dynamic tools. This is a nat
 1. Install the updated APK. Open **Settings → Tools → Phone control → Accessibility settings**.
 2. Enable **Mobile Codex phone control** in Android settings, then return to the app. Some sideloaded installations require the user to allow restricted settings from Android's app information screen first. The app does not bypass this OS permission.
 3. Press **Enable phone control** and accept the on-device disclosure. Accessibility access alone does not arm automation. The app explains that screen text/images may be sent to the model and retained in Codex history.
-4. Start a **new conversation** and describe the task, for example: “Open Calculator and calculate 125 × 48. Check the result on screen.” Conversations created before this version keep their original dynamic tool catalog; their history is not rewritten or discarded. Settings identifies these older threads.
+4. Start a **new conversation** and describe the task, for example: “Open Calculator and calculate 125 × 48. Check the result on screen.” Conversations created before this version keep their original dynamic tool catalog; their history is not rewritten or discarded.
 5. Use **Stop phone control** floating over the screen or the in-app stop button at any time. Drag the floating button if it covers another app's controls. Stopping control does not delete the conversation or its draft. Chat stop, engine shutdown and connection loss also disarm phone control. A process/service restart requires enabling it again.
 
 ## Tools

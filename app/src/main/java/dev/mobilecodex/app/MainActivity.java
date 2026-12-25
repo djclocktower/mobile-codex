@@ -20,9 +20,7 @@ import org.json.JSONObject;
 import org.json.JSONArray;
 import java.io.File;
 import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.Set;
 import static dev.mobilecodex.app.core.Json.*;
 
 public final class MainActivity extends Activity implements Engine.Ui {
@@ -44,14 +42,12 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "application/javascript" : path.endsWith(".woff2") ? "font/woff2"
             : path.endsWith(".svg") ? "image/svg+xml" : "image/png";
     }
-    static boolean isBrowserUri(Uri uri, boolean allowHttp) {
-        return ("https".equals(uri.getScheme()) || (allowHttp && "http".equals(uri.getScheme())))
+    static boolean isBrowserUri(Uri uri) {
+        return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
             && uri.getHost() != null && !uri.getHost().isEmpty() && uri.getUserInfo() == null;
     }
     static final String HOST = "appassets.androidplatform.net";
-    private static final int PICK_FOLDER = 31, EXPORT_RECOVERY = 32, IMPORT_SKILL = 33, EXPORT_IMAGE = 34, PICK_ATTACHMENTS = 35, EXPORT_ATTACHMENT = 36, INSTALL_UPDATE = 37;
-    private File exportZip;
-    private String zipRequest;
+    private static final int PICK_FOLDER = 31, IMPORT_SKILL = 33, EXPORT_IMAGE = 34, PICK_ATTACHMENTS = 35, EXPORT_ATTACHMENT = 36, INSTALL_UPDATE = 37;
     private boolean onFileDrop(android.view.View view,android.view.DragEvent drag){
         if(drag.getAction()==android.view.DragEvent.ACTION_DRAG_STARTED)return drag.getClipDescription()!=null&&drag.getLocalState()==null;
         if(drag.getAction()!=android.view.DragEvent.ACTION_DROP)return true;
@@ -73,45 +69,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
         return true;
     }
     private WebView web;
-    private final ConsultationDispatch proConsultations = new ConsultationDispatch();
     private SafeWebViewLayout root;
     private boolean keyboardVisible;
     private String theme = "system";
     private Engine engine;
     private InlineDictation dictation;
     private static final int MICROPHONE_PERMISSION = 82;
-    private static final int LIVE_MICROPHONE_PERMISSION = 83;
-    private volatile boolean liveMicrophoneAllowed;
-    private String livePermissionRequest;
-    private boolean livePermissionReady;
-    private volatile String liveAudioKey = "";
-    private LiveAudioService liveAudioService;
-    private ServiceConnection liveAudioConnection;
-    private String liveAudioRequest;
     private boolean loaded, foreground;
     private AppUpdates updates;
-    private String exportId = "";
     private String pendingPickerId, pendingSkillId;
-    private static final int IMPORT_PROJECTS = 39, EXPORT_PROJECTS = 40;
-    private String pendingProjectRequest, pendingProjectExport;
     private String pendingImageId;
-    private String reconnectProjectKey = "", pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
+    private String pendingAttachmentRequest, attachmentDraftKey, exportAttachmentId;
     private final java.util.ArrayDeque<String> pendingUiEvents = new java.util.ArrayDeque<>();
-
-    /** Repeated native snapshots and callbacks refer to one web attempt. */
-    static final class ConsultationDispatch {
-        private final java.util.Set<String> seen = new java.util.HashSet<>();
-        private String active = "";
-        boolean begin(String operationId) {
-            if (operationId == null || operationId.isBlank() || !active.isBlank() || !seen.add(operationId)) return false;
-            active = operationId; return true;
-        }
-        boolean isActive(String operationId) { return !active.isBlank() && active.equals(operationId); }
-        boolean complete(String operationId) {
-            if (!isActive(operationId)) return false;
-            active = ""; return true;
-        }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle savedInstanceState) {
@@ -123,12 +92,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
         if (UpdateWebViewActivity.needed(this)) { startActivity(new Intent(this, UpdateWebViewActivity.class)); finish(); return; }
         engine = ((MobileCodexApp) getApplication()).engine();
         updates = ((MobileCodexApp) getApplication()).updates();
-        if (savedInstanceState != null) { exportId = savedInstanceState.getString("exportId", ""); pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
-        // Request IDs belong to the old WebView. A recreated page must start a new import preview.
-        if (savedInstanceState != null) { pendingProjectExport = savedInstanceState.getString("projectExport"); }
+        if (savedInstanceState != null) { pendingPickerId = savedInstanceState.getString("pickerId"); pendingSkillId = savedInstanceState.getString("skillId"); }
         if (savedInstanceState != null) pendingImageId = savedInstanceState.getString("imageId");
         if (savedInstanceState != null) {
-            reconnectProjectKey = savedInstanceState.getString("reconnectProjectKey", "");
             attachmentDraftKey = savedInstanceState.getString("attachmentDraftKey");
             exportAttachmentId = savedInstanceState.getString("exportAttachmentId");
         }
@@ -174,7 +140,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                     loaded = true;
                     while (!pendingUiEvents.isEmpty()) web.evaluateJavascript(pendingUiEvents.removeFirst(), null);
                     engine.attach(MainActivity.this);
-                    syncLiveAudio();
                     if (foreground) engine.restoreAccount();
                     handleNotificationIntent(getIntent());
                     event("viewport", obj("keyboardVisible", keyboardVisible));
@@ -183,7 +148,7 @@ public final class MainActivity extends Activity implements Engine.Ui {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
-                // Live capture belongs to the native service, never to web content.
+                // Dictation records natively, never in web content.
                 runOnUiThread(request::deny);
             }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
@@ -214,8 +179,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private static WebResourceResponse deniedResponse() {
         return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Map.of(), new ByteArrayInputStream(new byte[0]));
     }
-    @Override protected void onStart() { super.onStart(); syncLiveAudio(); if (loaded) engine.attach(this); engine.unobserve(this); }
-    @Override protected void onResume() { super.onResume(); SignInBrowser.screen(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); /* Manual updates only in this independent build. */ if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); resumeLivePermission(); }
+    @Override protected void onStart() { super.onStart(); if (loaded) engine.attach(this); }
+    @Override protected void onResume() { super.onResume(); SignInBrowser.screen(this); applyTextSize(); foreground = true; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", true).commit(); requestNotificationPermissionIfNeeded(); event("notifications.changed", obj()); event("updates.changed", updates.snapshot()); if (loaded) { engine.attach(this); engine.restoreAccount(); } event("voice.changed", obj()); }
     @Override protected void onPause() { foreground = false; getSharedPreferences("notifications", 0).edit().putBoolean("foreground", false).commit(); if (dictation != null && !dictation.waitingPermission()) dictation.cancel(); super.onPause(); }
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); handleNotificationIntent(intent); }
     private void handleNotificationIntent(Intent intent) {
@@ -233,28 +198,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
     }
     @Override protected void onStop() {
         if (dictation != null) dictation.cancel();
-        // The service receives signaling without executing JavaScript in a hidden WebView.
-        if (!liveMicrophoneAllowed) interruptLiveAudio();
-        engine.unobserve(this);
         engine.detach(this);
         super.onStop();
     }
     @Override protected void onSaveInstanceState(Bundle out) {
-        out.putString("reconnectProjectKey", reconnectProjectKey);
         out.putString("attachmentDraftKey", attachmentDraftKey);
         out.putString("exportAttachmentId", exportAttachmentId);
         out.putString("imageId", pendingImageId);
-        out.putString("projectExport", pendingProjectExport);
-        out.putString("skillId", pendingSkillId); out.putString("exportId", exportId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
+        out.putString("skillId", pendingSkillId); out.putString("pickerId", pendingPickerId); super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy() {
         if (web == null) { super.onDestroy(); return; }
         if (dictation != null) dictation.cancel();
-        if (!liveMicrophoneAllowed) interruptLiveAudio();
-        // A started service owns the call across Activity/WebView recreation.
-        if (liveAudioConnection != null) { unbindService(liveAudioConnection); liveAudioConnection = null; }
-        liveAudioService = null;
-        engine.unobserve(this);
         engine.detach(this);
         web.removeJavascriptInterface("Native"); web.destroy(); super.onDestroy();
     }
@@ -266,89 +221,15 @@ public final class MainActivity extends Activity implements Engine.Ui {
             return;
         }
         if (!loaded) { moveTaskToBack(true); return; }
-        web.evaluateJavascript("window.mobileCodexBack ? window.mobileCodexBack() : false", handled -> {
+        web.evaluateJavascript("window.ensembleBack ? window.ensembleBack() : false", handled -> {
             if (!"true".equals(handled) && !isDestroyed()) moveTaskToBack(true);
         });
     }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
-        if (code == LIVE_MICROPHONE_PERMISSION) {
-            String id = livePermissionRequest;
-            if (id != null) {
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    // Android can deliver the result before resuming the permission-covered Activity.
-                    livePermissionReady = true; resumeLivePermission();
-                } else { livePermissionRequest = null; respond(id, null, new IllegalStateException(t("Microphone permission is required."))); }
-            }
-        } else if (code == MICROPHONE_PERMISSION) {
+        if (code == MICROPHONE_PERMISSION) {
             if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) dictation.start(); else dictation.denied();
         } else if (code == 41) event("notifications.changed", obj());
-    }
-    private void resumeLivePermission() {
-        if (!foreground || !livePermissionReady || livePermissionRequest == null) return;
-        String id = livePermissionRequest; livePermissionRequest = null; livePermissionReady = false;
-        beginLiveAudio(id);
-    }
-    private void beginLiveAudio(String id) {
-        try {
-            if (!foreground || liveAudioKey.isBlank()) throw new IllegalStateException(t("Could not start the voice connection."));
-            if (dictation != null) dictation.cancel();
-            String key = liveAudioKey;
-            liveAudioRequest = id;
-            ServiceConnection connection = new ServiceConnection() {
-                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    if (liveAudioConnection != this) return;
-                    try {
-                        if (!foreground || !key.equals(liveAudioKey)) throw new IllegalStateException(t("The voice connection was canceled."));
-                        liveAudioService = ((LiveAudioService.LocalBinder) binder).service();
-                        liveAudioService.begin(key, () -> {});
-                        liveMicrophoneAllowed = true;
-                        liveAudioRequest = null;
-                        respond(id, obj("ok", true), null);
-                    } catch (Exception error) { liveAudioRequest = null; endLiveAudio(); respond(id, null, error); }
-                }
-                @Override public void onServiceDisconnected(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-                @Override public void onNullBinding(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-                @Override public void onBindingDied(ComponentName name) { if (liveAudioConnection == this) interruptLiveAudio(); }
-            };
-            liveAudioConnection = connection;
-            if (!bindService(new Intent(this, LiveAudioService.class), connection, BIND_AUTO_CREATE)) {
-                liveAudioConnection = null;
-                throw new IllegalStateException(t("Could not start the voice connection."));
-            }
-        } catch (Exception error) { liveAudioRequest = null; endLiveAudio(); respond(id, null, error); }
-    }
-    private void interruptLiveAudio() {
-        String key = liveAudioKey;
-        endLiveAudio();
-        if (key.isBlank()) return;
-        event("live.interrupted", obj("key", key));
-        engine.handle("live.stop", obj("key", key), (result, error) -> {});
-    }
-    private void syncLiveAudio() {
-        LiveAudioService service = LiveAudioService.active();
-        if (service == null) {
-            if (liveMicrophoneAllowed) {
-                String endedKey = liveAudioKey;
-                endLiveAudio();
-                event("live.audio", obj("key", endedKey, "phase", "ended"));
-            }
-            return;
-        }
-        liveAudioService = service; liveMicrophoneAllowed = true;
-        liveAudioKey = service.snapshot().optString("key");
-        if (loaded) event("live.audio", service.snapshot());
-    }
-    private void endLiveAudio() {
-        String key = liveAudioKey;
-        liveMicrophoneAllowed = false;
-        livePermissionReady = false;
-        liveAudioKey = "";
-        if (livePermissionRequest != null) { respond(livePermissionRequest, null, new IllegalStateException(t("The voice connection was canceled."))); livePermissionRequest = null; }
-        if (liveAudioRequest != null) { respond(liveAudioRequest, null, new IllegalStateException(t("The voice connection was canceled."))); liveAudioRequest = null; }
-        if (liveAudioService != null) { LiveAudioService service = liveAudioService; liveAudioService = null; service.stop(key); }
-        if (liveAudioConnection != null) { ServiceConnection connection = liveAudioConnection; liveAudioConnection = null; unbindService(connection); }
-        if (!foreground) engine.unobserve(this);
     }
     private void requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -378,23 +259,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
         super.onConfigurationChanged(configuration); applyTheme(theme);
     }
     @Override public void event(String name, JSONObject data) {
-        if ("diagnostics.available".equals(name) || "diagnostics.cleared".equals(name)) {
-            try {
-                ErrorReports reports = ((MobileCodexApp) getApplication()).reports();
-                boolean previewInvalidated = false;
-                if ("diagnostics.available".equals(name)) reports.capture(data);
-                else previewInvalidated = reports.clear(data.optString("operation"), data.optString("_scope"));
-                JSONObject status = reports.status();
-                if (previewInvalidated) status.put("previewInvalidated", true);
-                event("reports.available", status);
-            } catch (Exception ignored) { } // Reporting must not replace the original operation.
-            return;
-        }
         runOnUiThread(() -> {
             if (isDestroyed()) return;
-            if ("live.audio".equals(name) && "ended".equals(data.optString("phase")) && liveAudioKey.equals(data.optString("key"))) endLiveAudio();
-            if ("live.event".equals(name) && liveAudioKey.equals(data.optString("key"))
-                && Set.of("thread/realtime/closed", "thread/realtime/error").contains(data.optString("method"))) endLiveAudio();
             if ("state".equals(name)) getSharedPreferences("notifications", 0).edit().putString("visibleThread", data.optString("threadId", "")).commit();
             String script = "window.mobileCodexEvent(" + JSONObject.quote(name) + "," + data + ");";
             if (loaded) web.evaluateJavascript(script, null); else pendingUiEvents.addLast(script);
@@ -403,79 +269,18 @@ public final class MainActivity extends Activity implements Engine.Ui {
     private void respond(String id, JSONObject result, Throwable error) {
         event("response", obj("id", id, "result", result, "error", error == null ? null : error.getMessage()));
     }
-    private void chooseFolder(String id, String projectKey) {
+    private void chooseFolder(String id) {
         if (pendingPickerId != null) { respond(id, null, new IllegalStateException(t("Folder selection is already in progress."))); return; }
         pendingPickerId = id;
-        reconnectProjectKey = projectKey;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(pick, PICK_FOLDER); }
-        catch (Exception e) { pendingPickerId = null; reconnectProjectKey = ""; respond(id, null, e); }
-    }
-    private void chooseProjectFile(String id, String content) {
-        if (pendingProjectRequest != null) { respond(id, null, new IllegalStateException(t("File selection is already in progress."))); return; }
-        pendingProjectRequest = id;
-        try {
-            if (content != null) {
-                java.io.File cache = java.io.File.createTempFile("project-export-", ".json", getCacheDir());
-                pendingProjectExport = cache.getName();
-                try (var out = new java.io.FileOutputStream(cache)) { ProjectTransferFiles.write(out, content); }
-            }
-            Intent pick = new Intent(content == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json");
-            if (content != null) pick.putExtra(Intent.EXTRA_TITLE, "mobile-codex-project.json");
-            startActivityForResult(pick, content == null ? IMPORT_PROJECTS : EXPORT_PROJECTS);
-        } catch (Exception e) {
-            if (pendingProjectExport != null) new java.io.File(getCacheDir(), pendingProjectExport).delete();
-            pendingProjectRequest = null; pendingProjectExport = null; respond(id, null, e);
-        }
+        catch (Exception e) { pendingPickerId = null; respond(id, null, e); }
     }
     @SuppressLint("WrongConstant") // URI grant flags are explicitly masked to the two accepted constants.
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if(request==41){
-            File file=exportZip;String id=zipRequest;exportZip=null;zipRequest=null;
-            if(file==null)return;
-            Uri target=result==RESULT_OK&&data!=null?data.getData():null;
-            engine.io.execute(()->{
-                try{
-                    if(target!=null)try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
-                        java.nio.file.Files.copy(file.toPath(),out);
-                    }
-                    respond(id,obj("saved",target!=null),null);
-                }catch(Exception e){respond(id,null,e);}finally{file.delete();}
-            });
-            return;
-        }
-        if (request == IMPORT_PROJECTS || request == EXPORT_PROJECTS) {
-            String id = pendingProjectRequest, cacheName = pendingProjectExport;
-            pendingProjectRequest = null; pendingProjectExport = null;
-            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
-            engine.io.execute(() -> {
-                java.io.File cache = cacheName == null ? null : new java.io.File(getCacheDir(), cacheName);
-                try {
-                    if (uri == null) { if (id != null) respond(id, obj("cancelled", true), null); return; }
-                    if (!"content".equals(uri.getScheme())) throw new IllegalArgumentException("Invalid document URI");
-                    if (request == IMPORT_PROJECTS) {
-                        try (var in = getContentResolver().openInputStream(uri)) {
-                            String content = ProjectTransferFiles.read(in);
-                            // A recreated WebView has no pending confirmation; never import silently.
-                            if (id != null) respond(id, obj("content", content), null);
-                            else event("notice", obj("message", t("The screen was recreated. Select the project file again.")));
-                        }
-                    } else {
-                        if (cache == null) throw new java.io.IOException(t("Please export again."));
-                        String content;
-                        try (var in = new java.io.FileInputStream(cache)) { content = ProjectTransferFiles.read(in); }
-                        try (var out = getContentResolver().openOutputStream(uri, "wt")) { ProjectTransferFiles.write(out, content); }
-                        if (id != null) respond(id, obj("saved", true), null);
-                        event("notice", obj("message", t("Project information saved.")));
-                    }
-                } catch (Exception e) { if (id != null) respond(id, null, e); event("error", obj("message", e.getMessage())); }
-                finally { if (cache != null) cache.delete(); }
-            });
-        }
-        else if (request == INSTALL_UPDATE) { updates.installEnded(); event("updates.changed", updates.snapshot()); }
+        if (request == INSTALL_UPDATE) { updates.installEnded(); event("updates.changed", updates.snapshot()); }
         else if (request == PICK_ATTACHMENTS) {
             String id = pendingAttachmentRequest, scope = attachmentDraftKey;
             pendingAttachmentRequest = null; attachmentDraftKey = null;
@@ -534,7 +339,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
             });
         } else if (request == PICK_FOLDER) {
             String id = pendingPickerId; pendingPickerId = null;
-            String projectKey = reconnectProjectKey; reconnectProjectKey = "";
             if (result != RESULT_OK || data == null || data.getData() == null) { respond(id, obj("cancelled", true), null); return; }
             Uri uri = data.getData();
             try {
@@ -542,17 +346,11 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 getContentResolver().takePersistableUriPermission(uri, flags);
                 engine.io.execute(() -> {
                     try {
-                        respond(id, projectKey == null ? engine.openFolder(uri) : engine.selectProjectFolder(uri, projectKey), null);
+                        respond(id, engine.openFolder(uri), null);
                     }
                     catch (Exception e) { respond(id, null, e); }
                 });
             } catch (Exception e) { respond(id, null, e); }
-        } else if (request == EXPORT_RECOVERY && result == RESULT_OK && data != null && data.getData() != null) {
-            String id = exportId; exportId = ""; Uri destination = data.getData();
-            engine.io.execute(() -> {
-                try { engine.documents.exportRecovery(id, destination); event("notice", obj("message", t("Recovery copy saved."))); }
-                catch (Exception e) { event("error", obj("message", e.getMessage())); }
-            });
         }
     }
     private void installUpdate(String requestId, String sha256) {
@@ -585,65 +383,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 requestId = id;
                 JSONObject args = message.optJSONObject("args"); if (args == null) args = new JSONObject();
                 JSONObject parameters = args;
-                if (action.startsWith("reports.")) {
-                    ErrorReports reports = ((MobileCodexApp) getApplication()).reports();
-                    switch (action) {
-                        case "reports.invalidLoginResponse" -> {
-                            reports.invalidLoginResponse();
-                            event("reports.available", reports.status());
-                            respond(id, obj("ok", true), null);
-                        }
-                        case "reports.status" -> respond(id, reports.status(), null);
-                        case "reports.preview" -> respond(id, reports.preview(), null);
-                        case "reports.send" -> reports.send(parameters.optString("reportId"), parameters.optBoolean("consent"), value -> {
-                            event("reports.available", reports.status());
-                            respond(id, value, null);
-                        });
-                        case "reports.cancel" -> respond(id, reports.cancel(), null);
-                        default -> respond(id, obj("status", "failed"), null);
-                    }
-                    return;
-                }
-                if (action.equals("live.microphone")) {
-                    runOnUiThread(() -> {
-                        if (!foreground || livePermissionRequest != null || liveAudioConnection != null || liveMicrophoneAllowed || LiveAudioService.active() != null) { respond(id, null, new IllegalStateException(t("Could not start the voice connection."))); return; }
-                        liveAudioKey = parameters.optString("key");
-                        boolean microphone = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                        boolean bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
-                        if (microphone && bluetooth) beginLiveAudio(id);
-                        else {
-                            livePermissionRequest = id;
-                            requestPermissions(Build.VERSION.SDK_INT >= 31
-                                ? new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT}
-                                : new String[]{Manifest.permission.RECORD_AUDIO}, LIVE_MICROPHONE_PERMISSION);
-                        }
-                    }); return;
-                }
-                if (Set.of("live.start", "live.stop", "live.status", "live.mute", "live.listen", "live.text").contains(action)) {
-                    runOnUiThread(() -> {
-                        try {
-                            LiveAudioService service = LiveAudioService.active();
-                            String key = parameters.optString("key");
-                            if (action.equals("live.status")) respond(id, service == null ? obj("key", "") : service.snapshot(), null);
-                            else if (action.equals("live.stop")) {
-                                if (service != null) service.stop(key);
-                                if (key.equals(liveAudioKey)) endLiveAudio();
-                                engine.handle("live.stop", parameters, (result, error) -> respond(id, result, error));
-                            } else if (service == null || !key.equals(service.snapshot().optString("key"))) {
-                                respond(id, null, new IllegalStateException(t("The voice connection has ended.")));
-                            } else if (action.equals("live.listen")) {
-                                service.listen(key); respond(id, service.snapshot(), null);
-                            } else if (action.equals("live.mute")) {
-                                service.mute(key, parameters.optBoolean("muted")); respond(id, service.snapshot(), null);
-                            } else if (action.equals("live.text")) {
-                                service.submitText(parameters, (result, error) -> respond(id, result, error));
-                            } else service.connect(parameters, (result, error) -> respond(id, result, error));
-                        } catch (Exception error) { respond(id, null, error); }
-                    }); return;
-                }
-                if (action.startsWith("chat.pro.") || action.equals("ui.chatLogin") || action.equals("ui.chat.open")) {
-                    respond(id, null, new IllegalStateException(t("This feature has been removed."))); return;
-                }
                 if (action.equals("attachments.recover")) {
                     String saved = getSharedPreferences("attachment-result", 0).getString("pending", "");
                     respond(id, saved.isEmpty() ? obj("attachments", new org.json.JSONArray()) : new JSONObject(saved), null); return;
@@ -722,7 +461,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                 if (action.equals("updates.check")) { updates.check(); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.download")) { updates.download(args.optString("sha256")); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.cancel")) { updates.cancel(); respond(id, updates.snapshot(), null); return; }
-                if (action.equals("updates.clear")) { updates.clear(); respond(id, updates.snapshot(), null); return; }
                 if (action.equals("updates.install")) { runOnUiThread(() -> installUpdate(id, parameters.optString("sha256"))); return; }
                 if (action.equals("updates.permission")) {
                     runOnUiThread(() -> { try { PhoneUseService.stopControl(); PhoneUseService.closeFloatingForUpdate(); startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); respond(id, obj("ok", true), null); } catch (Exception e) { respond(id, null, e); } }); return;
@@ -761,41 +499,6 @@ public final class MainActivity extends Activity implements Engine.Ui {
                             .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
                     }); return;
                 }
-                if (action.equals("ui.delegationEnable")) {
-                    // Native consent only, like phone control: packaged web content cannot arm the intake by itself.
-                    runOnUiThread(() -> {
-                        if (!engine.isDelegationSupported()) {
-                            respond(id, null, new IllegalStateException(t("ADB task intake is only available in debug builds."))); return;
-                        }
-                        new AlertDialog.Builder(MainActivity.this).setTitle(t("Enable ADB task intake"))
-                            .setMessage(t("Only signed tasks from a paired host open as new chats. Existing approvals stay in effect and Phone Control is unavailable. Intake turns off when the engine stops or disconnects."))
-                            .setPositiveButton(t("Agree and enable"), (dialog, which) -> engine.enableDelegationFromUi((result, error) -> respond(id, result, error)))
-                            .setNeutralButton(t("Pair development host"), (dialog, which) -> {
-                                android.widget.EditText publicKey = new android.widget.EditText(MainActivity.this);
-                                publicKey.setSingleLine(true);
-                                publicKey.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(256) });
-                                publicKey.setHint(t("P-256 public key (Base64)"));
-                                new AlertDialog.Builder(MainActivity.this).setTitle(t("Pair development host"))
-                                    .setMessage(t("Enter only the host public key. Keep the private key on the host."))
-                                    .setView(publicKey)
-                                    .setPositiveButton(t("Continue"), (entry, next) -> {
-                                        try {
-                                            var host = dev.mobilecodex.app.core.hostproof.HostEnrollment.parse(publicKey.getText().toString());
-                                            new AlertDialog.Builder(MainActivity.this).setTitle(t("Confirm development host"))
-                                                .setMessage(t("This key can request developer tasks. Tasks run without phone control and use this phone's current approval settings. Verify the fingerprint against the one shown on the host.") + "\n\n" + host.fingerprint())
-                                                .setPositiveButton(t("Pair"), (confirm, selected) -> engine.enrollSignedHostFromUi(host, (result, error) -> respond(id, result, error)))
-                                                .setNegativeButton(t("Cancel"), (confirm, selected) -> respond(id, obj("cancelled", true), null))
-                                                .setOnCancelListener(confirm -> respond(id, obj("cancelled", true), null)).show();
-                                        } catch (Exception invalid) { respond(id, null, new java.io.IOException(t("Enter a valid P-256 public key."))); }
-                                    })
-                                    .setNeutralButton(t("Remove pairing"), (entry, next) -> engine.revokeSignedHostFromUi((result, error) -> respond(id, result, error)))
-                                    .setNegativeButton(t("Cancel"), (entry, next) -> respond(id, obj("cancelled", true), null))
-                                    .setOnCancelListener(entry -> respond(id, obj("cancelled", true), null)).show();
-                            })
-                            .setNegativeButton(t("Cancel"), (dialog, which) -> respond(id, obj("cancelled", true), null))
-                            .setOnCancelListener(dialog -> respond(id, obj("cancelled", true), null)).show();
-                    }); return;
-                }
                 if (action.equals("ui.textSize")) {
                     if (!args.has("percent")) { respond(id, AppTextSize.snapshot(MainActivity.this), null); return; }
                     int percent = AppTextSize.requireSupportedNumber(args.get("percent"));
@@ -815,11 +518,9 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), IMPORT_SKILL);
                     }); return;
                 }
-                if (action.equals("ui.externalBrowser") || action.equals("ui.openLink")) {
+                if (action.equals("ui.openLink")) {
                     Uri uri = Uri.parse(args.getString("url"));
-                    boolean messageLink = action.equals("ui.openLink");
-                    if (!isBrowserUri(uri, messageLink))
-                        throw new IllegalArgumentException(messageLink ? t("Only valid HTTP or HTTPS URLs can be opened.") : t("Only HTTPS URLs can be opened."));
+                    if (!isBrowserUri(uri)) throw new IllegalArgumentException(t("Only valid HTTP or HTTPS URLs can be opened."));
                     runOnUiThread(() -> {
                         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); respond(id, obj("ok", true), null); }
                         catch (Exception e) { respond(id, null, e); }
@@ -836,46 +537,8 @@ public final class MainActivity extends Activity implements Engine.Ui {
                         } catch (Exception e) { respond(id, null, e); }
                     }); return;
                 }
-                if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id, null)); return; }
-                if (action.equals("files.pick")) { String key = args.optString("projectKey", ""); runOnUiThread(() -> chooseFolder(id, key)); return; }
-                if (action.equals("ui.projects.importFile")) { runOnUiThread(() -> chooseProjectFile(id, null)); return; }
-                if(action.equals("ensemble.zip")){
-                    engine.io.execute(()->{
-                        try{
-                            if(!engine.documents.key().equals(parameters.getString("workspaceKey")))throw new java.io.IOException("Project changed.");
-                            File file=new Artifacts(MainActivity.this,engine.documents).zip();
-                            runOnUiThread(()->{
-                                try{
-                                    if(exportZip!=null)throw new java.io.IOException("Export already open.");
-                                    exportZip=file;zipRequest=id;
-                                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
-                                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Ensemble-project.zip"),41);
-                                }catch(Exception e){if(exportZip==file)exportZip=null;file.delete();respond(id,null,e);}
-                            });
-                        }catch(Exception e){respond(id,null,e);}
-                    });return;
-                }
-                if (action.equals("ui.projects.exportFile")) {
-                    String content = args.getString("content");
-                    dev.mobilecodex.app.core.sync.PortableProjects.parse(content, true);
-                    runOnUiThread(() -> chooseProjectFile(id, content)); return;
-                }
-                if (action.equals("ui.copyCode")) {
-                    String code = args.getString("code");
-                    runOnUiThread(() -> {
-                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                        clipboard.setPrimaryClip(ClipData.newPlainText(t("Sign-in code"), code)); respond(id, obj("ok", true), null);
-                    }); return;
-                }
-                if (action.equals("recovery.export")) {
-                    exportId = args.getString("id"); String name = args.getString("name");
-                    runOnUiThread(() -> {
-                        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
-                            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, name), EXPORT_RECOVERY);
-                        respond(id, obj("ok", true), null);
-                    }); return;
-                }
-                if (action.equals("runtime.start") || action.equals("connect.start")) {
+                if (action.equals("project.pick")) { runOnUiThread(() -> chooseFolder(id)); return; }
+                if (action.equals("connect.start")) {
                     runOnUiThread(() -> {
                         if (Build.VERSION.SDK_INT >= 33 && getSharedPreferences("notifications", 0).getBoolean("enabled", true)
                             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)

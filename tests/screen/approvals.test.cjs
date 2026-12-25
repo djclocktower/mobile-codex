@@ -14,6 +14,11 @@ screen('requests are answered oldest first, and the composer stays usable', {sce
   await settled(page); await card.getByRole('button', {name: 'Always in this chat'}).click();
   assert.equal((await called('approval.respond', 2)).decision, 'always'); await card.waitFor({state: 'detached'});
 });
+screen('an edit outside the project says where it really lands', {scene: 'approval', device: 'small'}, async ({page, engine}) => {
+  await engine(`state.approvals = [{...state.approvals[1], path: 'docs/key.txt', outside: '/home/me/.ssh/key.txt', canAlways: false}];`);
+  const card = page.locator('.ask-card'); await card.getByRole('note').getByText('Outside this project: /home/me/.ssh/key.txt').waitFor(); await card.getByText('docs/key.txt', {exact: true}).waitFor();
+  assert.equal(await card.getByRole('button', {name: 'Always in this chat'}).count(), 0);
+});
 screen('a double click cannot answer the request that comes next', {scene: 'approval'}, async ({page, calls}) => {
   await settled(page); await page.getByRole('button', {name: 'Allow once'}).dblclick();
   await page.getByText('Codex wants to change geocode.js').waitFor(); await page.getByRole('button', {name: 'Allow once'}).click({force: true}); await page.waitForTimeout(80);

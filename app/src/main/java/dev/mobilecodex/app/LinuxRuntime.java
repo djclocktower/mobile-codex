@@ -23,7 +23,7 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Optional, on-demand Arch Linux ARM runtime. It never downloads until install() is called. */
 public final class LinuxRuntime implements AutoCloseable {
-    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled", VOICE_ENABLED = "voiceEnabled";
+    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled";
     private static final String ROOTFS = "rootfs", READY = ".mobile-codex-ready";
     private final Context context;
     private final DevTools devTools;
@@ -62,11 +62,11 @@ public final class LinuxRuntime implements AutoCloseable {
         long available = availableBytes();
         long archive = manifest == null ? 0 : manifest.optLong("compressedBytes");
         long required = manifest == null ? 0 : archive + manifest.optLong("maximumUncompressedBytes") + manifest.optLong("installationMarginBytes");
-        return obj("separateAgents", installedAt(agentRoot), "supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
-            "voiceEnabled", voiceEnabled(), "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
+        return obj("supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
+            "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
             "downloadedBytes", downloaded, "totalBytes", total == 0 ? archive : total,
             "downloadBytes", archive, "requiredFreeBytes", required, "availableBytes", available,
-            "label", manifest == null ? "Linux" : manifest.optString("distribution", "Linux"), "error", error);
+            "error", error);
     }
 
     /** Starts a fresh staged installation. This method is intentionally the only download entrypoint. */
@@ -75,21 +75,10 @@ public final class LinuxRuntime implements AutoCloseable {
         if (!supported()) throw new IllegalStateException(t("This device does not support the Linux runtime."));
         if (installed()) { state = "ready"; changed(); return; }
         if (hasFiles()) throw new IllegalStateException(t("The previous Linux installation is incomplete. Remove it, then install again."));
-        startDownload(codexHome,aliases,rootfs);
-    }
-
-    /** Create a separate, verified provider environment without touching the existing shell or user files. */
-    synchronized void repairAgents(File codexHome,File aliases){
-        if(busy||!enabled||!installed()||!supported())throw new IllegalStateException("Enable phone tools and wait for setup to finish.");
-        if(Files.exists(agentRoot.toPath(),LinkOption.NOFOLLOW_LINKS))throw new IllegalStateException("Separate provider tools already exist.");
-        startDownload(codexHome,aliases,agentRoot);
-    }
-
-    private void startDownload(File codexHome, File aliases,File destination){
         if (availableBytes() < requiredFreeBytes()) throw new IllegalStateException(t("There is not enough free space to install the Linux runtime."));
         busy = true; cancelled.set(false); error = ""; downloaded = 0; total = manifest.optLong("compressedBytes"); state = "downloading";
         changed();
-        worker.execute(() -> installWorker(codexHome, aliases,destination));
+        worker.execute(() -> installWorker(codexHome, aliases));
     }
 
     public void cancel() {
@@ -117,25 +106,13 @@ public final class LinuxRuntime implements AutoCloseable {
         changed();
     }
 
-    public synchronized boolean voiceEnabled() {
-        // This is the user’s preference. A damaged installation must not opt them out.
-        return context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
-    }
-
-    public synchronized void setVoiceEnabled(boolean value) {
-        if (value && (!enabled || !installed()))
-            throw new IllegalStateException(t("Enable the Linux environment first."));
-        context.getSharedPreferences(PREFS, 0).edit().putBoolean(VOICE_ENABLED, value).apply();
-        changed();
-    }
-
     /** Explicit UI removal only. It removes the isolated rootfs, never a workspace or Codex home. */
     public synchronized void remove() {
         if (busy) throw new IllegalStateException(t("Linux cannot be removed while installation is running."));
         try {
             deleteTree(agentRoot.toPath()); deleteTree(rootfs.toPath()); cleanupStaging();
             enabled = false; state = "not_installed"; error = ""; downloaded = total = 0;
-            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).remove(VOICE_ENABLED).apply();
+            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).apply();
             persistWrapperState();
         } catch (IOException e) { state = "error"; error = safeError(e); }
         changed();
@@ -183,7 +160,7 @@ public final class LinuxRuntime implements AutoCloseable {
     public void stop() { cancel(); }
     @Override public void close() { cancel(); worker.shutdownNow(); }
 
-    private void installWorker(File codexHome, File aliases,File destination) {
+    private void installWorker(File codexHome, File aliases) {
         File stage = null;
         try {
             cleanupStaging();
@@ -209,8 +186,8 @@ public final class LinuxRuntime implements AutoCloseable {
                 StandardOpenOption.CREATE_NEW);
             synchronized (this) {
                 checkCancelled(); committing = true;
-                if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Linux rootfs changed during installation");
-                Files.move(new File(stage, ROOTFS).toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE);
+                if (Files.exists(rootfs.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Linux rootfs changed during installation");
+                Files.move(new File(stage, ROOTFS).toPath(), rootfs.toPath(), StandardCopyOption.ATOMIC_MOVE);
                 state = "ready"; error = ""; downloaded = total;
             }
         } catch (Exception e) {

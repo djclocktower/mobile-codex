@@ -14,13 +14,12 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.
 // sources unchanged. Classes that are Android screens, services or bundled
 // phone runtimes have a PC stand-in with the same name under src/main/java.
 def androidOnly = [
-    'MainActivity', 'ChatWebActivity', 'ProWebTransport', 'MobileCodexApp', 'SafeWebViewLayout',
+    'MainActivity', 'MobileCodexApp', 'SafeWebViewLayout',
     'PhoneUseService', 'PhoneScreen', 'FloatingChat', 'EngineService', 'CodexNotificationReceiver',
     'UsageWidgetProvider', 'UsageWidgetRenderer', 'UsageWidgetJobService',
-    'LiveAudioService', 'LiveAudioRoute', 'LiveRtc', 'NativeLiveRtc', 'LivePlaybackWatchdog', 'DeviceLiveSpeech',
     'InlineDictation', 'VoiceInput', 'VoiceInputActivity',
-    'AppUpdates', 'CharacterPacks', 'ChatIconStore', 'BuiltinIcons',
-    'DevTools', 'LinuxRuntime', 'ErrorReports', 'SignInBrowser',
+    'AppUpdates',
+    'DevTools', 'LinuxRuntime', 'SignInBrowser',
 ]
 sourceSets {
     main {
@@ -41,7 +40,7 @@ dependencies {
 
 def packagedAssets = tasks.register('packagedAssets', Sync) {
     from(new File(androidApp, 'src/main/assets')) {
-        include 'web/**', 'rooms/**', 'pro-consult-mcp.py'
+        include 'web/**', 'rooms/**'
         exclude '**/__pycache__/**'
         into 'assets'
     }

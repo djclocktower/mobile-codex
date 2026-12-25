@@ -24,34 +24,16 @@ public class ProviderSettingsTest {
         settings=new ProviderSettings(context);
     }
     @After public void cleanup(){context.getSharedPreferences("provider-defaults-v1",0).edit().clear().commit();}
-    @Test public void defaultsAreIndependentAndAliasesCannotCollide()throws Exception{
-        settings.saveDefault(obj("provider","codex","name","GPT","alias","gptchat","model","m1","effort","high","fastMode",true));
-        settings.saveDefault(obj("provider","claude","name","Claude","alias","reviewer","model","m2","effort","low","fastMode",true));
+    @Test public void choicesAreKeptPerAgentNextToWhatAnOlderVersionStored()throws Exception{
+        context.getSharedPreferences("provider-defaults-v1",0).edit().putBoolean("widgets",false).putString("local","{\"profiles\":[]}")
+            .putString("defaults","{\"local\":{\"model\":\"k\"},\"claude\":{\"name\":\"Claude\",\"alias\":\"reviewer\",\"model\":\"old\",\"effort\":\"low\",\"fastMode\":false}}").commit();
+        assertEquals("old",settings.preference("claude").getString("model"));
+        settings.saveDefault("codex","m1","high",true);settings.saveDefault("claude","m2","low",true);
         ProviderSettings restored=new ProviderSettings(context);
-        assertEquals("m1",restored.preference("codex").getString("model"));
-        assertTrue(restored.preference("codex").getBoolean("fastMode"));
-        assertFalse(restored.preference("claude").getBoolean("fastMode"));
-        assertThrows(IOException.class,()->settings.saveDefault(obj("provider","agy","alias","reviewer")));
-        assertThrows(IOException.class,()->settings.saveDefault(obj("provider","agy","alias","codex")));
-        assertEquals("m2",restored.preference("claude").getString("model"));
-    }
-    @Test public void localProfilesRetainStableKeysAndNeverSilentlyReplaceRemovedDefaults()throws Exception{
-        JSONArray rows=settings.addLocal(obj("baseUrl","http://127.0.0.1:11434/","model","model-a","label","A"));
-        String key=rows.getJSONObject(0).getString("key");
-        assertEquals("http://127.0.0.1:11434/v1",settings.profile(key).getString("baseUrl"));
-        assertThrows(IOException.class,()->settings.addLocal(obj("baseUrl","http://127.0.0.1:11434/v1","model","model-a")));
-        settings.addLocal(obj("baseUrl","http://localhost:8000/v1","model","model-b"));
-        settings.saveDefault(obj("provider","local","model",key));
-        settings.removeLocal(key);
-        assertEquals(key,settings.preference("local").getString("model"));
-        assertThrows(IOException.class,()->settings.profile(key));
-        assertEquals(1,settings.localProfiles().length());
-    }
-    @Test public void rejectsNonLoopbackCredentialsAndPathRedirection()throws Exception{
-        for(String bad:new String[]{"https://example.org/v1","http://localhost.evil.org/v1","http://u:p@localhost:8000/v1","http://localhost:8000/admin","http://localhost:8000/v1?q=x","http://localhost:8000/v1#x","file:///tmp/file"})
-            assertThrows(bad,IOException.class,()->ProviderSettings.localBase(bad));
-        assertEquals("http://localhost:8000/v1",ProviderSettings.localBase("http://localhost:8000"));
-        assertEquals("http://[::1]:8000/v1",ProviderSettings.localBase("http://[::1]:8000/v1/"));
+        assertEquals("m1",restored.preference("codex").getString("model"));assertTrue(restored.preference("codex").getBoolean("fastMode"));
+        assertEquals("m2",restored.preference("claude").getString("model"));assertFalse(restored.preference("claude").getBoolean("fastMode"));
+        assertTrue(context.getSharedPreferences("provider-defaults-v1",0).getString("defaults","").contains("\"local\""));
+        assertThrows(IOException.class,()->settings.saveDefault("agy","bad\nmodel","",false));assertEquals("",settings.preference("agy").getString("model"));
     }
     @Test public void cliInstructionsUseFixedFilesAndCompareBeforeSave()throws Exception{
         ProviderInstructions instructions=new ProviderInstructions(context);
@@ -69,10 +51,5 @@ public class ProviderSettingsTest {
             Files.delete(path);Files.createSymbolicLink(path,outside);
             assertThrows(IOException.class,()->instructions.read("claude"));
         }finally{Files.deleteIfExists(path);Files.deleteIfExists(outside);}
-    }
-    @Test public void widgetPreferenceIsPersisted(){
-        assertTrue(settings.widgets());
-        try{settings.setWidgets(false);}catch(IOException e){throw new AssertionError(e);}
-        assertFalse(new ProviderSettings(context).widgets());
     }
 }
