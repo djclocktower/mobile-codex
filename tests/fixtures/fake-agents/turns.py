@@ -248,23 +248,24 @@ def claude(arguments, home):
 
 class Gemini:
     def __init__(self, tools):
-        self.tools = tools
+        self.tools, self.count = tools, 0
 
-    @staticmethod
-    def step(**fields):
+    def step(self, **fields):
         send({'event': 'step_update', 'step_update': fields})
 
     def text(self, piece):
-        self.step(step_type='agent_response', text_delta=piece)
+        self.step(step_index=self.count, state='ACTIVE', step_type='agent_response', text_delta=piece)
 
     def thought(self, piece):
-        self.step(step_type='thinking', text_delta=piece)
+        """The real CLI keeps its thoughts to itself."""
 
     def web(self, query):
-        call = {'step_type': 'tool', 'step_id': secrets.token_hex(4), 'tool_name': 'search_web', 'arguments': {'query': query}}
-        self.step(**call, status='running')
+        self.count += 2
+        call = {'step_index': self.count - 1, 'step_type': 'tool', 'tool_name': 'search_web'}
+        about = {'name': 'search_web', 'parameters': {'query': query}}
+        self.step(**call, state='ACTIVE', tool_info=about)
         time.sleep(0.2)
-        self.step(**call, status='completed', output='One result for ' + query)
+        self.step(**call, state='DONE', tool_info={**about, 'output': 'One result for ' + query})
 
 
 def gemini(arguments, home):

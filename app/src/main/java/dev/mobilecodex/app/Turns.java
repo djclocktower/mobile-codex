@@ -228,7 +228,11 @@ final class Turns {
         if (open.contains(remote)) return true;
         boolean teamTools = team || engine.members(chat).size() > 1;
         JSONObject params = engine.threadStartParams(model);
-        if (teamTools) for (JSONArray more = ToolCatalog.team(); more.length() > 0;) params.getJSONArray("dynamicTools").put(more.remove(0));
+        if (teamTools) {
+            for (JSONArray more = ToolCatalog.team(); more.length() > 0;) params.getJSONArray("dynamicTools").put(more.remove(0));
+            // Helpers that Codex starts by itself would work past the team, and nobody could keep them out of a teammate's files.
+            put(params, "config", obj("features.multi_agent", false, "features.multi_agent_v2", false, "agents.enabled", false));
+        }
         put(params, "sandbox", limits.opt("sandbox")); put(params, "approvalPolicy", limits.opt("approvalPolicy")); put(params, "approvalsReviewer", "user");
         if (!remote.isEmpty()) try {
             JSONObject resumed = copy(params); resumed.remove("dynamicTools"); resumed.remove("model");

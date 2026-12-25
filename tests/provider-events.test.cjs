@@ -29,10 +29,24 @@ test('results tell success from failure and keep their text',()=>{
  assert.deepEqual(result({content:[{type:'text',text:'1 failing'}],is_error:true}),{kind:'step',update:true,step:{id:'t1',output:'1 failing',state:'failed'}});
  assert.equal(result({content:'fine'},'plain text result').step.state,'done');
 });
-test('Gemini steps are mapped when it says which tool ran',()=>{
- assert.deepEqual(agy({step_type:'tool',step_id:4,tool_name:'search_web',arguments:{query:'weather'},status:'running'}).at(-1),{kind:'step',step:{id:'agy-4',kind:'web',title:'weather',state:'running'}});
- assert.deepEqual(agy({step_type:'tool',step_id:4,tool_name:'search_web',arguments:{query:'weather'},status:'completed',output:'Sunny'}).at(-1).step,{id:'agy-4',kind:'web',title:'weather',state:'done',output:'Sunny'});
- assert.equal(agy({step_type:'tool',step_id:5,tool_name:'run_command',arguments:{CommandLine:'ls'},status:'failed'}).at(-1).step.state,'failed');
- for(const s of [{step_type:'tool'},{step_type:'tool',step_id:6,tool_name:'mobile_exec',arguments:{command:'ls'}}])assert.deepEqual(agy(s),[{kind:'status',status:'working'}]);
- assert.deepEqual(agy({step_type:'thinking',text_delta:'Hmm'}),[{kind:'thinking',text:'Hmm'}]);
+const tool=(name,parameters,state='ACTIVE',more={})=>agy({step_index:4,state,step_type:'tool',tool_name:name,tool_info:{name,parameters,...more}}).at(-1).step;
+test('Gemini steps are mapped as the CLI reports them',()=>{
+ assert.deepEqual(tool('search_web',{query:'weather'}),{id:'agy-4',kind:'web',title:'weather',state:'running'});
+ assert.deepEqual(tool('search_web',{query:'weather'},'DONE',{output:'Sunny'}),{id:'agy-4',kind:'web',title:'weather',state:'done',output:'Sunny'});
+ assert.deepEqual(tool('run_command',{CommandLine:'npm test'},'ERROR',{error:{type:'TOOL_ERROR',message:'exit status 1'}}),{id:'agy-4',kind:'command',title:'npm test',state:'failed',output:'exit status 1'});
+ for(const [name,input,kind,title] of [
+  ['view_file',{AbsolutePath:'/w/a.js'},'read','/w/a.js'],['list_dir',{DirectoryPath:'/w'},'list','/w'],['grep_search',{Query:'TODO',SearchPath:'/w'},'search','TODO'],
+  ['find_by_name',{Pattern:'*.ts',SearchDirectory:'/w'},'search','*.ts'],['read_url_content',{Url:'https://example.com'},'web','https://example.com'],
+  ['write_to_file',{TargetFile:'/w/n.txt'},'edit','/w/n.txt'],['replace_file_content',{TargetFile:'/w/n.txt'},'edit','/w/n.txt'],['edit_file',{Path:'/w/n.txt'},'edit','/w/n.txt'],
+  ['call_mcp_tool',{ServerName:'github',ToolName:'create_issue'},'tool','Create issue (github)'],['generate_image',{Prompt:'a cat'},'tool','Generate image'],
+ ]){const step=tool(name,input);assert.deepEqual([step.kind,step.title,step.diff||''],[kind,title,''],name);}
+});
+test('an unknown Gemini tool is still shown, also before its details are known',()=>{
+ assert.deepEqual(agy({step_index:7,state:'ACTIVE',step_type:'tool',tool_name:'run_command'}).at(-1).step,{id:'agy-7',kind:'command',title:'Run command',state:'running'});
+ assert.deepEqual([tool('future_tool',{a:1}).kind,tool('future_tool',{a:1}).title],['tool','Future tool']);
+});
+test('Gemini steps that are the app\'s own or no tools at all are left out',()=>{
+ for(const [name,parameters] of [['mcp_mobile_mobile_exec',{command:'ls'}],['call_mcp_tool',{ServerName:'mobile',ToolName:'mobile_exec'}],['mobile_exec',{}],['',{}]])
+  assert.deepEqual(agy({step_index:6,state:'ACTIVE',step_type:'tool',tool_info:{name,parameters}}),[{kind:'status',status:'working'}]);
+ for(const step_type of ['user_input','system_message','finish','unknown'])assert.deepEqual(agy({step_index:1,state:'DONE',step_type}),[]);
 });

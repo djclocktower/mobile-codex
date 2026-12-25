@@ -7,7 +7,7 @@ const {launch,sleep}=require('../tests/fixtures/fake-agents/start.cjs');
 const root=fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),'team-')),data=path.join(root,'data'),project=path.join(root,'My project'),flags=path.join(root,'flags'),env={HOME:root};
 const file=name=>path.join(project,name),read=name=>fs.readFileSync(file(name),'utf8'),flag=name=>path.join(flags,name);
 const last=state=>state.thread.messages.at(-1),said=message=>message.text.trim(),run=state=>state.thread?.runs.at(-1),steps=message=>(message.parts||[]).filter(part=>part.type==='step');
-const task=(state,title)=>run(state).tasks.find(t=>t.title===title),of=(state,title,phase='task')=>state.thread.messages.filter(m=>m.taskId===task(state,title).id&&m.phase===phase);
+const task=(state,title)=>run(state)?.tasks.find(t=>t.title===title),of=(state,title,phase='task')=>state.thread.messages.filter(m=>m.taskId===task(state,title).id&&m.phase===phase);
 let app;
 after(async()=>{await app?.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:200});});
 
@@ -81,7 +81,8 @@ test('one member waits for the user while the others go on',async()=>{
 test('what commands change counts too: it is checked, and the owner of a file hears about it',async()=>{
   await fresh();
   await send(['Commands',plan(['Style','claude',['style.css']],['Tools','codex']),'## task Style','write style.css mine',up('styled'),until('format'),'read style.css','say Styled.',
-    '## task Tools',until('styled'),"run printf 'made\\n' > made.txt; printf 'theirs\\n' > style.css",'wait 1',up('format'),'say Formatted.'].join('\n'));
+    '## task Tools',until('styled'),"run printf 'made\\n' > made.txt; printf 'theirs\\n' > style.css",until('format'),'say Formatted.'].join('\n'));
+  await app.until('the change is noticed',x=>task(x,'Tools')?.files.includes('made.txt'));fs.writeFileSync(flag('format'),'');
   const s=await over();
   assert.ok(task(s,'Tools').files.includes('made.txt'));assert.equal(task(s,'Tools').verdict,'approved');
   assert.match(JSON.stringify(of(s,'Style')[0].parts),/A command from Codex changed style\.css while you are working on it/);

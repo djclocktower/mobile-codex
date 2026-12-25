@@ -39,8 +39,10 @@ for(const agent of ['claude','gemini','codex'])test(agent+' streams, asks, edits
   const s=await done();assert.equal(s.approvals.length,0,'edits are allowed in this chat now');
   const message=last(s);
   assert.equal(message.status,'complete',message.error);assert.equal(message.agent,agent);
-  assert.deepEqual(message.parts.filter(p=>p.type!=='text').map(p=>[p.type,p.kind,p.title,p.state]),[['thinking',undefined,undefined,undefined],['step','command',"printf 'one\\n'; sleep 0.4; printf 'two\\n'",'done'],['step','create',name,'done'],['step','edit','src/app.js','done'],['step','web','map libraries','done']]);
-  assert.equal(message.parts[0].text,'Let me look at this');assert.equal(steps(message)[0].output,'one\ntwo\n');assert.equal(steps(message)[0].exitCode,0);
+  const thought=message.parts.find(p=>p.type==='thinking');
+  assert.equal(thought?.text,agent==='gemini'?undefined:'Let me look at this','Gemini does not say what it thinks');
+  assert.deepEqual(steps(message).map(p=>[p.type,p.kind,p.title,p.state]),[['step','command',"printf 'one\\n'; sleep 0.4; printf 'two\\n'",'done'],['step','create',name,'done'],['step','edit','src/app.js','done'],['step','web','map libraries','done']]);
+  assert.equal(steps(message)[0].output,'one\ntwo\n');assert.equal(steps(message)[0].exitCode,0);
   assert.match(steps(message)[2].diff,new RegExp(`-let \\w+ = 1\\n\\+let ${agent} = 1`));assert.equal(steps(message)[2].additions,1);assert.equal(steps(message)[2].deletions,1);
   assert.deepEqual(message.parts.filter(p=>p.type==='text').map(p=>p.text.trim()),['First I run something','All done']);
   // What the screen builds from events alone is what the snapshot says.
@@ -107,7 +109,7 @@ test('the next agent knows what happened, also after a limit',async()=>{
   assert.equal(last(s).status,'error');assert.match(last(s).error,/^Claude has reached its limit\. It resets at \d\d:\d\d\./);assert.ok(!app.events.some(e=>e.name==='error'));
   await send('prompt',{to:['gemini']});s=await done();assert.equal(last(s).agent,'gemini');assert.deepEqual(s.thread.messages.at(-2).to,['gemini']);assert.match(last(s).text,/write bee\.txt buzz[^]*failed before finishing[^]*changed: bee\.txt/);
   await send('prompt',{to:['codex']});s=await done();assert.match(last(s).text,/bee\.txt/);
-  await send('Look at @"my notes.md" and @src/app.js');s=await app.until('all three answered',x=>!x.thread.working&&x.thread.messages.length===10);
+  await send('Look at @"my notes.md" and @src/app.js',{to:['claude','gemini','codex']});s=await app.until('all three answered',x=>!x.thread.working&&x.thread.messages.length===10);
   assert.deepEqual(s.thread.messages.slice(-3).map(m=>[m.agent,m.status]),[['claude','complete'],['gemini','complete'],['codex','complete']]);
   await app.call('chat.setup',{members:['codex','claude'],lead:'codex'});s=await app.state();assert.deepEqual([s.thread.members,s.thread.lead],[['codex','claude'],'codex']);
 });

@@ -8,24 +8,25 @@ const words=name=>{const text=String(name||'').replace(/([a-z])([A-Z])/g,'$1 $2'
 const first=(input,...names)=>{for(const name of names)if(typeof input?.[name]==='string'&&input[name])return input[name];return '';};
 const block=(sign,text)=>text?text.replace(/\n$/,'').split('\n').map(line=>sign+line+'\n').join(''):'';
 const count=text=>text?text.replace(/\n$/,'').split('\n').length:0;
-const hunk=(path,before,after)=>`--- a/${path}\n+++ b/${path}\n@@ -1,${count(before)} +1,${count(after)} @@\n${block('-',before)}${block('+',after)}`;
-const created=(path,text)=>`--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${count(text)} @@\n${block('+',text)}`;
+const hunk=(path,before,after)=>(before||after)&&`--- a/${path}\n+++ b/${path}\n@@ -1,${count(before)} +1,${count(after)} @@\n${block('-',before)}${block('+',after)}`;
+const created=(path,text)=>text&&`--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${count(text)} @@\n${block('+',text)}`;
 function step(name,input={}) {
-  const mcp=/^mcp__(.+?)__(.+)$/.exec(name);
-  if(mcp)return ownServers.includes(mcp[1])?null:{kind:'tool',title:words(mcp[2])+' ('+mcp[1]+')'};
+  // Gemini calls a connected tool by its full name, or through one tool that takes the name.
+  const mcp=name==='call_mcp_tool'?[name,first(input,'ServerName'),first(input,'ToolName')]:/^mcp__(.+?)__(.+)$/.exec(name)||/^mcp_(mobile|attachments)_(.+)$/.exec(name);
+  if(mcp?.[2])return ownServers.includes(mcp[1])?null:{kind:'tool',title:words(mcp[2])+' ('+mcp[1]+')'};
   if(/^mobile_|^read_attached_images$/.test(name))return null;
-  const path=first(input,'file_path','notebook_path','path','target_file','AbsolutePath','TargetFile');
+  const path=first(input,'file_path','notebook_path','path','AbsolutePath','TargetFile','Path','NotebookPath');
   switch(String(name).toLowerCase()) {
-    case 'bash': case 'run_command': case 'shell': return {kind:'command',title:first(input,'command','CommandLine')};
+    case 'bash': case 'run_command': return {kind:'command',title:first(input,'command','CommandLine')};
     case 'read': case 'read_file': case 'view_file': return {kind:'read',title:path,path};
-    case 'edit': case 'replace': case 'replace_file_content': return {kind:'edit',title:path,path,diff:hunk(path,first(input,'old_string'),first(input,'new_string'))};
+    case 'edit': case 'edit_file': case 'replace_file_content': case 'multi_replace_file_content': return {kind:'edit',title:path,path,diff:hunk(path,first(input,'old_string'),first(input,'new_string'))};
     case 'multiedit': return {kind:'edit',title:path,path,diff:(input.edits||[]).map((e,i)=>hunk(path,e.old_string,e.new_string).split('\n').slice(i?2:0).join('\n')).join('')};
-    case 'notebookedit': return {kind:'edit',title:path,path};
-    case 'write': case 'write_file': case 'write_to_file': return {kind:'edit',title:path,path,diff:created(path,first(input,'content','CodeContent'))};
-    case 'grep': case 'glob': case 'grep_search': case 'find_by_name': case 'search_file_content': return {kind:'search',title:first(input,'pattern','query','Query','Pattern')};
-    case 'ls': case 'list_directory': case 'list_dir': return {kind:'list',title:path||first(input,'dir_path','DirectoryPath'),path};
-    case 'webfetch': case 'web_fetch': case 'read_url_content': return {kind:'web',title:first(input,'url','Url','prompt')};
-    case 'websearch': case 'web_search': case 'search_web': case 'google_web_search': return {kind:'web',title:first(input,'query','Query')||'Search the web'};
+    case 'notebookedit': case 'notebook_edit': return {kind:'edit',title:path,path};
+    case 'write': case 'write_file': case 'write_to_file': return {kind:'edit',title:path,path,diff:created(path,first(input,'content'))};
+    case 'grep': case 'glob': case 'grep_search': case 'code_search': case 'find_by_name': return {kind:'search',title:first(input,'pattern','Query','Pattern')};
+    case 'ls': case 'list_dir': return {kind:'list',title:path||first(input,'DirectoryPath'),path};
+    case 'webfetch': case 'read_url_content': return {kind:'web',title:first(input,'url','Url','prompt')};
+    case 'websearch': case 'web_search': case 'search_web': return {kind:'web',title:first(input,'query')||'Search the web'};
     case 'todowrite': case 'toolsearch': return null;
     default: return {kind:'tool',title:first(input,'description')||words(name)};
   }
@@ -58,12 +59,12 @@ function normalize(provider, e) {
   } else if(provider==='agy') {
     const s=e.step_update;
     if(e.event==='step_update'&&s?.step_type==='agent_response'&&s.text_delta)out.push({kind:'delta',text:s.text_delta});
-    if(e.event==='step_update'&&['thinking','thought','agent_thinking'].includes(s?.step_type)&&s.text_delta)out.push({kind:'thinking',text:s.text_delta});
+    // The CLI (1.6.4) gives each step its number in the conversation, and the details of a tool once it knows them.
     if(e.event==='step_update'&&s?.step_type==='tool') {
       out.push({kind:'status',status:'working'});
-      const id=s.step_id??s.tool_call_id??s.id??s.step_index,name=s.tool_name||s.name,found=id!=null&&name&&step(name,s.arguments||s.args||s.input||s.parameters);
-      const state=/fail|error/i.test(s.status||'')||s.error?'failed':/done|complete|success/i.test(s.status||'')||s.output!=null||s.result!=null?'done':'running';
-      if(found)out.push({kind:'step',step:{id:'agy-'+id,...found,state,...(state==='running'?{}:{output:plain(s.output??s.result??s.error)})}});
+      const {name=s.tool_name,parameters,output,error}=s.tool_info||{},found=s.step_index!=null&&name&&step(name.replace(/^default_api:/,''),parameters||{});
+      const state=error||s.state==='ERROR'?'failed':s.state==='DONE'?'done':'running';
+      if(found)out.push({kind:'step',step:{id:'agy-'+s.step_index,...found,title:found.title||words(name),state,...(state==='running'?{}:{output:output||error?.message||''})}});
     }
     if(e.event==='result')out.push(e.result?.status==='SUCCESS'?{kind:'final',text:e.result.response||'',sessionId:e.result.conversation_id}:{kind:'error',message:e.result?.error||e.result?.status||'Antigravity response error'});
   }
