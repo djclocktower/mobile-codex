@@ -142,7 +142,7 @@ export function MenuItem({icon, mark, hint, checked, danger, children, ...rest})
 export const MenuLabel = ({children}) => html`<div class="menu-label">${children}</div>`;
 export const MenuSep = () => html`<div class="menu-sep" role="separator"/>`;
 
-/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed. */
+/* `await ask({...})` instead of window.confirm / window.prompt. Resolves to null when dismissed, to 'other' for the second choice. */
 let openAsk = null;
 export const ask = options => new Promise(resolve => openAsk ? openAsk({...options, resolve}) : resolve(null));
 export function AskHost() {
@@ -151,7 +151,7 @@ export function AskHost() {
   if (!request) return null;
   const done = result => { setRequest(null); request.resolve(result); };
   const input = request.input != null, ok = !input || value.trim();
-  return html`<${Dialog} title=${request.title} width="24rem" onClose=${() => done(null)} foot=${html`<${Button} kind="ghost" onClick=${() => done(null)}>Cancel<//>
+  return html`<${Dialog} title=${request.title} width="24rem" onClose=${() => done(null)} foot=${html`<${Button} kind="ghost" onClick=${() => done(request.other ? 'other' : null)}>${request.other || 'Cancel'}<//>
       <${Button} kind=${request.danger ? 'danger' : 'primary'} disabled=${!ok} onClick=${() => done(input ? value.trim() : true)} data-autofocus=${!input}>${request.confirm || 'OK'}<//>`}>
     ${request.message && html`<p class="muted">${request.message}</p>`}
     ${input && html`<input class="input" autofocus value=${value} placeholder=${request.input} aria-label=${request.input || request.title} onInput=${e => setValue(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && ok) { e.preventDefault(); done(value.trim()); } }}/>`}<//>`;

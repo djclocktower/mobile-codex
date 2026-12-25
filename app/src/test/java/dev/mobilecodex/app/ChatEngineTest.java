@@ -28,7 +28,7 @@ public class ChatEngineTest {
     @Before public void setUp() throws Exception {
         new File(context.getFilesDir(), "sessions.json").delete();
         context.getSharedPreferences("projects", 0).edit().clear().commit(); context.getSharedPreferences("chat", 0).edit().clear().commit();
-        context.getSharedPreferences("settings", 0).edit().clear().commit();
+        context.getSharedPreferences("settings", 0).edit().clear().commit(); context.getSharedPreferences("commitScripts", 0).edit().clear().commit();
         project = new File(context.getFilesDir(), "workspace");
         delete(project); project.mkdirs(); delete(new File(context.getFilesDir(), "checkpoints"));
         start();
@@ -282,6 +282,20 @@ public class ChatEngineTest {
         assertEquals("never", last("turn/start").getString("approvalPolicy")); assertEquals("dangerFullAccess", last("turn/start").getJSONObject("sandboxPolicy").getString("type")); assertEquals("the conversation stays open", 1, count("thread/start"));
         notify("turn/completed", "threadId", "remote-1", "turn", obj("id", "turn-1", "status", "interrupted")); assertTrue("the end of a stopped turn does not end the next one", thread().getBoolean("working"));
     }
+    @Test public void lessAccessCountsAtOnceForCodex() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"), "access", "full")); String local = send("a", "threadId", ""); until(() -> count("turn/start") == 1);
+        act("chat.setup", obj("access", "ask")); assertEquals("turn-1", last("turn/interrupt").getString("turnId"));
+        assertFalse(thread().getBoolean("working")); assertEquals("interrupted", message(0).getString("status")); assertEquals("Stopped, because this chat now gives less access.", message(0).getString("error"));
+        send("b"); until(() -> count("turn/start") == 2); assertEquals("untrusted", last("turn/start").getString("approvalPolicy"));
+        // A turn that asks before everything goes on; the answer is no from now on, also to what is still open.
+        List<JSONObject> answers = new CopyOnWriteArrayList<>(); String method = "item/commandExecution/requestApproval";
+        engine.io.submit(() -> engine.turns.codexAsks(local, 1, method, obj("turnId", "turn-2", "itemId", "c1", "command", "make"), answers::add)).get(5, TimeUnit.SECONDS); String open = approval().getString("id");
+        act("chat.setup", obj("access", "read")); assertTrue(thread().getBoolean("working")); assertEquals(1, count("turn/interrupt"));
+        act("approval.respond", obj("id", open, "decision", "always")); assertEquals("decline", answers.get(0).getString("decision"));
+        engine.io.submit(() -> engine.turns.codexAsks(local, 2, method, obj("turnId", "turn-2", "itemId", "c2", "command", "make"), answers::add)).get(5, TimeUnit.SECONDS);
+        assertEquals("decline", answers.get(1).getString("decision")); assertEquals(0, state().getJSONArray("approvals").length()); assertTrue(last("turn/steer").toString().contains("read-only"));
+        act("chat.setup", obj("access", "full")); assertTrue("more access waits for the next message", thread().getBoolean("working"));
+    }
     @Test public void anEditIsShownAllowedOnceAndThenForTheChat() throws Exception {
         act("chat.setup", obj("members", array("claude"))); write("a.txt", "one\n"); send("Edit", "threadId", ""); launched(1);
         String sha = tool("mobile_read", obj("path", "a.txt"), "r").get(5, TimeUnit.SECONDS).getString("sha256");
@@ -324,6 +338,41 @@ public class ChatEngineTest {
         approval(); notify("serverRequest/resolved", "threadId", "remote-1", "requestId", 9); assertEquals(0, state().getJSONArray("approvals").length()); assertEquals(2, answers.size());
     }
 
+    /** Codex asks to change files, as [path, new path of a moved one]. Returns the approval, or null when it was allowed already. */
+    private JSONObject patch(String local, String id, String[]... files) throws Exception {
+        JSONArray changes = new JSONArray(); for (String[] file : files) changes.put(obj("path", file[0], "kind", obj("type", "update", "move_path", file.length > 1 ? file[1] : null), "diff", "@@ -1 +1 @@\n-a\n+b"));
+        item("item/started", obj("type", "fileChange", "id", id, "status", "inProgress", "changes", changes)); List<JSONObject> answers = new CopyOnWriteArrayList<>();
+        engine.io.submit(() -> engine.turns.codexAsks(local, id.hashCode(), "item/fileChange/requestApproval", obj("threadId", "remote-1", "turnId", "turn-1", "itemId", id), answers::add)).get(5, TimeUnit.SECONDS);
+        if (!answers.isEmpty()) { assertEquals("accept", answers.get(0).getString("decision")); return null; }
+        JSONObject asked = approval(); act("approval.respond", obj("id", asked.getString("id"), "decision", "always")); assertEquals("accept", answers.get(0).getString("decision")); return asked;
+    }
+    @Test public void alwaysOnlyCoversOrdinaryFilesOfTheProject() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"))); String local = send("Go", "threadId", ""); until(() -> count("turn/start") == 1);
+        File outside = new File(context.getFilesDir(), "outside"); outside.mkdirs(); new File(project, "src").mkdirs(); Files.createSymbolicLink(new File(project, "docs").toPath(), outside.toPath()); Files.createSymbolicLink(new File(project, "gone").toPath(), new File(outside, "missing").toPath());
+        JSONObject first = patch(local, "p1", new String[]{project + "/src/a.txt"}); assertTrue(first.getBoolean("canAlways")); assertEquals("", first.getString("outside"));
+        assertNull("allowed for the chat", patch(local, "p2", new String[]{project + "/b.txt"}, new String[]{"src/new/c.txt", project + "/src/d.txt"}));
+        String away = outside.getCanonicalPath();
+        String[][][] asked = {{{outside + "/.profile"}, {away + "/.profile"}}, {{project + "/../outside/x"}, {away + "/x"}}, {{project + "/docs/x"}, {away + "/x"}}, {{project + "/gone"}, {away + "/missing"}}, {{project + "/b.txt", outside + "/moved"}, {away + "/moved"}},
+            {{project + "/.git/config"}, {""}}, {{project + "/src/.GIT/hooks/pre-commit"}, {""}}, {{project + "/b.txt", project + "/.git/config"}, {""}}};
+        for (int i = 0; i < asked.length; i++) {
+            JSONObject again = patch(local, "q" + i, asked[i][0]); assertNotNull(String.join(" ", asked[i][0]), again);
+            assertEquals(asked[i][1][0], again.getString("outside")); assertFalse(again.getBoolean("canAlways"));
+        }
+        assertNotNull("one file outside is enough", patch(local, "r1", new String[]{project + "/b.txt"}, new String[]{outside + "/y"}));
+        item("item/started", obj("type", "fileChange", "id", "u1", "status", "inProgress", "changes", array(obj("path", project + "/b.txt", "kind", obj("type", "update"), "diff", ""))));
+        notify("item/fileChange/patchUpdated", "threadId", "remote-1", "turnId", "turn-1", "itemId", "u1", "changes", array(obj("path", outside + "/z", "kind", obj("type", "update"), "diff", "")));
+        engine.io.submit(() -> engine.turns.codexAsks(local, 99, "item/fileChange/requestApproval", obj("threadId", "remote-1", "turnId", "turn-1", "itemId", "u1"), answer -> {})).get(5, TimeUnit.SECONDS);
+        assertEquals("the last version of the patch counts", away + "/z", approval().getString("outside")); act("approval.respond", obj("id", approval().getString("id"), "decision", "deny"));
+        engine.io.submit(() -> engine.turns.codexAsks(local, 100, "item/fileChange/requestApproval", obj("threadId", "remote-1", "turnId", "turn-1", "itemId", "never-announced"), answer -> {})).get(5, TimeUnit.SECONDS);
+        assertFalse("unknown files are asked about", approval().getBoolean("canAlways"));
+    }
+    @Test public void theRepositoryIsNotAnOrdinaryFileForAnyAgent() throws Exception {
+        act("chat.setup", obj("members", array("claude"))); send("Edit", "threadId", ""); launched(1); new File(project, ".git").mkdirs();
+        CompletableFuture<JSONObject> asked = permission("mobile_create", obj("path", "a.txt", "content", "a"), "w1"); act("approval.respond", obj("id", approval().getString("id"), "decision", "always")); asked.get(5, TimeUnit.SECONDS);
+        JSONObject config = obj("path", ".GIT/config", "content", "[core]\nfsmonitor=evil\n"); permission("mobile_create", config, "w2").get(5, TimeUnit.SECONDS);
+        assertTrue(assertThrows(ExecutionException.class, () -> tool("mobile_create", config, "w2").get(5, TimeUnit.SECONDS)).getMessage().contains("Files inside .git")); assertEquals(0, new File(project, ".git").list().length);
+    }
+
     // ---- Files, checkpoints, commands
 
     @Test public void aCommandStreamsAndTheTurnCanBeUndone() throws Exception {
@@ -351,6 +400,18 @@ public class ChatEngineTest {
 
     // ---- Chats and projects
 
+    @Test public void aProjectsScriptsAreAskedAboutOnce() throws Exception {
+        for (String[] command : new String[][]{{"init", "-q"}, {"config", "user.name", "Sam"}, {"config", "user.email", "sam@example.test"}}) {
+            List<String> argv = new ArrayList<>(List.of("git")); argv.addAll(List.of(command)); assertEquals(0, new ProcessBuilder(argv).directory(project).start().waitFor());
+        }
+        write("a.txt", "1"); assertFalse(act("git.status", obj()).getBoolean("askScripts"));
+        write(".git/hooks/pre-commit", "#!/bin/sh\ntouch ran\n"); assertTrue(new File(project, ".git/hooks/pre-commit").setExecutable(true));
+        assertTrue(act("git.status", obj()).getBoolean("askScripts")); assertTrue(refused("git.commit", obj("message", "x")).startsWith("This project has its own scripts"));
+        act("git.commit", obj("message", "x", "scripts", false)); assertFalse(new File(project, "ran").exists());
+        stop(); start(); write("a.txt", "2"); assertFalse("the answer is kept", act("git.status", obj()).getBoolean("askScripts"));
+        act("git.commit", obj("message", "y")); assertFalse(new File(project, "ran").exists());
+        write("a.txt", "3"); act("git.commit", obj("message", "z", "scripts", true)); assertTrue(new File(project, "ran").exists());
+    }
     @Test public void chatsAreRenamedForkedAndDeletedWhileOthersWork() throws Exception {
         act("chat.setup", obj("members", array("claude"))); String id = send("One", "threadId", ""); launched(1); agent("final", "text", "First answer", "sessionId", "n"); String answer = message(0).getString("id");
         send("Two"); launched(2); agent("final", "text", "Later answer", "sessionId", "n");
@@ -364,7 +425,7 @@ public class ChatEngineTest {
     }
     @Test public void aNewProjectHasItsOwnFolderAndItsChatsStayWithIt() throws Exception {
         JSONObject created = act("project.create", obj("name", "My app")); assertTrue(created.getBoolean("available")); File folder = new File(created.getString("path")); assertTrue(folder.isDirectory()); assertFalse(created.getBoolean("git"));
-        assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[]}", act("git.status", obj()).toString());
+        assertEquals("My app", state().getJSONObject("project").getString("name")); assertEquals("{\"git\":false,\"branch\":\"\",\"files\":[],\"askScripts\":false}", act("git.status", obj()).toString());
         act("chat.setup", obj("members", array("claude"), "access", "full")); send("Start", "threadId", ""); launched(1); assertEquals(created.getString("key"), run().getString("projectKey"));
         act("project.open", obj("key", "")); assertTrue(state().isNull("project")); tool("mobile_create", obj("path", "index.html", "content", "<p>hi</p>"), "c").get(5, TimeUnit.SECONDS);
         assertTrue(new File(folder, "index.html").isFile()); assertFalse(new File(project, "index.html").exists()); assertTrue("work in the background does not change what is open", state().isNull("project"));

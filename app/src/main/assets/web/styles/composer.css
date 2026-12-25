@@ -124,6 +124,7 @@
 .ask-body > * { min-width: 0; }
 .ask-body p { overflow-wrap: anywhere; font-size: var(--t-sm); color: var(--text-2); }
 .ask-body .ask-what { color: var(--text); font-size: var(--t-md); font-weight: 500; }
+.ask-body .ask-outside { display: flex; gap: var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--warn-bg); color: var(--text); white-space: pre-wrap; } .ask-outside .icon { flex: none; margin-top: .1875rem; color: var(--warn); }
 .ask-code { max-height: 9.5rem; overflow: auto; padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--sunken); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .ask-code.open { max-height: none; }
 .ask-whole { display: grid; justify-items: start; } .ask-whole > pre { width: 100%; }

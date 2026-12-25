@@ -137,7 +137,8 @@ Approval = {
   id, threadId, agent, taskId,
   kind: 'command'|'edit'|'tool'|'question'|'permission',
   title, detail, command, path, diff, reason,
-  canAlways: bool,                  // offer "Always allow in this chat"
+  outside: '',                      // where an edit really lands, one path per line, when that is not in the project
+  canAlways: bool,                  // offer "Always allow in this chat"; never for edits outside the project or in .git; for a command it means this command in this folder
   questions: [{id, header, question, options: [{label, description}], multiple, secret, other: bool}],
 }
 ```
@@ -157,7 +158,7 @@ Approval = {
 | `agent.set` | `agent, model, effort, fast` | |
 | `chat.new` | `projectKey` | |
 | `chat.open` | `id` | |
-| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. |
+| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. Less access counts at once: what an agent asks for from then on is refused, and Codex, which cannot be held back in the middle of a turn with full access, is stopped. More access counts from the next message. |
 | `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
 | `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
@@ -169,9 +170,9 @@ Approval = {
 | `checkpoint.diff` | `id, path` | `{diff}` |
 | `checkpoint.undo`, `checkpoint.redo` | `id` | Restores the files as they were before / after the turn. |
 | `project.pick`, `project.create`, `project.open`, `project.rename`, `project.remove` | | |
-| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}]}` |
+| `git.status` | | `{git, branch, files: [{path, status, staged, additions, deletions}], askScripts}`. `askScripts`: the project has scripts of its own that a commit would run (hooks, filters, signing), and the user was not asked yet. |
 | `git.diff` | `path` | `{diff}` |
-| `git.commit` | `message` | Commits everything shown in `git.status`. |
+| `git.commit` | `message, scripts?` | Commits everything shown in `git.status`. `scripts` (true: run the project's own scripts, false: leave them out) is the answer to `askScripts` and is remembered for the project. |
 | `files.list`, `files.read`, `files.search`, `files.grep` | `path` / `query` | |
 
 Existing native actions keep their names: `attachments.*`, `voice.*`,
@@ -238,6 +239,17 @@ In a team chat Codex asks before every patch and command (`untrusted`), which th
 app answers itself where the access setting allows it: that is how it can refuse a
 file someone else is working on. Codex's own helper agents are switched off there.
 All of them reach the same `TeamRun`.
+
+## Projects are not trusted
+
+A project may come from anywhere, so opening one starts none of its programs. Each
+Git call the app makes by itself (`ProjectGit`) switches off what the project's own
+settings name: file watchers, filters, diff programs, hooks and fetching. Only a
+commit may run them, after the user said so. The user's own global settings stay.
+
+The app's file tools and the file panel stay inside the project folder: they follow no
+link in it (they can delete one) and change nothing in `.git`. The project folder
+itself may be reached through a link.
 
 ## Checkpoints
 

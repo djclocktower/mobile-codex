@@ -9,6 +9,8 @@ import android.content.res.AssetManager;
 import android.content.res.Resources;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -27,6 +29,10 @@ final class DesktopContext extends Context {
         files = new File(data, "files"); cache = new File(data, "cache"); preferences = new File(data, "preferences");
         for (File directory : new File[]{files, cache, preferences})
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Unable to create " + directory);
+        // Chats, sign-ins and copies of project files are nobody else's business. At every start, for folders of before. On Windows the user's folder already is private.
+        try { Files.setPosixFilePermissions(data.toPath(), PosixFilePermissions.fromString("rwx------")); }
+        catch (UnsupportedOperationException windows) { /* See above. */ }
+        catch (IOException foreign) { System.err.println("Other users of this computer may be able to read " + data + "."); }
         resolver = new ContentResolver(new File(preferences, "folders.txt"));
         info.nativeLibraryDir = new File(files, "native").getAbsolutePath();
     }

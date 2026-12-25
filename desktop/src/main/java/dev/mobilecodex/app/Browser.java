@@ -17,6 +17,25 @@ final class Browser {
             : HostPrograms.MAC ? List.of("open", address) : List.of("xdg-open", address);
         start(command);
     }
+    /** A page that goes on to an address at once. */
+    static String leadTo(String address) {
+        return "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><meta name=\"referrer\" content=\"no-referrer\"><title>Ensemble</title><script>location.replace(\"" + address + "\");</script>";
+    }
+    /** Where the default browser can read a page of ours. One installed as a snap, as on Ubuntu, sees no hidden folders, only its own. */
+    static File readable(File page) {
+        if (HostPrograms.WINDOWS || HostPrograms.MAC) return page;
+        try {
+            Process asked = new ProcessBuilder("xdg-settings", "get", "default-web-browser").redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            asked.getOutputStream().close();
+            if (!asked.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { asked.destroyForcibly(); return page; }
+            return readable(page, new String(asked.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip(), new File(System.getProperty("user.home")));
+        } catch (IOException | InterruptedException unknown) { return page; }
+    }
+    static File readable(File page, String browser, File home) {
+        java.util.regex.Matcher snap = java.util.regex.Pattern.compile("([a-z0-9-]+)_[A-Za-z0-9._-]+\\.desktop").matcher(browser);
+        File own = snap.matches() ? new File(home, "snap/" + snap.group(1) + "/common") : null;
+        return own != null && own.isDirectory() ? new File(own, "ensemble-open.html") : page;
+    }
     /** An app-style window with no tabs or address bar, or null when no Chromium-family browser is installed. */
     static Process window(String address, File profile) {
         File browser = chromium();

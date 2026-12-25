@@ -28,7 +28,7 @@ import org.junit.rules.TemporaryFolder;
 public class DesktopLiveTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private DesktopServer server;
-    private String cookie;
+    private String cookie, token;
     private final String page = "live-page-0001";
     private final List<JSONObject> events = new ArrayList<>();
     private int next;
@@ -56,7 +56,7 @@ public class DesktopLiveTest {
         String id = "live-" + ++next;
         int from = mark();
         HttpURLConnection request = open("POST", "/bridge?page=" + page);
-        request.setRequestProperty("X-Mobile-Codex", "1"); request.setDoOutput(true);
+        request.setRequestProperty("X-Mobile-Codex", token); request.setDoOutput(true);
         request.getOutputStream().write(new JSONObject().put("id", id).put("action", action).put("args", args).toString().getBytes(StandardCharsets.UTF_8));
         assertEquals(204, request.getResponseCode());
         JSONObject response = await(action, from, seconds, e -> e.optString("name").equals("response") && id.equals(e.optJSONObject("data").optString("id"))).getJSONObject("data");
@@ -83,11 +83,11 @@ public class DesktopLiveTest {
         server.start();
         try {
             HttpURLConnection entry = open("GET", server.entry().substring(server.origin().length()));
-            entry.setInstanceFollowRedirects(false);
-            assertEquals(302, entry.getResponseCode());
+            assertEquals(200, entry.getResponseCode());
             String issued = entry.getHeaderField("Set-Cookie");
             cookie = issued.substring(0, issued.indexOf(';'));
-            HttpURLConnection stream = open("GET", "/events?page=" + page);
+            token = new String(entry.getInputStream().readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?s).*'ensemble-page', '([0-9a-f]+)'.*", "$1");
+            HttpURLConnection stream = open("GET", "/events?page=" + page + "&token=" + token);
             Thread reader = new Thread(() -> {
                 try (BufferedReader lines = new BufferedReader(new InputStreamReader(stream.getInputStream(), StandardCharsets.UTF_8))) {
                     for (String line; (line = lines.readLine()) != null;) if (line.startsWith("data: ")) { JSONObject event = new JSONObject(line.substring(6)); synchronized (events) { events.add(event); } }

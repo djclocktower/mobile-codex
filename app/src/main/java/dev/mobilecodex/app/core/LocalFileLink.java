@@ -20,7 +20,7 @@ public final class LocalFileLink {
             else if(path.startsWith(base+File.separator))path=path.substring(base.length()+1);
             else throw new IOException(t("Only relative paths inside the selected folder are allowed."));
         } else if(path.startsWith("./")) path=path.substring(2);
-        for(String part:WorkspacePath.segments(path))if(part.equalsIgnoreCase(".git"))
+        for(String part:WorkspacePath.segments(path))if(WorkspacePath.git(part))
             throw new IOException(t("Git internal files cannot be opened directly."));
         if(root!=null)checkDirect(root,path);
         return path;
@@ -31,6 +31,7 @@ public final class LocalFileLink {
             current=current.resolve(part);
             if(Files.isSymbolicLink(current))throw new IOException(t("Symbolic links cannot be opened in the file viewer."));
         }
-        if(!current.normalize().startsWith(base))throw new IOException(t("Only relative paths inside the selected folder are allowed."));
+        // A Windows junction is no symbolic link but leads away just the same.
+        if(!current.normalize().startsWith(base)||Files.exists(current)&&!current.toRealPath().startsWith(base.toRealPath()))throw new IOException(t("Only relative paths inside the selected folder are allowed."));
     }
 }

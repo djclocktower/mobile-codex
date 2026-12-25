@@ -3,7 +3,7 @@
 // Needs `./gradlew -p desktop fatJar` first.
 const {spawn}=require('node:child_process');
 const assert=require('node:assert/strict');
-const fs=require('node:fs'),net=require('node:net'),os=require('node:os'),path=require('node:path');
+const fs=require('node:fs'),net=require('node:net'),os=require('node:os'),path=require('node:path'),{signIn}=require('../tests/fixtures/fake-agents/start.cjs');
 const jar=path.join(__dirname,'../desktop/build/libs/ensemble-desktop.jar'),fake=path.join(__dirname,'../tests/fixtures/fake-agents/agent.py');
 const root=fs.mkdtempSync(path.join(process.env.TMPDIR||os.tmpdir(),'sign-in-')),tools=path.join(root,'tools'),log=path.join(root,'browser.log');
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -25,13 +25,13 @@ async function launch(data,extra={}) {
     env:{...env,PATH:tools+path.delimiter+env.PATH,ENSEMBLE_CLI:path.join(tools,'codex'),FAKE_BROWSER_LOG:log,...extra}});
   running.add(child);child.once('exit',()=>running.delete(child));
   const entry=await new Promise((resolve,reject)=>{let text='';child.stdout.on('data',part=>{text+=part;const found=/Open: (\S+)/.exec(text);if(found)resolve(new URL(found[1]));});child.once('exit',code=>reject(new Error('The app ended: '+code+' '+text)));});
-  const cookie=(await fetch(entry,{redirect:'manual'})).headers.get('set-cookie').split(';')[0],page='sign-in-page-0001';
-  const events=[],stream=await fetch(new URL('/events?page='+page,entry),{headers:{cookie}});
+  const {cookie,token}=await signIn(entry),page='sign-in-page-0001';
+  const events=[],stream=await fetch(new URL('/events?page='+page+'&token='+token,entry),{headers:{cookie}});
   (async()=>{let text='';for await(const part of stream.body){text+=Buffer.from(part).toString();const rows=text.split('\n');text=rows.pop();for(const row of rows)if(row.startsWith('data: '))events.push(JSON.parse(row.slice(6)));}})().catch(()=>{});
   let sequence=0;
   const call=async(action,args={})=>{
     const id='call-'+(++sequence);
-    assert.equal((await fetch(new URL('/bridge?page='+page,entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':'1','Content-Type':'application/json'},body:JSON.stringify({id,action,args})})).status,204);
+    assert.equal((await fetch(new URL('/bridge?page='+page,entry),{method:'POST',headers:{cookie,'X-Mobile-Codex':token,'Content-Type':'application/json'},body:JSON.stringify({id,action,args})})).status,204);
     for(let i=0;i<1200;i++){const found=events.find(e=>e.name==='response'&&e.data.id===id);if(found){if(found.data.error)throw new Error(found.data.error);return found.data.result;}await sleep(25);}
     throw new Error(action+' was not answered');
   };

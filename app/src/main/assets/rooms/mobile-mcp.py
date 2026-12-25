@@ -11,7 +11,8 @@ def relay(config, payload):
         'http://127.0.0.1:%d/' % int(config['port']), json.dumps(payload).encode(),
         {'Authorization': 'Bearer ' + config['token'], 'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(request, timeout=86400) as response:
+        # The app is on this device: a proxy set for the user's programs must not get to see this.
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=86400) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise RuntimeError(json.load(error).get('error', 'Tool access denied')) from None

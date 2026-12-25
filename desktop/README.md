@@ -57,10 +57,14 @@ The app opens in its own window. Closing the window ends the app a few seconds
 later, once no task is running. Starting it again while it runs opens another
 window on the same session.
 
+The address signs a browser in, so it is not on the browser's command line, which
+other users of the computer can see. The browser opens a small page in the data
+folder, which only you can read, and that page leads to an address that works once.
+
 | Option | Meaning |
 | --- | --- |
 | `--tab` | Open in a normal browser tab |
-| `--no-window` | Only print the address |
+| `--no-window` | Open nothing, only print the address. Works for a running app too |
 | `--port <n>` | Local port (default 47600, or a free one) |
 | `--data-dir <dir>` | Where settings, sign-in and chats are kept (also `ENSEMBLE_HOME`) |
 

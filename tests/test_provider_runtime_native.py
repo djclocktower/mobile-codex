@@ -5,7 +5,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +72,37 @@ class NativeProviderRuntime(unittest.TestCase):
         server = json.loads((self.work / 'mcp.json').read_text(encoding='utf-8'))['mcpServers']['mobile']
         self.assertEqual(server['command'], sys.executable)
         self.assertEqual(server['args'], [str(self.work.resolve() / 'mobile-mcp.py'), str(self.work.resolve() / 'run.json')])
+
+    def test_a_tool_call_never_goes_through_a_proxy(self):
+        reached = {'app': [], 'proxy': []}
+
+        def server(name):
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    reached[name].append(self.headers['Authorization'])
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"content": "hello"}')
+
+                def log_message(self, *args):
+                    pass
+            made = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=made.serve_forever, daemon=True).start()
+            self.addCleanup(made.server_close)
+            self.addCleanup(made.shutdown)
+            return made.server_port
+
+        config = self.work / 'run.json'
+        config.write_text(json.dumps({'mcp': {'port': server('app'), 'token': 'private'}}))
+        proxy = 'http://127.0.0.1:%d' % server('proxy')
+        env = {k: v for k, v in os.environ.items() if k.lower() != 'no_proxy'}
+        env.update({name: proxy for name in ('http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY')})
+        call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'mobile_read', 'arguments': {'path': 'a.txt'}}}
+        done = subprocess.run([sys.executable, str(self.work / 'mobile-mcp.py'), str(config)], env=env, input=json.dumps(call) + '\n',
+                              capture_output=True, text=True, timeout=60)
+        self.assertIn('hello', done.stdout, done.stderr)
+        self.assertEqual(reached, {'app': ['Bearer private'], 'proxy': []})
 
 
 if __name__ == '__main__':
