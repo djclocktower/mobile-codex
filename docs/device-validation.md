@@ -13,7 +13,6 @@ The user reported that actually running the app, chatting, and reading and creat
 - [ ] Document tool behavior with SD card and cloud document providers
 - [ ] Read, write, create, rename, move and delete, and rejecting stale versions of files modified by another app
 - [ ] Error handling for UTF-8 Korean-text files, binary files, large files and read-only providers
-- [ ] Exporting recovery copies to another location
 - [ ] Plugin list, details, install, enable and remove, connecting additional accounts
 - [ ] Importing a `SKILL.md` + references/assets/scripts folder, enabling the skill and using it in a chat
 - [ ] HTTP MCP OAuth and tool execution / missing stdio executable error

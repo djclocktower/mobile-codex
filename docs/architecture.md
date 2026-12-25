@@ -48,16 +48,16 @@ explain, it does not belong on the main screen.
 | `error` | `{operation, message, threadId}` |
 | `files.changed` | The project's files changed. |
 | `terminal.output`, `terminal.state` | The user's own terminal. |
-| `attachments.picked`, `voice.state`, `updates.changed`, `notification.open`, `viewport` | Native integrations. |
+| `attachments.picked`, `voice.state`, `voice.changed`, `updates.changed`, `notifications.changed`, `notification.open`, `widget.open`, `theme`, `viewport` | Native integrations. |
 
 ### Snapshot
 
-Only the fields the screen uses. Older fields may still be present; the screen
-must not read them.
+What the screen uses. `ready`, `busy`, `status`, `threadId` and `workspace` are only
+for the floating chat and tests.
 
 ```js
 {
-  ready, version, platform: 'android' | 'pc',
+  version, platform: 'android' | 'pc',
   agents: {                         // one entry per agent: claude, codex, gemini
     claude: Agent, codex: Agent, gemini: Agent
   },
@@ -67,7 +67,8 @@ must not read them.
   thread: Thread | null,            // open thread; null = new chat
   draft: {members: [agentId], lead: agentId, access: 'read'|'ask'|'full'},   // used for a new chat
   approvals: [Approval],            // every thread, oldest first
-  terminal: {...}, permissions: {allFilesAccess: bool},
+  permissions: {allFilesAccess: bool}, phone: {connected, enabled, …},
+  recovery: {copy, chats},          // only when the list of chats is damaged, see session-recovery.md
 }
 ```
 
@@ -146,6 +147,7 @@ Approval = {
 | Action | Args | Effect |
 | --- | --- | --- |
 | `state` | | Returns the snapshot. |
+| `sessions.recover` | `copy` | Brings back the last good copy of the chats that `recovery` offered. |
 | `connect.start` | `agent, add` | Installs what is missing, signs in, checks. Progress arrives in `agents[agent]`. Does nothing when already connected, unless `add: true` (Codex): then it signs in another account, and cancel keeps the current one. |
 | `connect.open` | `agent, manual` | Opens the sign-in page again. `manual: true` = "the browser did not come back": sets `needsCode`. |
 | `connect.code` | `agent, code` | Only when `needsCode`. Accepts a code or a whole callback URL. |

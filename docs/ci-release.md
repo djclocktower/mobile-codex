@@ -37,7 +37,7 @@ original certificate. Preparation checks manifest flags, exact package/ARM64/min
 checked-out version, published versionCode, signer, size and SHA-256. Publication
 rechecks the exact output APK against that manifest. Neither signing nor update
 preparation has a default debug APK path. Test APK creation does not establish
-device, upgrade, runtime or Live smoke success.
+device, upgrade or runtime smoke success.
 
 A push that only fixes Android test sources can reuse a completed main-branch
 UI/source checks job. The gate compares the Git blob identities of all checked
