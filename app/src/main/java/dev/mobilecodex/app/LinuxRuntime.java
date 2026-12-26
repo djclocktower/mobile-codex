@@ -55,6 +55,9 @@ public final class LinuxRuntime implements AutoCloseable {
         }
         if (installed()) state = "ready";
         try { persistWrapperState(); } catch (IOException e) { state = "error"; error = safeError(e); }
+        // Versions before 0.6.0-beta.8 kept downloaded copies of Codex here. Codex comes with the app.
+        Path copies = new File(this.context.getFilesDir(), "codex-linux-releases").toPath();
+        if (Files.exists(copies)) worker.execute(() -> { try { deleteTree(copies); } catch (IOException later) { /* The next start tries again. */ } });
     }
 
     public synchronized JSONObject status() {

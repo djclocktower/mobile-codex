@@ -88,9 +88,6 @@ public final class Engine {
     private final ProviderInstructions providerInstructions;
     private final DevTools devTools;
     private final LinuxRuntime linux;
-    private final LinuxCodexRuntime linuxCodex;
-    private File processRelease;
-    private Set<File> mountedProjects = Collections.emptySet();
     private AgentBridge agentBridge;
     final Connections connections;
     final GitHub github;
@@ -119,8 +116,6 @@ public final class Engine {
         connections = new Connections(new ConnectionsHost(), new ProviderSettings(context));
         devTools = new DevTools(context);
         linux = new LinuxRuntime(context, devTools, this::linuxChanged);
-        linuxCodex = new LinuxCodexRuntime(context.getFilesDir(), new File(context.getApplicationInfo().nativeLibraryDir == null ? "/missing-native" : context.getApplicationInfo().nativeLibraryDir),
-            () -> linux.status().optBoolean("enabled"));
         rewind = new Rewind(this, new Checkpoints(new File(context.getFilesDir(), "checkpoints"), this::gitCommand));
         github = new GitHub(this, new ProjectGit(this::gitCommand));
         chats = new Chats(this, github);
@@ -162,7 +157,7 @@ public final class Engine {
     public void attach(Ui ui) {
         this.ui = ui;
         io.execute(() -> {
-            if (this.ui == ui) { promoteWidgetRuntime(); linuxCodex.check(); }
+            if (this.ui == ui) promoteWidgetRuntime();
             else if (this.ui == null && observers.isEmpty()) releaseWidgetRuntime();
             publish();
         });
@@ -402,15 +397,12 @@ public final class Engine {
                         ensureRuntimeSettingsIdle();
                         if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
                         linux.setEnabled(args.getBoolean("enabled"));
-                        if (!args.getBoolean("enabled") && processRelease != null) stopCodex();
-                        linuxCodex.check();
                         // Re-read developer instructions on the next turn, including restored chats.
                         serverThreadId = ""; publish(); reply.complete(linux.status(), null);
                     }
                     case "linux.remove" -> {
                         ensureRuntimeSettingsIdle();
                         if (loginInProgress) throw new IOException(t("Finish signing in and try again."));
-                        if (processRelease != null) stopCodex();
                         linux.remove(); serverThreadId = "";
                         publish(); reply.complete(linux.status(), null);
                     }
@@ -571,8 +563,7 @@ public final class Engine {
     }
     private void start(boolean restoreConversation, boolean foregroundRuntime) throws Exception {
         RuntimeFailure.Tail stderrTail = new RuntimeFailure.Tail();
-        boolean replacing = false, spawnAttempted = false, handshakeCompleted = false;
-        File preferred = null;
+        boolean replacing = false, spawnAttempted = false;
         try {
             restoreConversation = restoreConversation && !loginInProgress && processHome.equals(codexHome.root());
             autoRestorePaused = false;
@@ -582,13 +573,6 @@ public final class Engine {
                 if (testAccountValidation) { readAccount(); readRateLimits(); }
                 if (restoreConversation) restoreConversation();
                 return;
-            }
-            linuxCodex.check();
-            preferred = linuxCodex.selected();
-            if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()
-                    && (!Objects.equals(preferred, processRelease) || (processRelease != null && !mountedProjects.contains(projectDirectory())))
-                    && !loginInProgress && !hasRunningTurns()) {
-                stopCodex();
             }
             if (ready && process != null && process.isAlive() && rpc != null && !rpc.isClosed()) {
                 if (restoreConversation) retryPendingDeletions();
@@ -621,18 +605,6 @@ public final class Engine {
             if (retiredProBridgeConfigured(config)) builder.command().addAll(List.of("-c", "mcp_servers.mobile_codex_pro.enabled=false"));
             linux.configureEnvironment(builder.environment());
             builder.environment().put("CODEX_SELF_EXE", binary.getAbsolutePath());
-            if (preferred != null) {
-                File cwd = builder.directory();
-                mountedProjects = documents.codexDirectories();
-                // The Linux launcher also binds the exact working-directory path.
-                mountedProjects.add(cwd);
-                Set<File> mounts = new LinkedHashSet<>(mountedProjects);
-                mounts.add(new File(context.getFilesDir(), "images"));
-                mounts.add(new File(context.getFilesDir(), "attachments"));
-                builder = linuxCodex.server(preferred, processHome, cwd,
-                    builder.command().subList(1, builder.command().size()), mounts.toArray(new File[0]));
-            }
-            processRelease = preferred;
             if (foregroundRuntime) context.startForegroundService(new Intent(context, EngineService.class));
             spawnAttempted = true;
             process = builder.start();
@@ -655,7 +627,6 @@ public final class Engine {
             rpc.start();
             call("initialize", obj("clientInfo", obj("name", "mobile_codex", "title", "Mobile Codex", "version", "0.1.11"),
                 "capabilities", obj("experimentalApi", true)));
-            handshakeCompleted = true;
             rpc.notify("initialized", new JSONObject());
             ready = true; status = t("Connected");
             readAccount();
@@ -674,11 +645,6 @@ public final class Engine {
             // What went wrong before the launch explains itself.
             if (!spawnAttempted) detail = unwrap(e).getMessage();
             if (replacing) { if (foregroundRuntime) stopCodex(); else releaseWidgetRuntime(); }
-            if (preferred != null && !handshakeCompleted) {
-                linuxCodex.reject(preferred);
-                start(restoreConversation, foregroundRuntime);
-                return;
-            }
             throw new IOException(detail, e);
         }
     }
@@ -909,16 +875,14 @@ public final class Engine {
             + (documents.directDirectory() != null) + ". The exact model requested for this thread is "
             + (model == null || model.isBlank() ? "not available from the runtime" : model)
             + ". When the user asks which model you are, report that exact requested model id."
-            + linuxInstructions(linux.status(), processRelease != null) + GitHub.note(documents.directDirectory());
+            + linuxInstructions(linux.status()) + GitHub.note(documents.directDirectory());
     }
-    static String linuxInstructions(JSONObject state, boolean officialLinuxRuntime) {
+    static String linuxInstructions(JSONObject state) {
         // A host that is itself the development environment has no guest to describe.
         if (state.optBoolean("native")) return "";
         if (!state.optBoolean("installed") || !state.optBoolean("enabled"))
             return " Optional Linux development environment is disabled. Do not download or enable it automatically. The user can install and enable it in Settings > Tools.";
-        String shell = officialLinuxRuntime
-            ? "The Codex shell is already inside Arch Linux ARM64. Run Linux commands directly in the selected project's working directory. "
-            : "Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
+        String shell = "Optional Arch Linux ARM64 environment is enabled. For Linux development commands use the existing shell tool with `mc-linux -- /bin/bash -lc 'command'`; `mc-linux status` reports readiness. "
                 + "It uses the shell's current working directory as /workspace in Linux, so change the host working directory to the requested project first. Files in /workspace are the same project files. ";
         return " " + shell + "Linux packages and /root persist separately from the Android toolchain. Check available commands before assuming a compiler or package is installed. "
             + "Use the normal approval policy for Linux commands and package installations. PRoot does not grant Android root or provide a security sandbox. "
@@ -1617,7 +1581,7 @@ public final class Engine {
             linux.install(codexHome.root(), runtimeAliases());
         }
         public void enableLinux() {
-            linux.setEnabled(true); linuxCodex.check();
+            linux.setEnabled(true);
             // Restored chats learn about the new tools on their next turn; one that is running is left alone.
             if (!hasRunningTurns()) serverThreadId = "";
         }

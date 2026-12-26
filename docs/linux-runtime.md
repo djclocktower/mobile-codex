@@ -43,7 +43,7 @@ mc-linux -- /bin/bash -lc 'pwd && command -v python && command -v gcc'
 
 `LinuxRuntime.java` manages the install state, explicit enabling, download and cancellation. The root file system URL, compressed size, SHA-256 and maximum extracted size are pinned in `assets/linux/manifest.json`. `runtime.py` extracts the verified archive into a separate staging folder and checks for path traversal, writes through links, special files and the size limit. After the installation check, the staging folder is swapped in atomically.
 
-PRoot and the loader are placed in `nativeLibraryDir`, which Android installs from the APK. After the launch script is started through the existing Android Python, the Android dynamic loader and Python environment are not passed on when entering PRoot. When a prepared Linux Codex runtime is selected, Codex can be started from it. When there is none, the Android one is used.
+PRoot and the loader are placed in `nativeLibraryDir`, which Android installs from the APK. After the launch script is started through the existing Android Python, the Android dynamic loader and Python environment are not passed on when entering PRoot. Codex itself always runs from the APK, outside Linux, where Git, Node.js and Python of the app are available to it.
 
 The separator in `mc-linux -- <command>` is consumed by the app launcher. PRoot does not support a separate `--`, so the command to run is passed directly after the options. Arguments and separators after the command are kept as they are.
 

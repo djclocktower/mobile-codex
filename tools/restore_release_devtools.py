@@ -31,6 +31,13 @@ def restore(apk):
             with archive.open("lib/arm64-v8a/" + name) as src, (libs / name).open("wb") as dst:
                 shutil.copyfileobj(src, dst)
             (libs / name).chmod(0o755)
+        # The tools were built against this copy of the C++ library, which no package provides any more.
+        for name, owned in manifest["appOwnedNative"].items():
+            data = archive.read("lib/arm64-v8a/" + name)
+            if name != "libc++_shared.so" or hashlib.sha256(data).hexdigest() != owned["sha256"]:
+                raise ValueError("Unexpected C++ library")
+            (libs / name).write_bytes(data)
+            (libs / name).chmod(0o755)
         for name in ("manifest.json", "payload.zip"):
             with archive.open("assets/devtools/" + name) as src, (assets / name).open("wb") as dst:
                 shutil.copyfileobj(src, dst)

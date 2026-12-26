@@ -65,6 +65,7 @@ of the upstream APK after checking its SHA-256, and nothing else:
 ```sh
 curl -fL https://github.com/nokryong/mobile-codex/releases/download/v0.5.2/mobile-codex-0.5.2-arm64.apk -o /tmp/mobile-codex-base.apk
 python3 tools/ensemble_runtime.py /tmp/mobile-codex-base.apk
+python3 tools/prepare_runtime.py  # the pinned Codex
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
@@ -80,7 +81,7 @@ nokryong and contributors, and is available under [GPL-3.0](LICENSE). Parts of t
 screen, the sign-in and the checkpoints are adapted from
 [T3 Code](https://github.com/pingdotgg/t3code) (MIT). All components are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the bundled Codex runtime's exact
-source is in [tools/runtime-lock.json](tools/runtime-lock.json), and the
+package is in [tools/runtime-lock.json](tools/runtime-lock.json), and the
 development tools' sources are published
 [upstream](https://github.com/nokryong/mobile-codex/releases/download/v0.5.2/devtools-corresponding-source.zip).
 

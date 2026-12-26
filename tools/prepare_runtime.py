@@ -1,96 +1,91 @@
 #!/usr/bin/env python3
-"""Bundle a pinned Android Codex ELF without running npm lifecycle scripts.
+"""Bundle Termux's Android build of Codex, pinned by checksum in runtime-lock.json.
 
-The binary is a third-party Android port of openai/codex, not an official
-OpenAI Android build. No runtime code is downloaded on the user's device.
+This is openai/codex compiled for Android by the Termux project, not an official
+OpenAI Android build. Package scripts are never run, and nothing is downloaded on
+the user's device.
 """
 import argparse
-import base64
 import hashlib
 import json
 from pathlib import Path
-import shutil
-import tarfile
-import urllib.request
+
+import prepare_devtools as termux
 
 ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / 'tools/runtime-lock.json'
+NATIVE = ROOT / 'app/src/main/jniLibs/arm64-v8a'
+ASSETS = ROOT / 'app/src/main/assets/runtime'
+CACHE = ROOT / '.runtime-cache/codex'
+PREFIX = 'data/data/com.termux/files/usr/'
+RUNPATH = b'\0/data/data/com.termux/files/usr/lib\0'
+# Android only installs executable files named lib*.so. Each name is replaced by one of
+# the same length, so no offset in the file moves. OpenSSL 4 gets names of its own: the
+# developer tools bring version 3.
+NAMES = {b'codex-code-mode-host': b'libcodexmodehostx.so', b'libssl.so.4': b'libssl4x.so', b'libcrypto.so.4': b'libcrypto4x.so'}
+# Installed name: the file in the package, and how often each name must occur in it.
+FILES = {
+    'libcodex.so': ('codex', 'bin/codex', {b'codex-code-mode-host': 3, b'libssl.so.4': 1, b'libcrypto.so.4': 1}),
+    # The helper does not look for itself, so its own name stays.
+    'libcodexmodehostx.so': ('codex', 'bin/codex-code-mode-host', {b'libssl.so.4': 1, b'libcrypto.so.4': 1}),
+    'libssl4x.so': ('openssl', 'lib/libssl.so.4', {b'libssl.so.4': 1, b'libcrypto.so.4': 1}),
+    'libcrypto4x.so': ('openssl', 'lib/libcrypto.so.4', {b'libcrypto.so.4': 1}),
+}
+TEXTS = {'CODEX-LICENSE.txt': 'share/doc/codex/LICENSE', 'CODEX-NOTICE.txt': 'share/doc/codex/NOTICE'}
 
 
-def verify(path, integrity):
-    algorithm, expected = integrity.split('-', 1)
-    if algorithm != 'sha512':
-        raise ValueError('Only SHA-512 pinned archives are accepted')
-    h = hashlib.sha512()
-    with path.open('rb') as f:
-        for data in iter(lambda: f.read(1024 * 1024), b''):
-            h.update(data)
-    if h.digest() != base64.b64decode(expected, validate=True):
-        raise ValueError('Runtime checksum mismatch; refusing to package')
+def patch(data, expected):
+    """Renames what is looked up by name, and finds libraries beside the file instead of in Termux."""
+    for old, count in expected.items():
+        if len(old) != len(NAMES[old]) or data.count(old) != count:
+            raise ValueError('Unknown Codex layout; review the new runtime before packaging')
+        data = data.replace(old, NAMES[old])
+    if data.count(RUNPATH) != 1:
+        raise ValueError('Unknown library path; review the new runtime before packaging')
+    return data.replace(RUNPATH, b'\0$ORIGIN'.ljust(len(RUNPATH), b'\0'))
 
 
-def patch_host_name(binary, expected_occurrences=2):
-    # Android's package manager extracts executable native files named lib*.so.
-    # The pinned Rust binary resolves this sibling by a fixed-width string.
-    # Keep byte length identical: ELF offsets/relocations remain unchanged.
-    old, new = b'codex-code-mode-host', b'libcodexmodehostx.so'
-    if len(old) != len(new) or binary.count(old) != expected_occurrences:
-        raise ValueError('Unknown Codex host layout; review the new runtime before packaging')
-    return binary.replace(old, new)
+def package_files(archive, wanted):
+    """Only the named files: arbitrary paths and links of the archive are never followed."""
+    name, data = termux.deb_data_tar(archive)
+    found = {}
+    with termux.open_tar(name, data) as tar:
+        for member in tar:
+            path = member.name.removeprefix('./').removeprefix(PREFIX)
+            if path in wanted:
+                if not member.isfile():
+                    raise ValueError(f'Unexpected archive member: {member.name}')
+                found[path] = tar.extractfile(member).read()
+    if missing := set(wanted) - set(found):
+        raise ValueError(f'The package lacks {sorted(missing)}')
+    return found
 
 
-def prepare(archive, lock_path=None):
-    lock = json.loads((lock_path or ROOT / 'tools/runtime-lock.json').read_text())
-    if lock.get('testOnly') and archive is None:
-        raise ValueError('Private test runtimes require an explicit verified local archive')
-    if archive is None:
-        archive = ROOT / '.runtime-cache' / f"codex-{lock['version']}.tgz"
-        archive.parent.mkdir(parents=True, exist_ok=True)
-        if not archive.exists():
-            partial = archive.with_suffix('.partial')
-            with urllib.request.urlopen(lock['url'], timeout=180) as src, partial.open('wb') as dst:
-                shutil.copyfileobj(src, dst)
-            verify(partial, lock['integrity'])
-            partial.replace(archive)
-    verify(archive, lock['integrity'])
-    out = ROOT / 'app/src/main/jniLibs/arm64-v8a'
-    assets = ROOT / 'app/src/main/assets/runtime'
-    out.mkdir(parents=True, exist_ok=True)
-    assets.mkdir(parents=True, exist_ok=True)
-    # Do not extract arbitrary archive paths or execute package scripts.
-    mappings = {
-        'package/bin/codex.bin': out / 'libcodex.so',
-        'package/bin/libc++_shared.so': out / 'libc++_shared.so',
-        'package/bin/codex-code-mode-host': out / 'libcodexmodehostx.so',
-        'package/LICENSE': assets / 'CODEX-LICENSE.txt',
-        'package/NOTICE': assets / 'CODEX-NOTICE.txt',
-    }
-    obsolete = out / 'libcodex_code_mode_host.so'
-    if obsolete.exists():
-        obsolete.unlink()
-    manifest = dict(lock, files={}, packagingPatch='Fixed-width host name: codex-code-mode-host -> libcodexmodehostx.so')
-    with tarfile.open(archive, 'r:gz') as tar:
-        for source, target in mappings.items():
-            member = tar.getmember(source)
-            if not member.isfile():
-                raise ValueError(f'Unexpected archive member: {source}')
-            with tar.extractfile(member) as src, target.open('wb') as dst:
-                shutil.copyfileobj(src, dst)
-            if target.name == 'libcodex.so':
-                target.write_bytes(patch_host_name(target.read_bytes(), lock.get('hostNameOccurrences', 2)))
-            if target.suffix == '.so':
-                with target.open('rb') as f:
-                    header = f.read(20)
-                if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 183:
-                    raise ValueError(f'Not an ARM64 ELF: {source}')
-                target.chmod(0o755)
-                manifest['files'][target.name] = hashlib.sha256(target.read_bytes()).hexdigest()
-    (assets / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    print(f"Prepared Codex Android {lock['version']} for {lock['abi']}")
+def prepare(lock_path=LOCK):
+    lock = json.loads(lock_path.read_text())
+    contents = {}
+    for name, package in lock['packages'].items():
+        archive = CACHE / f"{name}-{package['sha256'][:16]}.deb"
+        termux.download(termux.POOL_URL + package['filename'], archive, package['sha256'])
+        wanted = [path for owner, path, _ in FILES.values() if owner == name] + (list(TEXTS.values()) if name == 'codex' else [])
+        contents[name] = package_files(archive, wanted)
+    NATIVE.mkdir(parents=True, exist_ok=True)
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    manifest = dict(lock, files={}, packagingPatch='Names of the same length: ' + ', '.join(f'{old.decode()} -> {new.decode()}' for old, new in NAMES.items()))
+    for target, (owner, path, expected) in FILES.items():
+        data = patch(contents[owner][path], expected)
+        if termux.elf_info(data) is None:
+            raise ValueError(f'Not an ARM64 ELF: {path}')
+        (NATIVE / target).write_bytes(data)
+        (NATIVE / target).chmod(0o755)
+        manifest['files'][target] = hashlib.sha256(data).hexdigest()
+    for target, path in TEXTS.items():
+        (ASSETS / target).write_bytes(contents['codex'][path])
+    (ASSETS / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    print(f"Prepared Codex {lock['version']} for {lock['abi']}")
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--archive', type=Path)
-    parser.add_argument('--lock', type=Path, help='Explicit checksum lock for a private test archive')
-    args = parser.parse_args()
-    prepare(args.archive, args.lock)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--lock', type=Path, default=LOCK, help='Another lock, to try a build before pinning it')
+    prepare(parser.parse_args().lock)

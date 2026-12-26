@@ -43,7 +43,7 @@ public class DesktopAgentsTest {
         assertEquals(ready, status.getBoolean("enabled"));
         assertEquals(ready, status.getString("error").isEmpty());
         // Codex is not told about a guest that does not exist.
-        assertEquals("", Engine.linuxInstructions(status, false));
+        assertEquals("", Engine.linuxInstructions(status));
         File project = temporary.newFolder("project");
         ProcessBuilder terminal = linux.command("echo hi", project, new File(context.getFilesDir(), ".codex"), tools.aliases());
         assertEquals(project, terminal.directory());

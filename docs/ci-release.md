@@ -66,6 +66,8 @@ and removes itself afterward.
 
 ## Automatic Codex runtime updates
 
-`.github/workflows/runtime-update.yml` checks the `latest` version of `@mmmbuto/codex-cli-termux` on npm every day. If it is newer than `tools/runtime-lock.json`, `tools/update_runtime.py` updates the version, URL and sha512 hash along with the version shown in the README, notices and the settings screen, and opens a PR from the `runtime/codex-termux-<version>` branch. It never merges automatically.
+`.github/workflows/runtime-update.yml` looks every day for a newer Codex in the package index of Termux, which builds it for Android. If there is one, `tools/update_runtime.py` pins it and the OpenSSL it uses by SHA-256 in `tools/runtime-lock.json`, updates the version in the notices, and opens a PR from the `runtime/codex-<version>` branch. It never merges automatically. `tools/prepare_runtime.py` refuses a package whose layout it does not know.
+
+Termux only keeps the newest packages. Once it moved on, a build without the cached runtime needs that PR.
 
 A PR opened with the default GitHub token does not start other workflows, so the same job runs `Android APK` as `apk_only` on that branch. Check the run's `mobile-codex-test-apk` on a device before merging. Creating the PR requires "Allow GitHub Actions to create and approve pull requests" to be enabled under Actions → General → Workflow permissions in the repository settings.

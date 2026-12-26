@@ -1,5 +1,5 @@
 name: Codex runtime update
-# Daily: pin the newest @mmmbuto/codex-cli-termux release and open a pull request.
+# Daily: pin the newest Codex that Termux builds for Android and open a pull request.
 # Nothing merges automatically; the test APK build runs on the PR branch.
 on:
   schedule:
@@ -32,7 +32,7 @@ jobs:
           VERSION: ${{ steps.runtime.outputs.version }}
           PREVIOUS: ${{ steps.runtime.outputs.previous }}
         run: |
-          branch="runtime/codex-termux-$VERSION"
+          branch="runtime/codex-$VERSION"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
             echo "$branch already exists; its pull request is still open or was reviewed."
             exit 0
@@ -40,15 +40,15 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
-          git add -A tools/runtime-lock.json README.md THIRD_PARTY_NOTICES.md app/src/main/assets
+          git add tools/runtime-lock.json THIRD_PARTY_NOTICES.md
           git commit -m "chore: update Codex Android runtime to $VERSION"
           git push origin "$branch"
           body=$(printf '%s\n' \
-            "Updates the bundled \`@mmmbuto/codex-cli-termux\` runtime from **$PREVIOUS** to **$VERSION** (npm \`latest\`)." \
+            "Updates the bundled Codex from **$PREVIOUS** to **$VERSION**, as Termux builds it for Android." \
             '' \
-            "- Release: https://www.npmjs.com/package/@mmmbuto/codex-cli-termux/v/$VERSION" \
-            "- Source: https://github.com/DioNanos/codex-termux/tree/v$VERSION" \
-            '- Archive pinned by the registry sha512 integrity; `prepare_runtime.py` verifies it again and refuses an unknown binary layout.' \
+            "- Source: https://github.com/openai/codex/tree/rust-v$VERSION" \
+            '- Build recipe: https://github.com/termux/termux-packages/tree/master/packages/codex' \
+            '- Pinned by the SHA-256 of the package index; `prepare_runtime.py` verifies it again and refuses an unknown binary layout.' \
             '' \
             'Before merging:' \
             '- [ ] The "Android APK" run on this branch is green and its `mobile-codex-test-apk` artifact installs.' \

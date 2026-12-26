@@ -2,14 +2,14 @@
 
 Mobile Codex is an independent client; it is not an official OpenAI Android application.
 
-The APK bundles a pinned Android port of Codex:
-- Source: https://github.com/DioNanos/codex-termux/tree/c382cb99717bbaedd0e79c61835ddfc966423424
-- Upstream: https://github.com/openai/codex
-- Package: `@mmmbuto/codex-cli-termux@0.162.1-termux.1`
-- The bundled build adds the Live voice catalog patch in `tools/runtime-patches/`. The exact patched source and runtime archives are available at https://github.com/nokryong/mobile-codex/releases/tag/runtime-0.162.1-live-v3; checksums and source references are pinned in `tools/runtime-lock.json`.
-- The package's original `LICENSE` and `NOTICE` are copied into `assets/runtime/` at build time.
-- A fixed-width helper executable name change is applied for Android APK native-library packaging. See `tools/prepare_runtime.py` and README.
-- The original archive integrity and the resulting packaged file hashes are recorded separately.
+The APK bundles Codex 0.180.0 (Apache-2.0) as the Termux project builds it for Android:
+- Source: https://github.com/openai/codex/tree/rust-v0.180.0
+- Build recipe and patches: https://github.com/termux/termux-packages/tree/master/packages/codex
+- It uses OpenSSL 4.1.1 (Apache-2.0, https://www.openssl.org/), also from Termux: https://github.com/termux/termux-packages/tree/master/packages/openssl
+- The exact packages are pinned by SHA-256 in `tools/runtime-lock.json`.
+- The original `LICENSE` and `NOTICE` of Codex are copied into `assets/runtime/` at build time.
+- File names inside the programs are replaced by names of the same length, and their library folder by the one of the app, because Android only installs programs from an APK that way. See `tools/prepare_runtime.py`.
+- `assets/runtime/manifest.json` records the packages and the hashes of the resulting files.
 
 AndroidX Core 1.15.0 (Apache-2.0) supplies window-inset compatibility across Android versions. Java desugaring libraries are provided by the Android Open Source Project. Test-only dependencies include JUnit, AndroidX Test, Robolectric, org.json, and Playwright, as declared in the Gradle/npm manifests. Their upstream license terms apply.
 

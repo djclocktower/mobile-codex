@@ -1,69 +1,69 @@
+import json
+from pathlib import Path
 import sys
 import unittest
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import prepare_devtools  # noqa: E402
 import update_runtime  # noqa: E402
 
-LOCK = {'package': '@mmmbuto/codex-cli-termux', 'version': '0.155.1',
-        'url': 'https://registry.npmjs.org/@mmmbuto/codex-cli-termux/-/codex-cli-termux-0.155.1.tgz',
-        'integrity': 'sha512-old', 'source': 'https://github.com/DioNanos/codex-termux/tree/v0.155.1',
-        'license': 'Apache-2.0', 'abi': 'arm64-v8a', 'minimumAndroidApi': 29}
+
+def lock(version='0.180.0'):
+    packages = {'codex': {'version': version, 'filename': 'old', 'sha256': 'old'}, 'openssl': {'version': '1:4.1.1', 'filename': 'old', 'sha256': 'old'}}
+    return {'version': version, 'packages': packages, 'source': 'old', 'abi': 'arm64-v8a'}
 
 
-def metadata(latest, integrity='sha512-new', tarball=None):
-    tarball = tarball or f'https://registry.npmjs.org/@mmmbuto/codex-cli-termux/-/codex-cli-termux-{latest}.tgz'
-    return {'dist-tags': {'latest': latest}, 'versions': {latest: {'dist': {'integrity': integrity, 'tarball': tarball}}}}
+def index(version, sha256='a' * 64, folder='pool/main/c/codex'):
+    return prepare_devtools.parse_control(f'''Package: codex
+Version: {version}
+Filename: {folder}/codex_{version}_aarch64.deb
+SHA256: {sha256}
+
+Package: openssl
+Version: 1:4.2.0-1
+Filename: pool/main/o/openssl/openssl_1:4.2.0-1_aarch64.deb
+SHA256: {'b' * 64}
+
+Package: unrelated
+Version: 9''')
 
 
 class UpdateRuntimeTests(unittest.TestCase):
-    def test_termux_rebuilds_sort_after_their_upstream_release(self):
-        keys = [update_runtime.version_key(v) for v in ['0.155.1', '0.156.1', '0.156.1-termux.1', '0.156.1-termux.2', '0.157.0']]
-        self.assertEqual(keys, sorted(keys))
-        self.assertIsNone(update_runtime.version_key('0.157.0-alpha.1'))
+    def test_only_moves_forward_to_a_release(self):
+        for version in ['0.180.0', '0.179.9', '0.181.0~alpha.1', '0.181.0-alpha.1']:
+            self.assertIsNone(update_runtime.updated_lock(lock(), index(version)), version)
+        self.assertEqual(update_runtime.updated_lock(lock('0.99.0'), index('0.180.0'))['version'], '0.180.0')
 
-    def test_only_moves_forward_to_the_latest_tag(self):
-        self.assertIsNone(update_runtime.newer_release(LOCK, metadata('0.155.1')))
-        self.assertIsNone(update_runtime.newer_release(LOCK, metadata('0.153.3')))
-        self.assertIsNone(update_runtime.newer_release(LOCK, metadata('0.160.0-beta.1')))
-        version, dist = update_runtime.newer_release(LOCK, metadata('0.156.1-termux.1'))
-        self.assertEqual(version, '0.156.1-termux.1')
-        lock = update_runtime.updated_lock(LOCK, version, dist)
-        self.assertEqual(lock['url'], dist['tarball'])
-        self.assertEqual(lock['integrity'], 'sha512-new')
-        self.assertEqual(lock['source'], 'https://github.com/DioNanos/codex-termux/tree/v0.156.1-termux.1')
-        self.assertEqual(lock['abi'], 'arm64-v8a')
+    def test_a_new_release_pins_codex_and_its_libraries_together(self):
+        new = update_runtime.updated_lock(lock(), index('0.181.0'))
+        self.assertEqual(new['packages'], {
+            'codex': {'version': '0.181.0', 'filename': 'pool/main/c/codex/codex_0.181.0_aarch64.deb', 'sha256': 'a' * 64},
+            'openssl': {'version': '1:4.2.0-1', 'filename': 'pool/main/o/openssl/openssl_1:4.2.0-1_aarch64.deb', 'sha256': 'b' * 64}})
+        self.assertEqual(new['source'], 'https://github.com/openai/codex/tree/rust-v0.181.0')
+        self.assertEqual(new['abi'], 'arm64-v8a')
 
-    def test_rejects_unverifiable_or_foreign_archives(self):
-        with self.assertRaises(ValueError):
-            update_runtime.newer_release(LOCK, metadata('0.157.0', integrity='sha1-weak'))
-        with self.assertRaises(ValueError):
-            update_runtime.newer_release(LOCK, metadata('0.157.0', tarball='https://example.test/codex.tgz'))
+    def test_a_package_built_again_keeps_the_version_of_codex(self):
+        new = update_runtime.updated_lock(lock(), index('0.180.0-1'))
+        self.assertEqual((new['version'], new['packages']['codex']['version']), ('0.180.0', '0.180.0-1'))
+        self.assertIsNone(update_runtime.updated_lock(new, index('0.180.0-1')))
 
-    def test_version_text_changes_only_runtime_mentions(self):
-        text = ('`@mmmbuto/codex-cli-termux@0.155.1` (https://github.com/DioNanos/codex-termux/tree/v0.155.1)\n'
-                'Android Codex port 0.155.1 · Apache-2.0\n'
-                'Verified against app-server v0.155.1.')
-        result = update_runtime.replace_version_text(text, '0.155.1', '0.157.0')
-        self.assertIn('codex-cli-termux@0.157.0', result)
-        self.assertIn('/tree/v0.157.0', result)
-        self.assertIn('Codex port 0.157.0', result)
-        self.assertIn('app-server v0.155.1', result)
+    def test_rejects_unverifiable_or_foreign_packages(self):
+        for wrong in [{'sha256': 'weak'}, {'folder': 'https://example.test'}, {'folder': 'pool/main/../../elsewhere'}]:
+            with self.assertRaises(ValueError):
+                update_runtime.updated_lock(lock(), index('0.181.0', **wrong))
 
-    def test_real_lock_and_version_text_agree(self):
-        import json
-        lock = json.loads(update_runtime.LOCK.read_text())
-        upstream = lock.get('upstreamVersion', lock['version'])
-        self.assertIsNotNone(update_runtime.version_key(upstream))
-        notices = (update_runtime.ROOT / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
-        self.assertIn(f'codex-cli-termux@{upstream}', notices)
+    def test_changes_only_mentions_of_what_is_bundled(self):
+        new = update_runtime.updated_lock(lock(), index('0.181.0'))
+        text = 'Codex 0.180.0 (Apache-2.0) /tree/rust-v0.180.0 OpenSSL 4.1.1 (Apache-2.0). Tested with 0.180.0.'
+        self.assertEqual(update_runtime.replace_versions(text, lock(), new),
+                         'Codex 0.181.0 (Apache-2.0) /tree/rust-v0.181.0 OpenSSL 4.2.0 (Apache-2.0). Tested with 0.180.0.')
 
-    def test_stock_runtime_cannot_replace_a_patched_build(self):
-        lock = dict(LOCK, patchSha256='verified-source-patch')
-        release = metadata('0.163.0')
-        self.assertIsNone(update_runtime.newer_release(lock, release))
-        with self.assertRaises(ValueError):
-            update_runtime.updated_lock(lock, '0.163.0', release['versions']['0.163.0']['dist'])
+    def test_real_lock_and_notices_agree(self):
+        real = json.loads(update_runtime.LOCK.read_text())
+        self.assertIsNotNone(update_runtime.version_key(real['packages']['codex']['version']))
+        notices = update_runtime.NOTICES.read_text(encoding='utf-8')
+        for mention in [f"Codex {real['version']} (", real['source'], f"OpenSSL {real['packages']['openssl']['version'].split(':')[-1].split('-')[0]} ("]:
+            self.assertIn(mention, notices)
 
 
 if __name__ == '__main__':

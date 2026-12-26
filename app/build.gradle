@@ -10,8 +10,8 @@ android {
         applicationId 'dev.djclocktower.ensemble'
         minSdk 29
         targetSdk 35
-        versionCode 103
-        versionName '0.6.0-beta.7'
+        versionCode 104
+        versionName '0.6.0-beta.8'
         ndk { abiFilters 'arm64-v8a' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
@@ -67,7 +67,7 @@ tasks.register('verifyRuntime') {
         def required = (bundled.nativeFiles.keySet() + bundled.requiredNative).unique()
         if (!required.every { file('src/main/jniLibs/arm64-v8a/' + it).isFile() })
             throw new GradleException('Bundled development tools are incomplete; run the runtime preparation scripts.')
-        if (!['libcodex.so', 'libcodexmodehostx.so', 'libc++_shared.so'].every { file('src/main/jniLibs/arm64-v8a/' + it).exists() }) {
+        if (!['libcodex.so', 'libcodexmodehostx.so', 'libssl4x.so', 'libcrypto4x.so', 'libc++_shared.so'].every { file('src/main/jniLibs/arm64-v8a/' + it).exists() }) {
             throw new GradleException('Run python3 tools/prepare_runtime.py before building. The application must include its runtime.')
         }
     }

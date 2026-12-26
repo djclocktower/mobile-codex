@@ -131,7 +131,7 @@ jobs:
             runtime-inputs-${{ runner.os }}-
       - name: Prepare pinned Android runtimes on cache miss
         env:
-          RUNTIME_INPUTS: ${{ hashFiles('tools/runtime-lock.json', 'tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_runtime.py', 'tools/prepare_devtools.py', 'tools/build_native.py', 'tools/native/**') }}
+          DEVTOOLS_INPUTS: ${{ hashFiles('tools/devtools-lock.json', 'tools/requirements-devtools.txt', 'tools/prepare_devtools.py', 'tools/build_native.py', 'tools/native/**') }}
         if: steps.prepared.outputs.cache-hit != 'true'
         run: |
           sdkmanager 'ndk;28.2.13676358'
@@ -139,7 +139,7 @@ jobs:
           python3 tools/build_native.py --ndk "$ANDROID_HOME/ndk/28.2.13676358"
           # The old Termux pool no longer retains every locked package. The
           # published APK contains the verified output for this exact input set.
-          if [ "$RUNTIME_INPUTS" = bc4af22c0fef22041450feb41db000ac43535801009a499da989df38de0e53a9 ]; then
+          if [ "$DEVTOOLS_INPUTS" = 10fbbc6aa71440bbf3065064347aab0dcd85d4339d06d79f6e77785f9f35111a ]; then
             curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
               -o "$RUNNER_TEMP/devtools-base.apk" \
               https://github.com/nokryong/mobile-codex/releases/download/v0.3.9/mobile-codex-0.3.9-arm64.apk

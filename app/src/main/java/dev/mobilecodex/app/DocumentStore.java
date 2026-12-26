@@ -242,19 +242,6 @@ public final class DocumentStore {
         catch (IOException unsafe) { return null; }
     }
 
-    /** Only registered and currently available project trees get a Linux filesystem path. */
-    synchronized Set<File> codexDirectories() {
-        Set<File> dirs = new LinkedHashSet<>();
-        dirs.add(generalRoot);
-        JSONArray known = projects();
-        for (int i = 0; i < known.length(); i++) {
-            JSONObject project = known.optJSONObject(i);
-            File dir = project.optBoolean("available") ? directory(project.optString("key")) : null;
-            if (dir != null) dirs.add(dir);
-        }
-        return dirs;
-    }
-
     private static File directTreeDirectory(Uri tree) {
         if (tree == null || !"com.android.externalstorage.documents".equals(tree.getAuthority())) return null;
         try {
