@@ -44,12 +44,11 @@ public class EngineRuntimeRecoveryTest {
         app.getApplicationInfo().nativeLibraryDir = new File(app.getCacheDir(), "missing-runtime-test").getAbsolutePath();
         app.getSharedPreferences("projects", 0).edit().clear().commit();
         app.getSharedPreferences("workspace", 0).edit().clear().commit();
-        engine = new Engine(app);
         session = obj("id", "local-saved", "sessionVersion", 2, "codexThreadId", "remote-saved",
             "title", "Keep this chat", "workspace", "", "workspaceKey", "", "model", "gpt-6-astra",
-            "imageHistoryVersion", 1, "phoneToolsVersion", 1, "consultToolsVersion", 1,
+            "imageHistoryVersion", 1, "phoneToolsVersion", 1,
             "messages", array(obj("id", "old-message", "role", "user", "text", "keep history")));
-        field("sessions", array(session)); field("active", session); field("threadId", "local-saved");
+        SavedChats.clear(app); engine = new Engine(app); SavedChats.add(engine, session); field("active", session); field("threadId", "local-saved");
         field("serverThreadId", "remote-saved"); field("ready", true);
         field("account", obj("type", "chatgpt", "email", "test@example.test"));
     }
@@ -108,15 +107,19 @@ public class EngineRuntimeRecoveryTest {
             throw new AssertionError("Unexpected RPC: " + method);
         });
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
-        engine.handle("chat.send", obj("text", "continue", "model", "gpt-6-astra"), (r,e) -> {
+        CompletableFuture<Object> setup = new CompletableFuture<>();
+        engine.handle("chat.setup", obj("members", new JSONArray().put("codex"), "lead", "codex"), (r,e) -> setup.complete(obj()));
+        setup.get(10, TimeUnit.SECONDS);
+        engine.handle("chat.send", obj("text", "continue", "threadId", "local-saved"), (r,e) -> {
             if (e == null) result.complete(r); else result.completeExceptionally(e);
         });
         result.get(10, TimeUnit.SECONDS);
+        for (int i = 0; i < 200 && calls.size() < 2; i++) Thread.sleep(20);
+        engine.io.submit(() -> {}).get(10, TimeUnit.SECONDS);
         assertEquals(List.of("thread/resume", "turn/start"), calls);
-        assertEquals("remote-saved", field("serverThreadId"));
-        assertEquals(2, session.getJSONArray("messages").length());
+        assertEquals(3, session.getJSONArray("messages").length());
         assertEquals("keep history", session.getJSONArray("messages").getJSONObject(0).getString("text"));
-        assertEquals(1, ((JSONArray)field("sessions")).length());
+        assertEquals(1, engine.store.rows().size());
     }
     @Test public void healthyTransportDoesNotDiscardLoadedThreadOrRunningTurn() throws Exception {
         Child child = new Child(true); RpcClient rpc = connection();

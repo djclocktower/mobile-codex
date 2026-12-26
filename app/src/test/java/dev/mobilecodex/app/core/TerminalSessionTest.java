@@ -80,7 +80,7 @@ public class TerminalSessionTest {
 
     @Test public void blockedInputDoesNotPreventStateReadsOrStop() throws Exception {
         List<String> errors = new CopyOnWriteArrayList<>();
-        TerminalSession terminal = new TerminalSession((name, data) -> { if (name.equals("terminal.inputError")) errors.add(data.toString()); });
+        TerminalSession terminal = new TerminalSession((name, data) -> { if (name.equals("terminal.state") && !data.optString("inputError").isEmpty()) errors.add(data.toString()); });
         ExecutorService workers = Executors.newFixedThreadPool(4);
         try {
             String id = terminal.start(child("blocked")).getString("id");
@@ -107,7 +107,7 @@ public class TerminalSessionTest {
 
     @Test public void closedInputWhileChildLivesRejectsRepeatedRepliesAndResetsForReplacement() throws Exception {
         List<JSONObject> errors = new CopyOnWriteArrayList<>();
-        TerminalSession terminal = new TerminalSession((name, data) -> { if (name.equals("terminal.inputError")) errors.add(data); });
+        TerminalSession terminal = new TerminalSession((name, data) -> { if (name.equals("terminal.state") && data.optBoolean("running") && !data.optBoolean("stopping") && !data.optString("inputError").isEmpty()) errors.add(data); });
         ExecutorService workers = Executors.newFixedThreadPool(4);
         try {
             String old = terminal.start(child("closed-input")).getString("id");

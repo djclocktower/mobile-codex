@@ -32,14 +32,14 @@ final class AgentBridge implements AutoCloseable {
     boolean running() { return process!=null && process.isAlive(); }
     boolean busy() { return closing || !setups.isEmpty(); }
     private synchronized void start() throws Exception {
-        if(closing)throw new IOException(t("에이전트 연결을 종료하고 있습니다. 잠시 뒤 다시 시도해 주세요."));
+        if(closing)throw new IOException(t("The agent connection is closing. Try again shortly."));
         if(rpc!=null&&!rpc.isClosed()&&running())return;
         root.mkdirs();
         File code=new File(root,"runtime");code.mkdirs();
-        for(String name:new String[]{"service.cjs","providers.cjs","local-models.cjs","provider-events.cjs","provider-runtime.py","terminal_io.py","mobile-mcp.py","command-supervisor.py"}) {
+        for(String name:new String[]{"service.cjs","providers.cjs","provider-events.cjs","provider-runtime.py","terminal_io.py","mobile-mcp.py","command-supervisor.py"}) {
             try(InputStream in=context.getAssets().open("rooms/"+name);OutputStream out=new FileOutputStream(new File(code,name))) { byte[] buffer=new byte[8192];int count;while((count=in.read(buffer))!=-1)out.write(buffer,0,count); }
         }
-        for(String stale:new String[]{"room-core.cjs","chat-mention.cjs"})new File(code,stale).delete();
+        for(String stale:new String[]{"room-core.cjs","chat-mention.cjs","local-models.cjs"})new File(code,stale).delete();
         ProcessBuilder builder=new ProcessBuilder("node").directory(root);
         tools.configure(builder,codexHome,aliases);
         builder.command(builder.environment().get("MC_NODE"),new File(code,"service.cjs").getAbsolutePath(),root.getAbsolutePath());
@@ -58,7 +58,7 @@ final class AgentBridge implements AutoCloseable {
                 if(process!=launched)return;
                 setups.clear();
                 host.request("host.disconnected",obj(),(r,e)->{});
-                if(!closing)events.event("agents.error",obj("message",t("에이전트 연결이 종료되었습니다. 다시 보내면 새로 연결합니다.")));
+                if(!closing)events.event("agents.error",obj("message",t("The agent disconnected. Send again to reconnect.")));
                 if(launched.isAlive())launched.destroy();
             }
         });
@@ -69,11 +69,11 @@ final class AgentBridge implements AutoCloseable {
         worker.execute(()->{
             try{
                 start();
-                boolean setup=action.equals("agents.provider.install")||action.equals("agents.provider.login");
-                if(setup){if(!setups.isEmpty())throw new IOException(t("진행 중인 설치 또는 로그인을 먼저 마쳐 주세요."));setups.add(args.optString("provider"));}
+                boolean setup=action.equals("agents.provider.connect")||action.equals("agents.provider.update")||action.equals("agents.provider.logout");
+                if(setup&&!setups.add(args.optString("provider")))throw new IOException(t("Finish the installation or sign-in already in progress first."));
                 // Status checks run one CLI at a time and each is bounded by the runner.
                 rpc.request(action,args,action.equals("agents.providers.check")?300:60).whenComplete((result,error)->{
-                    if(setup&&error!=null)setups.remove(args.optString("provider"));
+                    if(setup&&error!=null||action.equals("agents.provider.stop"))setups.remove(args.optString("provider"));
                     reply.complete(result,error);
                 });
             }catch(Exception e){reply.complete(null,e);}

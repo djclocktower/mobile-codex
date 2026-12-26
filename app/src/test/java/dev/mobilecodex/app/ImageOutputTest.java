@@ -21,6 +21,31 @@ import static org.junit.Assert.*;
 @Config(sdk = 29, application = Application.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ImageOutputTest {
+    @Test public void guestAndProjectFilesArePreviewableAndExportable() throws Exception {
+        Application app=RuntimeEnvironment.getApplication();
+        DocumentStore docs=new DocumentStore(app);
+        GeneratedFiles files=new GeneratedFiles(app,docs);
+        ImageStore images=new ImageStore(app);
+        File dir=new File(app.getFilesDir(),"linux/rootfs/mnt/data");
+        assertTrue(dir.mkdirs()||dir.isDirectory());
+        byte[] fixture=png(0xffff0000);
+        java.nio.file.Files.write(new File(dir,"wrench_reviewed.png").toPath(),fixture);
+        String path=GeneratedFiles.path("sandbox:/mnt/data/wrench_reviewed.png");
+        assertEquals(8,files.image(path,images).getInt("width"));
+        File svg=new File(docs.directDirectory(),"drawing.svg");
+        byte[] original="<svg xmlns='http://www.w3.org/2000/svg'/>".getBytes();
+        java.nio.file.Files.write(svg.toPath(),original);
+        JSONObject vector=files.image("/workspace/drawing.svg",images);
+        assertTrue(vector.getString("url").startsWith("data:image/svg+xml;base64,"));
+        AttachmentStore store=new AttachmentStore(app,images);
+        JSONObject output=files.prepare("/mnt/data/drawing.svg",store);
+        assertArrayEquals(original,java.nio.file.Files.readAllBytes(new File(store.get(output.getString("id")).getString("path")).toPath()));
+        java.nio.file.Files.createSymbolicLink(new File(dir,"alias.svg").toPath(),svg.toPath());
+        for(String blocked:new String[]{"/mnt/data/alias.svg","/mnt/data/../private.png","/tmp/.hidden.png","/etc/passwd",svg.getParent()+"/../private.png","https://example.com/img.jpg"}){
+            try(InputStream ignored=files.open(blocked)){fail(blocked);}
+            catch(IOException|IllegalArgumentException expected){}
+        }
+    }
     private byte[] png(int color) {
         // Static PNG fixtures generated independently of Android's encoder.
         String data = switch (color) {
@@ -40,22 +65,23 @@ public class ImageOutputTest {
         method.invoke(engine, "item/completed", obj("threadId", "thread", "turnId", "turn", "item", item));
     }
     private Engine engine(JSONObject session) throws Exception {
-        Engine engine = new Engine(RuntimeEnvironment.getApplication());
-        set(engine, "active", session); set(engine, "sessions", array(session)); set(engine, "threadId", "thread"); return engine;
+        SavedChats.clear(RuntimeEnvironment.getApplication()); Engine engine = new Engine(RuntimeEnvironment.getApplication());
+        set(engine, "active", session); SavedChats.add(engine, session); set(engine, "threadId", "thread"); return engine;
     }
+    private JSONObject part(JSONObject session, int at) throws Exception { return session.getJSONArray("messages").getJSONObject(0).getJSONArray("parts").getJSONObject(at); }
     @Test public void multipleGeneratedImagesArePersistedWithoutBase64InSessionState() throws Exception {
         JSONObject session = obj("id", "thread", "messages", new JSONArray()); Engine engine = engine(session);
         byte[] first = png(0xffff0000), second = png(0xff00ff00);
         event(engine, obj("type", "imageGeneration", "id", "a", "status", "completed", "result", Base64.encodeToString(first, Base64.NO_WRAP)));
         event(engine, obj("type", "imageGeneration", "id", "b", "status", "completed", "savedPath", "/missing/image.png", "result", Base64.encodeToString(second, Base64.NO_WRAP)));
-        JSONArray messages = session.getJSONArray("messages"); assertEquals(2, messages.length());
-        JSONObject image = messages.getJSONObject(0).getJSONArray("images").getJSONObject(0);
-        assertEquals("turn", messages.getJSONObject(0).getString("imageGroup"));
-        assertEquals("turn", messages.getJSONObject(1).getString("imageGroup"));
+        JSONArray messages = session.getJSONArray("messages"); assertEquals("one turn is one answer", 1, messages.length());
+        assertEquals(2, messages.getJSONObject(0).getJSONArray("parts").length());
+        JSONObject image = part(session, 0).getJSONArray("images").getJSONObject(0);
         assertEquals(8, image.getInt("width")); assertEquals(6, image.getInt("height"));
         ImageStore reopened = new ImageStore(RuntimeEnvironment.getApplication());
         try (InputStream in = reopened.open(image.getString("id"))) { assertArrayEquals(first, in.readAllBytes()); }
-        String saved = dev.mobilecodex.app.core.Utf8Files.read(new File(RuntimeEnvironment.getApplication().getFilesDir(), "sessions.json").toPath());
+        Method persist = Engine.class.getDeclaredMethod("persist"); persist.setAccessible(true); persist.invoke(engine);
+        String saved = SavedChats.read(RuntimeEnvironment.getApplication()).toString();
         assertTrue(saved.contains(image.getString("id"))); assertFalse(saved.contains(Base64.encodeToString(first, Base64.NO_WRAP)));
         engine.io.shutdownNow();
     }
@@ -66,13 +92,13 @@ public class ImageOutputTest {
             obj("type", "image", "mimeType", "image/png", "data", data), obj("type", "image", "mimeType", "image/png", "data", data))));
         event(engine, item); event(engine, item);
         assertEquals(1, session.getJSONArray("messages").length());
-        assertEquals(2, session.getJSONArray("messages").getJSONObject(0).getJSONArray("images").length()); engine.io.shutdownNow();
+        assertEquals("step", part(session, 0).getString("type")); assertEquals(2, part(session, 1).getJSONArray("images").length()); engine.io.shutdownNow();
     }
     @Test public void invalidAndFailedOutputsAreVisibleAndOpaqueIdsCannotTraverseFiles() throws Exception {
         JSONObject session = obj("id", "thread", "messages", new JSONArray()); Engine engine = engine(session);
         event(engine, obj("id", "failed", "type", "imageGeneration", "status", "failed", "failure", obj("type", "usageLimitExceeded")));
-        assertEquals("failed", session.getJSONArray("messages").getJSONObject(0).getString("imageStatus"));
-        assertTrue(session.getJSONArray("messages").getJSONObject(0).getString("imageError").contains("한도"));
+        assertEquals("failed", part(session, 0).getString("state"));
+        assertTrue(part(session, 0).getString("error").contains("Check your image usage limit"));
         assertThrows(IOException.class, () -> engine.images.importBase64(Base64.encodeToString("not an image".getBytes(), Base64.NO_WRAP), "fake.png"));
         assertThrows(IOException.class, () -> engine.images.open("../codex/auth.json")); engine.io.shutdownNow();
     }
@@ -81,8 +107,8 @@ public class ImageOutputTest {
         event(engine, obj("id", "mixed", "type", "mcpToolCall", "result", obj("content", array(
             obj("type", "image", "data", "broken"),
             obj("type", "image", "data", Base64.encodeToString(png(0xff00ffff), Base64.NO_WRAP))))));
-        JSONObject message = session.getJSONArray("messages").getJSONObject(0);
-        assertEquals(1, message.getJSONArray("images").length()); assertTrue(message.getString("imageError").contains("1번째"));
+        JSONObject image = part(session, 1);
+        assertEquals(1, image.getJSONArray("images").length()); assertTrue(image.getString("error").contains("Image 1: "));
         engine.io.shutdownNow();
     }
 }

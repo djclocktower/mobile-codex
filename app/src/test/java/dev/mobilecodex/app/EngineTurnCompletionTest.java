@@ -39,16 +39,15 @@ public class EngineTurnCompletionTest {
     private final List<JSONObject> errors = new ArrayList<>();
 
     @Before public void before() throws Exception {
-        Texts.configure(true, Map.of());
         application = RuntimeEnvironment.getApplication();
         // API 32's isExternalStorageManager() reads the first external volume.
         // Robolectric starts with none; provide one so Engine can publish state.
         ShadowEnvironment.addExternalDir("engine-turn-completion");
         application.getSharedPreferences("notifications", 0).edit().putBoolean("enabled", false).commit();
-        engine = new Engine(application);
+        SavedChats.clear(application); engine = new Engine(application);
         session = obj("id", "local-thread", "sessionVersion", 2, "codexThreadId", "remote-thread",
             "workspaceKey", "", "messages", array(), "approvalPending", true);
-        set("sessions", array(session));
+        SavedChats.add(engine, session);
         set("active", session);
         set("threadId", "local-thread");
         set("turnId", "turn-one");
@@ -60,7 +59,6 @@ public class EngineTurnCompletionTest {
                 if ("state".equals(name)) state = data;
                 if ("error".equals(name)) errors.add(data);
             }
-            @Override public void approval(Engine.Approval approval) { }
         });
         CompletableFuture<JSONObject> snapshot = new CompletableFuture<>();
         engine.handle("state", obj(), (value, error) -> {
@@ -72,29 +70,28 @@ public class EngineTurnCompletionTest {
 
     @After public void after() throws Exception {
         engine.io.shutdownNow();
-        ((ScheduledExecutorService) get("approvalTimer")).shutdownNow();
-        Texts.configure(true, Map.of());
+        ((ScheduledExecutorService) get("timer")).shutdownNow();
     }
 
     @Test public void interruptedTurnReportsStoppedAndPersistsStoppedImageReason() throws Exception {
-        session.getJSONArray("messages").put(obj("id", "image-one", "role", "assistant", "kind", "image",
-            "imageGroup", "turn-one", "imageStatus", "generating"));
+        Method started = Engine.class.getDeclaredMethod("onNotification", String.class, JSONObject.class); started.setAccessible(true);
+        started.invoke(engine, "item/started", obj("threadId", "remote-thread", "turnId", "turn-one", "item", obj("type", "imageGeneration", "id", "image-one", "status", "inProgress")));
 
         complete(obj("id", "turn-one", "status", "interrupted", "error", JSONObject.NULL));
 
         Intent notification = lastTaskNotification();
         assertEquals("interrupted", notification.getStringExtra("kind"));
-        assertEquals("작업 중지됨", notification.getStringExtra("title"));
-        assertEquals("Codex 작업이 중지되었습니다.", notification.getStringExtra("message"));
+        assertEquals("Task stopped", notification.getStringExtra("title"));
+        assertEquals("The Codex task was stopped.", notification.getStringExtra("message"));
         assertEquals("local-thread", notification.getStringExtra("threadId"));
         assertFalse(state.getBoolean("busy"));
-        assertEquals("작업 중지됨", state.getString("status"));
+        assertEquals("Task stopped", state.getString("status"));
         assertFalse(session.getBoolean("approvalPending"));
         assertTrue(errors.isEmpty());
-        JSONArray saved = new JSONArray(Utf8Files.read(new File(application.getFilesDir(), "sessions.json").toPath()));
-        JSONObject image = saved.getJSONObject(0).getJSONArray("messages").getJSONObject(0);
-        assertEquals("failed", image.getString("imageStatus"));
-        assertEquals("작업이 중지되어 이미지 생성이 완료되지 않았습니다.", image.getString("imageError"));
+        JSONArray saved = SavedChats.read(application);
+        JSONObject answer = saved.getJSONObject(0).getJSONArray("messages").getJSONObject(0), image = answer.getJSONArray("parts").getJSONObject(0);
+        assertEquals("interrupted", answer.getString("status")); assertEquals("failed", image.getString("state"));
+        assertEquals("Image generation did not finish because the task was stopped.", image.getString("error"));
     }
 
     @Test public void completedTurnRetainsSuccessfulNotification() throws Exception {
@@ -102,8 +99,8 @@ public class EngineTurnCompletionTest {
 
         Intent notification = lastTaskNotification();
         assertEquals("completed", notification.getStringExtra("kind"));
-        assertEquals("답변 완료", notification.getStringExtra("title"));
-        assertEquals("Codex가 작업을 마쳤습니다.", notification.getStringExtra("message"));
+        assertEquals("Reply complete", notification.getStringExtra("title"));
+        assertEquals("Codex finished the task.", notification.getStringExtra("message"));
         assertFalse(state.getBoolean("busy"));
         assertTrue(errors.isEmpty());
     }
@@ -112,10 +109,10 @@ public class EngineTurnCompletionTest {
         complete(obj("id", "turn-one", "status", "failed", "error", JSONObject.NULL));
 
         assertEquals("failed", lastTaskNotification().getStringExtra("kind"));
-        assertEquals("작업 실패", lastTaskNotification().getStringExtra("title"));
-        assertEquals("작업 실패", state.getString("status"));
+        assertEquals("Task failed", lastTaskNotification().getStringExtra("title"));
+        assertEquals("Task failed", state.getString("status"));
         assertEquals(1, errors.size());
-        assertEquals("작업 실패", errors.get(0).getString("message"));
+        assertEquals("Task failed", errors.get(0).getString("message"));
     }
 
     @Test public void failureDetailsRemainVisibleAndLegacyCompletionStillWorks() throws Exception {
@@ -130,7 +127,7 @@ public class EngineTurnCompletionTest {
     @Test public void interruptedBackgroundTurnLeavesVisibleTaskRunning() throws Exception {
         JSONObject background = obj("id", "background-local", "sessionVersion", 2,
             "codexThreadId", "background-remote", "messages", array(), "approvalPending", true);
-        set("sessions", array(session, background));
+        SavedChats.add(engine, background);
         runningTurns().put("background-local", "background-turn");
 
         notifyCompletion("background-remote", obj("id", "background-turn", "status", "interrupted"));
@@ -138,8 +135,7 @@ public class EngineTurnCompletionTest {
         assertEquals("background-local", lastTaskNotification().getStringExtra("threadId"));
         assertEquals("interrupted", lastTaskNotification().getStringExtra("kind"));
         assertTrue(state.getBoolean("busy"));
-        assertEquals("작업 중", state.getString("status"));
-        assertEquals("turn-one", state.getString("turnId"));
+        assertEquals("Working", state.getString("status"));
         assertFalse(background.getBoolean("approvalPending"));
         assertTrue(session.getBoolean("approvalPending"));
         assertTrue(errors.isEmpty());

@@ -2,13 +2,13 @@
 // Runs invited Claude/Antigravity turns for the Engine. The Engine owns the
 // conversation, its order and its history; this process only drives the CLIs.
 const {CliProvider,lines,turnImages}=require('./providers.cjs');
-const {listLocalModels,runLocalModel}=require('./local-models.cjs');
 const pending=new Map();let seq=0,closed=false;
 const write=value=>{if(!closed)process.stdout.write(JSON.stringify(value)+'\n');};
 const emit=(method,params)=>write({method,params});
 const host=(method,params)=>new Promise((resolve,reject)=>{
-  if(closed){reject(new Error('Android 연결이 종료되었습니다.'));return;}
-  const id='host-'+(++seq);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Android 연결 응답 시간이 초과됐습니다.'));},method==='approve'?600000:240000);
+  if(closed){reject(new Error('The Android connection was closed.'));return;}
+  // Only the user ends a question, and only the app ends a command: neither has a time limit here.
+  const id='host-'+(++seq);const timer=method==='approve'||method==='tool'?null:setTimeout(()=>{pending.delete(id);reject(new Error('The Android connection timed out.'));},240000);
   pending.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
   write({id,method:'host.'+method,params});
 });
@@ -18,47 +18,42 @@ const runs=new Map();
 let providerChecks=Promise.resolve();
 
 function start(p) {
-  const local=p.provider==='local',provider=providers[p.provider];if(!local&&!provider)throw new Error('지원하지 않는 에이전트입니다.');
-  if(local&&(p.mode!=='chat'||p.images?.length))throw new Error('로컬 모델은 대화 전용입니다.');
-  const runId=String(p.runId||'');if(!/^[A-Za-z0-9-]{1,64}$/.test(runId)||runs.has(runId))throw new Error('에이전트 실행 ID가 올바르지 않습니다.');
-  if(!/^[A-Za-z0-9_-]{1,80}$/.test(String(p.sessionId||'')))throw new Error('대화 ID가 올바르지 않습니다.');
-  const prompt=String(p.prompt||'');if(!prompt||prompt.length>200000)throw new Error('에이전트에게 보낼 문맥이 비어 있거나 너무 깁니다.');
+  const provider=providers[p.provider];if(!provider)throw new Error('Unsupported agent.');
+  const runId=String(p.runId||'');if(!/^[A-Za-z0-9-]{1,64}$/.test(runId)||runs.has(runId))throw new Error('Invalid agent run ID.');
+  if(!/^[A-Za-z0-9_-]{1,80}$/.test(String(p.sessionId||'')))throw new Error('Invalid chat ID.');
+  const prompt=String(p.prompt||'');if(!prompt||prompt.length>200000)throw new Error('The context for the agent is empty or too long.');
   const images=turnImages(p.images);
   // The CLI provider calls this pair a room and a member; here the room is one chat.
-  const room={id:p.sessionId,runId,mode:p.mode||'chat',projectKey:p.projectKey||''};
+  const room={id:p.sessionId,runId,mode:p.mode||'chat',team:p.team===true,projectKey:p.projectKey||''};
   const member={id:p.memberId,model:String(p.model||''),effort:String(p.effort||''),approvalMode:p.approvalMode||'ask',session:{id:String(p.nativeSession||'')}};
   const controller=new AbortController(),signal=controller.signal;let text='';
   const send=(kind,data={})=>emit('agents.event',{runId,kind,...data});
   runs.set(runId,controller);
   (async()=>{
-    if(local){
-      send('status',{status:'working'});
-      const final=await runLocalModel(p.localProfile,prompt,signal);
-      if(signal.aborted)throw new Error('발언이 중지되었습니다.');
-      send('final',{text:final,sessionId:''});return;
-    }
     await provider.validate(member);
-    if(signal.aborted)throw new Error('발언이 중지되었습니다.');
+    if(signal.aborted)throw new Error('The reply was stopped.');
     const result=await provider.run({room,member,prompt,images,signal,
-      approve:async(title,detail)=>{if(signal.aborted)return false;const r=await host('approve',{runId,sessionId:room.id,memberId:member.id,title,detail});return r.allow===true;},
+      approve:async(title,detail,callId)=>{if(signal.aborted)return {allow:false};return host('approve',{runId,sessionId:room.id,memberId:member.id,title,detail,callId});},
       event:e=>{if(signal.aborted)return;
         if(e.kind==='session')send('session',{id:e.id});
         if(e.kind==='delta'){const delta=String(e.text||'');if(text.length+delta.length>1000000){controller.abort();return;}text+=delta;send('delta',{text:delta});}
+        if(e.kind==='thinking')send('thinking',{text:String(e.text||'')});
+        if(e.kind==='step')send('step',{update:e.update===true,step:{...e.step,...(e.step.output?{output:e.step.output.slice(-65536)}:{}),...(e.step.diff?{diff:e.step.diff.slice(0,131072)}:{})}});
         if(e.kind==='status')send('status',{status:e.status||'working'});}});
-    if(signal.aborted)throw new Error('발언이 중지되었습니다.');
+    if(signal.aborted)throw new Error('The reply was stopped.');
     const final=String(result.text||text);
-    if(final.length>1000000)throw new Error('응답이 1,000,000자 제한을 초과했습니다.');
-    if(!result.sessionId)throw new Error('공급자가 세션 ID를 반환하지 않았습니다.');
+    if(final.length>1000000)throw new Error('The reply exceeded the 1,000,000-character limit.');
+    if(!result.sessionId)throw new Error('The provider did not return a session ID.');
     send('final',{text:final,sessionId:result.sessionId});
-  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted,terminationConfirmed:error?.terminationConfirmed===true}))
+  })().catch(error=>send('error',{message:String(error?.message||error).slice(0,1000),interrupted:signal.aborted,resetsAt:error?.resetsAt||0,terminationConfirmed:error?.terminationConfirmed===true}))
     .finally(()=>runs.delete(runId));
   return {ok:true};
 }
 function stop(runId){const controller=runs.get(String(runId||''));controller?.abort();return {ok:true};}
 
 async function action(method,p={}) {
-  if(shuttingDown)throw new Error('에이전트 연결을 종료하고 있습니다.');
-  const provider=()=>{if(!providers[p.provider])throw new Error('에이전트를 선택해 주세요.');return providers[p.provider];};
+  if(shuttingDown)throw new Error('The agent connection is shutting down.');
+  const provider=()=>{if(!providers[p.provider])throw new Error('Choose an agent.');return providers[p.provider];};
   switch(method) {
     case 'agents.providers':return {providers:Object.values(providers).map(p=>p.cap)};
     case 'agents.providers.check': {
@@ -70,16 +65,16 @@ async function action(method,p={}) {
       });
       providerChecks=task.catch(()=>{});return task;
     }
-    case 'agents.local.models':return {models:await listLocalModels(p.baseUrl)};
     case 'agents.run':return start(p);
     case 'agents.stop':return stop(p.runId);
     case 'agents.stopAll':for(const controller of runs.values())controller.abort();return {ok:true};
     case 'agents.shutdown':await shutdown();setTimeout(()=>process.exit(),20);return {ok:true};
-    case 'agents.provider.install':return provider().setupStart('install');
-    case 'agents.provider.login':return provider().setupStart('login');
+    case 'agents.provider.connect':return provider().setupStart('connect');
+    case 'agents.provider.update':return provider().setupStart('update');
+    case 'agents.provider.logout':return provider().setupStart('logout');
     case 'agents.provider.input':return provider().setupInput(p.text);
     case 'agents.provider.stop':return provider().setupStop();
-    default:throw new Error('지원하지 않는 에이전트 요청입니다.');
+    default:throw new Error('This agent request is not supported.');
   }
 }
 lines(process.stdin,async message=>{
@@ -89,7 +84,7 @@ lines(process.stdin,async message=>{
 },error=>{emit('agents.error',{message:error.message});detach();});
 let shuttingDown=false,shutdownTask;
 function shutdown(detached=false){
-  if(detached){closed=true;for(const callback of pending.values())callback.reject(new Error('Android 연결이 종료되었습니다.'));pending.clear();}
+  if(detached){closed=true;for(const callback of pending.values())callback.reject(new Error('The Android connection was closed.'));pending.clear();}
   if(shutdownTask)return shutdownTask;
   shuttingDown=true;for(const controller of runs.values())controller.abort();
   shutdownTask=Promise.allSettled([providers.claude.dispose(),providers.agy.dispose()]);return shutdownTask;

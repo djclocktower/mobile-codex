@@ -731,9 +731,9 @@ def prepare(lock: dict[str, Any] | None = None) -> dict[str, Any]:
         elf_records: list[dict[str, Any]] = []
         path_to_native: dict[str, str] = {}
         termux_cpp_data: bytes | None = None
-        # The application already packages one libc++_shared.so for Codex and
-        # the launcher. Do not overwrite or rename a second C++ runtime: all
-        # Termux ELFs must resolve the app-owned SONAME instead.
+        # The application packages one libc++_shared.so for all of its programs.
+        # Do not overwrite or rename a second C++ runtime: all Termux ELFs must
+        # resolve the app-owned SONAME instead.
         needed_renames: dict[str, str] = {"libc++_shared.so": "libc++_shared.so"}
         for relative, (data, package) in sorted(files.items()):
             info = elf_info(data)
@@ -757,10 +757,14 @@ def prepare(lock: dict[str, Any] | None = None) -> dict[str, Any]:
         # example libz.so.1). Build the mapping from the real original ELF.
         lief = require_lief()
         existing_cpp = NATIVE_DIR / "libc++_shared.so"
-        if not existing_cpp.exists() or elf_info(existing_cpp.read_bytes()) is None:
-            raise PackagingError("APK must provide an ARM64 app-owned libc++_shared.so before packaging devtools")
         if termux_cpp_data is None:
             raise PackagingError("selected Termux libc++ package did not provide libc++_shared.so")
+        if not existing_cpp.exists():
+            existing_cpp.parent.mkdir(parents=True, exist_ok=True)
+            existing_cpp.write_bytes(termux_cpp_data)
+            existing_cpp.chmod(0o755)
+        if elf_info(existing_cpp.read_bytes()) is None:
+            raise PackagingError("libc++_shared.so in the APK must be an ARM64 library")
         termux_cpp = lief.parse(list(termux_cpp_data))
         app_cpp = lief.parse(str(existing_cpp))
         if termux_cpp is None or app_cpp is None:

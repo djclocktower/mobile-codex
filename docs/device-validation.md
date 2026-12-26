@@ -1,63 +1,62 @@
-# ARM64 기기 검증
+# ARM64 device validation
 
-현재 문서의 자동 검사 기준 앱 메타데이터는 `0.1.25-alpha` (`versionCode 26`, ARM64, Android 10+)입니다. 아래 체크리스트는 실제 Android 기기에서 직접 확인해야 하며, CI 빌드·브라우저 검사나 로그인 화면의 보안 안내만으로 통과 처리하지 않습니다. 장치 보안 또는 계정 로그인 안내에서 막히면 설정을 우회한다고 단정하지 말고, 표시된 정확한 문구·화면과 Codex 계정 접근 상태를 함께 기록해 이슈로 제보하세요.
+The app metadata used as the basis for this document's automated checks is `0.1.25-alpha` (`versionCode 26`, ARM64, Android 10+). The checklist below must be verified directly on a real Android device; it is not marked as passed based only on CI builds, browser checks or the security notice on the login screen. If you get stuck on a device security or account login notice, do not assume the app bypasses a setting; record the exact message and screen shown together with the Codex account access status, and report it as an issue.
 
-사용자는 0.1.0에서 실제 앱 실행, 대화, 프로젝트 파일 읽기·생성 성공을 보고했습니다. 아래 항목은 개발 환경에 실기기가 연결되지 않았으므로 자동으로 통과 처리하지 않습니다.
+The user reported that actually running the app, chatting, and reading and creating project files succeeded in 0.1.0. Because no physical device is connected to the development environment, the items below are not automatically marked as passed.
 
-- [ ] 갤럭시 휴대폰 또는 태블릿에 APK 설치 / 콜드 스타트
-- [ ] `connectedDebugAndroidTest`: 패키징된 Codex 실행 및 app-server 초기화
-- [ ] ChatGPT 기기 코드 로그인 성공 / 취소 / 로그아웃 / 앱 재실행 후 유지
-- [ ] 모델 목록, 추론 강도, 실제 응답 스트리밍, 작업 중지, 대화 재개
-- [ ] code-mode host 시작과 실제 도구 호출 (패키징 이름 변경 포함)
-- [ ] 내부 저장소 폴더 선택, 모든 파일 접근 허용/철회, 셸 cwd 확인
-- [ ] SD 카드 및 클라우드 문서 제공자에서 문서 도구 동작
-- [ ] 읽기·쓰기·생성·이름 변경·이동·삭제 및 다른 앱이 수정한 파일의 오래된 버전 거절
-- [ ] UTF-8 한글 파일, 바이너리 파일, 큰 파일, 읽기 전용 제공자의 오류 처리
-- [ ] 복구 사본을 다른 위치에 내보내기
-- [ ] 플러그인 목록·상세·설치·활성화·제거, 추가 계정 연결
-- [ ] `SKILL.md` + references/assets/scripts 폴더 가져오기, 스킬 활성화 및 대화에서 사용
-- [ ] HTTP MCP OAuth와 도구 실행 / stdio 실행 파일 부재 오류
-- [ ] 명령 승인·파일 승인·추가 권한·사용자 질문·MCP 입력 요청
-- [ ] 회전·분할 화면·소프트 키보드·다크 모드·폰 글꼴 확대
-- [ ] 화면을 나갔다 돌아오기, 프로세스 강제 종료, foreground service 알림에서 중지
-- [ ] Android 10 최소 API 및 Android 15+ / 16 KiB 페이지 기기
+- [ ] Install the APK on a Galaxy phone or tablet / cold start
+- [ ] `connectedDebugAndroidTest`: running the packaged Codex and initializing the app-server
+- [ ] ChatGPT device code login success / cancel / logout / persistence after relaunching the app
+- [ ] Model list, reasoning effort, actual response streaming, stopping a task, resuming a chat
+- [ ] Starting the code-mode host and actual tool calls (including packaged name changes)
+- [ ] Choosing an internal storage folder, granting/revoking all files access, checking the shell cwd
+- [ ] Document tool behavior with SD card and cloud document providers
+- [ ] Read, write, create, rename, move and delete, and rejecting stale versions of files modified by another app
+- [ ] Error handling for UTF-8 Korean-text files, binary files, large files and read-only providers
+- [ ] Plugin list, details, install, enable and remove, connecting additional accounts
+- [ ] Importing a `SKILL.md` + references/assets/scripts folder, enabling the skill and using it in a chat
+- [ ] HTTP MCP OAuth and tool execution / missing stdio executable error
+- [ ] Command approval, file approval, additional permissions, user questions, MCP input requests
+- [ ] Rotation, split screen, soft keyboard, dark mode, enlarged phone font
+- [ ] Leaving and returning to the screen, force-stopping the process, stopping from the foreground service notification
+- [ ] Android 10 minimum API and Android 15+ / 16 KiB page devices
 
-플러그인 계정 연결과 모델 동작 검증에는 사용자의 실제 계정이 필요합니다. 검증 기록에는 API 키, OAuth 토큰, 사용자 파일 내용 대신 기기 모델·OS·APK 커밋·단계·결과를 기록합니다.
+Verifying plugin account connections and model behavior requires the user's real account. Validation records include the device model, OS, APK commit, steps and results instead of API keys, OAuth tokens or the contents of user files.
 
-## 0.1.1 모바일 UI 회귀 확인
+## 0.1.1 mobile UI regression checks
 
-- [ ] 기존 0.1.0 위에 업데이트 설치, 로그인·대화·선택한 폴더 유지
-- [ ] 세로/가로에서 상태 표시줄·카메라 영역·제스처 바·3버튼 탐색 영역과 화면이 겹치지 않음
-- [ ] 삼성 키보드/Gboard 열기·닫기 반복: 입력창과 전송 버튼이 키보드 위에 표시되고 빈 여백이 남지 않음
-- [ ] 입력 중 회전/분할 화면: 포커스·초안 유지, 긴 요청은 입력창 내부에서 스크롤
-- [ ] 과거 답변을 읽는 동안 새 토큰이 와도 스크롤 유지, 최신 메시지 버튼으로 복귀
-- [ ] 좁은 320dp 화면, 시스템 글꼴 확대, 다크 모드에서 모델/추론/권한 설정과 파일 메뉴 사용
-- [ ] 뒤로 가기: 키보드 → 가장 위의 창 → 파일 패널/사이드바 → 앱 나가기
-- [ ] 이미지 1장/2장/4장/여러 장 생성, 순차 도착·부분 실패·생성 중 취소·한도 오류 표시
-- [ ] 갤러리 썸네일·스와이프·좌우 버튼, 확대 상태에서 이동, 각 이미지 원본 저장
-- [ ] 앱 종료·대화 재개 후 이미지 유지, 0.1.0에서 누락된 이미지 기록 복원
-- [ ] PNG/JPEG/WebP와 한글/공백 경로, SAF 문서 제공자 이미지, 존재하지 않는 이미지 오류
+- [ ] Install the update over an existing 0.1.0; login, chats and the selected folder are kept
+- [ ] In portrait and landscape, the screen does not overlap the status bar, camera cutout, gesture bar or 3-button navigation area
+- [ ] Repeatedly opening and closing Samsung Keyboard/Gboard: the input field and send button appear above the keyboard with no leftover blank space
+- [ ] Rotation/split screen while typing: focus and draft are kept, and long requests scroll inside the input field
+- [ ] Scroll position is kept while reading earlier replies as new tokens arrive, and the latest-message button returns to the bottom
+- [ ] Using the model/reasoning/permission settings and the file menu on a narrow 320dp screen, with enlarged system font, and in dark mode
+- [ ] Back: keyboard → topmost window → file panel/sidebar → exit the app
+- [ ] Generating 1/2/4/many images, showing sequential arrival, partial failure, cancellation during generation and limit errors
+- [ ] Gallery thumbnails, swiping and left/right buttons, panning while zoomed, saving the original of each image
+- [ ] Images are kept after closing the app and resuming a chat, and image records missing in 0.1.0 are restored
+- [ ] PNG/JPEG/WebP and paths with non-ASCII characters/spaces, images from SAF document providers, errors for nonexistent images
 
-호스트의 Robolectric 검사는 API 29/35에서 네이티브 컨테이너 크기를 검증합니다. DOM 검사는 이미지·입력·메뉴 동작을 검증하며, 실제 WebView 렌더링이나 삼성 키보드 동작을 대신하지 않습니다.
+The host Robolectric checks verify native container sizes on API 29/35. The DOM checks verify image, input and menu behavior, and do not replace actual WebView rendering or Samsung Keyboard behavior.
 
-## 0.1.2 프로젝트·첨부·입력 검증
+## 0.1.2 project, attachment and input validation
 
-- [ ] 원본 인증서로 서명된 0.1.1 위에 `versionCode 3` 덮어 설치; 로그인·기존 대화·폴더·이미지 유지
-- [ ] A/B 두 폴더 등록, 프로젝트 펼치기/접기, 각 대화 열기/새 대화, 앱 종료 후 복원
-- [ ] 네트워크 차단·로그인 전에도 일반/프로젝트 기록 열기
-- [ ] 프로젝트 권한 철회 후 과거 기록 읽기, 폴더 재연결 후 올바른 cwd·파일 도구로 이어서 작업
-- [ ] 일반 대화 ↔ 프로젝트 ↔ 과거 대화 전환 시 텍스트·첨부·멘션·스킬·모델/추론 설정 분리
-- [ ] Android 선택기로 PNG/JPEG + TXT/소스/PDF 등을 한 번에 첨부, 이미지 미리보기·개별 삭제·첨부만 전송
-- [ ] 모델이 첨부 이미지 내용을 실제로 설명하고 일반 파일의 원본 바이트를 읽는지 확인
-- [ ] 파일 선택 취소·제공자 읽기 오류·부분 실패, 전송 실패 시 초안 보존
-- [ ] 선택기 열린 상태에서 Android 활동 재생성/프로세스 회수, 원래 대화의 초안에 첨부 복구
-- [ ] 전송한 첨부를 앱 재시작 후 열고 원본 내보내기; 제공자의 원본 삭제 후에도 앱 사본 유지
-- [ ] `@` 파일·연결된 앱 검색/선택, `$` 활성 스킬 선택 후 실제 도구·스킬 사용
-- [ ] 모델 선택 라디오·지원되는 추론 강도·권한 변경, 설정 분류·라이트/다크/시스템 테마
-- [ ] 휴대폰 하단 시트와 태블릿 좌측 설정 분류, 삼성 키보드 열기/닫기, 긴 첨부명·한글 조합 입력
+- [ ] Install `versionCode 3` over a 0.1.1 signed with the original certificate; login, existing chats, folders and images are kept
+- [ ] Register two folders A/B, expand/collapse projects, open each chat/start a new chat, restore after closing the app
+- [ ] Opening general/project history even with the network blocked or before login
+- [ ] Reading past history after revoking project permission, and continuing work with the correct cwd and file tools after reconnecting the folder
+- [ ] Text, attachments, mentions, skills and model/reasoning settings stay separate when switching between general chat ↔ project ↔ past chat
+- [ ] Attaching PNG/JPEG + TXT/source/PDF etc. at once with the Android picker, image previews, removing individual items, sending attachments only
+- [ ] Confirming the model actually describes the content of attached images and reads the original bytes of regular files
+- [ ] Cancelling file selection, provider read errors, partial failures, and keeping the draft when sending fails
+- [ ] Android activity recreation/process reclaim with the picker open, restoring attachments into the original chat's draft
+- [ ] Opening sent attachments after restarting the app and exporting the originals; the app copy remains after the provider's original is deleted
+- [ ] `@` file and connected app search/selection, `$` active skill selection, then actual tool and skill use
+- [ ] Model selection radio buttons, supported reasoning effort, permission changes, settings categories, light/dark/system theme
+- [ ] Bottom sheet on phones and left settings categories on tablets, opening/closing Samsung Keyboard, long attachment names, Korean IME composition input
 
-0.1.2 호스트 브라우저 검수는 320×640, 390×844, 390×420(축소된 가용 높이), 1280×800에서 모의 네이티브 응답으로 수행합니다. 실제 Android 키보드/파일 선택기/계정 모델 호출을 실행한 결과로 해석하지 않습니다.
+The 0.1.2 host browser review runs with mock native responses at 320×640, 390×844, 390×420 (reduced available height) and 1280×800. It is not to be interpreted as the result of running the real Android keyboard, file picker or account model calls.
 
-## Phone use (0.1.8, 실기기 미확인)
+## Phone use (0.1.8, not verified on a physical device)
 
-[phone use 검증 항목](phone-use.md#verification)에 따라 권한 연결, 명시적 활성화, 다른 앱 조작, 스크린샷과 좌표 일치, 화면 변경 후 이전 좌표 거부, 중지·서비스 재시작을 확인합니다. 기존 파일·플러그인·스킬 작업도 유지되는지 확인합니다.
+Following the [phone use verification items](phone-use.md#verification), check permission connection, explicit enabling, operating other apps, screenshot and coordinate alignment, rejecting old coordinates after the screen changes, and stopping and restarting the service. Also check that existing file, plugin and skill tasks still work.

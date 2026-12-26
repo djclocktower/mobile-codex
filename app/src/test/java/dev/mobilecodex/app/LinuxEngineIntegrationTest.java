@@ -33,9 +33,8 @@ public class LinuxEngineIntegrationTest {
         try {
             JSONObject status = call(engine, "linux.status", obj());
             assertFalse(status.getBoolean("enabled"));
-            assertFalse(status.getBoolean("busy"));
+            assertFalse(status.getBoolean("busy")); assertFalse(status.getBoolean("installed"));
             JSONObject snapshot = call(engine, "state", obj());
-            assertFalse(snapshot.getJSONObject("linux").getBoolean("installed"));
             assertFalse(snapshot.getBoolean("ready"));
         } finally { engine.io.shutdownNow(); }
     }
@@ -46,23 +45,17 @@ public class LinuxEngineIntegrationTest {
         running.put("another-chat", "active-turn");
         try {
             try { call(engine, "linux.remove", obj()); fail("Running work must block removal"); }
-            catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("진행 중인 작업")); }
+            catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("Stop the current task first")); }
             assertEquals("active-turn", running.get("another-chat"));
         } finally { engine.io.shutdownNow(); }
     }
     @Test public void linuxInstructionsUseNormalShellApprovalsAndDoNotPretendInstallation() {
-        assertTrue(Engine.linuxInstructions(obj("enabled", true, "installed", false), false).contains("disabled"));
-        assertFalse(Engine.linuxInstructions(obj("enabled", false, "installed", true), false).contains("mc-linux --"));
-        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true), false);
+        assertTrue(Engine.linuxInstructions(obj("enabled", true, "installed", false)).contains("disabled"));
+        assertFalse(Engine.linuxInstructions(obj("enabled", false, "installed", true)).contains("mc-linux --"));
+        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true));
         assertTrue(enabled.contains("mc-linux --"));
         assertTrue(enabled.contains("normal approval policy"));
         assertTrue(enabled.contains("/workspace"));
         assertTrue(enabled.contains("not automatically available"));
-    }
-    @Test public void officialLinuxRuntimeAlreadyHasLinuxShellAccess() {
-        String enabled = Engine.linuxInstructions(obj("enabled", true, "installed", true), true);
-        assertTrue(enabled.contains("Run Linux commands directly"));
-        assertFalse(enabled.contains("mc-linux"));
-        assertTrue(enabled.contains("normal approval policy"));
     }
 }

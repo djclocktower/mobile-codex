@@ -1,15 +1,20 @@
 {
-  "package": "@mmmbuto/codex-cli-termux",
-  "version": "0.162.1-termux.1-live-v3.0541cab9daad",
-  "upstreamVersion": "0.162.1-termux.1",
-  "url": "https://github.com/nokryong/mobile-codex/releases/download/runtime-0.162.1-live-v3/codex-live-runtime.tgz",
-  "integrity": "sha512-iJRAeNnZt0bjCBQNpTp6bXN6tUX+fuuPzPAoqa0UdhNapwkqqQDoTePaDUwq6buuIgdezOSs0lD+u3bMqaoTVw==",
-  "source": "https://github.com/DioNanos/codex-termux/tree/c382cb99717bbaedd0e79c61835ddfc966423424",
-  "patchSource": "https://github.com/nokryong/mobile-codex/releases/download/runtime-0.162.1-live-v3/codex-live-voices-v3.patch",
-  "patchSha256": "1a1e93142e3a97c37ee43c7300cb48a8374543d48f1f8569a6e1190301c6d5ca",
-  "correspondingSource": "https://github.com/nokryong/mobile-codex/releases/download/runtime-0.162.1-live-v3/codex-live-source.tar.gz",
+  "version": "0.180.0",
+  "packages": {
+    "codex": {
+      "version": "0.180.0",
+      "filename": "pool/main/c/codex/codex_0.180.0_aarch64.deb",
+      "sha256": "60c1bb82bde444d4e8cc6ba1acc260ef70cffc6be76b83d32c3741a5907ba9c0"
+    },
+    "openssl": {
+      "version": "1:4.1.1",
+      "filename": "pool/main/o/openssl/openssl_1:4.1.1_aarch64.deb",
+      "sha256": "7fc9cc8ce4e8212cabb70d782dbfdebffab1a42a5f9aee15b706be19e51a5368"
+    }
+  },
+  "source": "https://github.com/openai/codex/tree/rust-v0.180.0",
+  "recipe": "https://github.com/termux/termux-packages/tree/master/packages/codex",
   "license": "Apache-2.0",
   "abi": "arm64-v8a",
-  "minimumAndroidApi": 29,
-  "hostNameOccurrences": 3
+  "minimumAndroidApi": 29
 }

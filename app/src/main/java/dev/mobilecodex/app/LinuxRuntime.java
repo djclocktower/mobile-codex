@@ -23,12 +23,12 @@ import static dev.mobilecodex.app.core.Json.*;
 
 /** Optional, on-demand Arch Linux ARM runtime. It never downloads until install() is called. */
 public final class LinuxRuntime implements AutoCloseable {
-    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled", VOICE_ENABLED = "voiceEnabled";
+    private static final String PREFS = "settings", ENABLED = "linuxRuntimeEnabled";
     private static final String ROOTFS = "rootfs", READY = ".mobile-codex-ready";
     private final Context context;
     private final DevTools devTools;
     private final Runnable onChanged;
-    private final File home, rootfs, script, manifestFile, wrapperState;
+    private final File home, rootfs, agentRoot, script, manifestFile, wrapperState;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private JSONObject manifest;
@@ -42,6 +42,7 @@ public final class LinuxRuntime implements AutoCloseable {
     public LinuxRuntime(Context context, DevTools devTools, Runnable onChanged) {
         this.context = context.getApplicationContext(); this.devTools = devTools; this.onChanged = onChanged;
         home = new File(this.context.getFilesDir(), "linux"); rootfs = new File(home, ROOTFS);
+        agentRoot = new File(home,"agent-rootfs");
         script = new File(home, "runtime.py"); manifestFile = new File(home, "manifest.json"); wrapperState = new File(home, "state.json");
         try {
             manifest = new JSONObject(readAsset("linux/manifest.json"));
@@ -54,6 +55,9 @@ public final class LinuxRuntime implements AutoCloseable {
         }
         if (installed()) state = "ready";
         try { persistWrapperState(); } catch (IOException e) { state = "error"; error = safeError(e); }
+        // Versions before 0.6.0-beta.8 kept downloaded copies of Codex here. Codex comes with the app.
+        Path copies = new File(this.context.getFilesDir(), "codex-linux-releases").toPath();
+        if (Files.exists(copies)) worker.execute(() -> { try { deleteTree(copies); } catch (IOException later) { /* The next start tries again. */ } });
     }
 
     public synchronized JSONObject status() {
@@ -62,19 +66,19 @@ public final class LinuxRuntime implements AutoCloseable {
         long archive = manifest == null ? 0 : manifest.optLong("compressedBytes");
         long required = manifest == null ? 0 : archive + manifest.optLong("maximumUncompressedBytes") + manifest.optLong("installationMarginBytes");
         return obj("supported", supported(), "installed", installed, "hasFiles", hasFiles(), "enabled", enabled && installed,
-            "voiceEnabled", voiceEnabled(), "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
+            "busy", busy, "state", installed && !busy && !state.equals("error") ? "ready" : state,
             "downloadedBytes", downloaded, "totalBytes", total == 0 ? archive : total,
             "downloadBytes", archive, "requiredFreeBytes", required, "availableBytes", available,
-            "label", manifest == null ? "Linux" : manifest.optString("distribution", "Linux"), "error", error);
+            "error", error);
     }
 
     /** Starts a fresh staged installation. This method is intentionally the only download entrypoint. */
     public synchronized void install(File codexHome, File aliases) {
-        if (busy) throw new IllegalStateException(t("Linux 설치가 이미 진행 중입니다."));
-        if (!supported()) throw new IllegalStateException(t("이 기기에서는 Linux 런타임을 지원하지 않습니다."));
+        if (busy) throw new IllegalStateException(t("Linux installation is already in progress."));
+        if (!supported()) throw new IllegalStateException(t("This device does not support the Linux runtime."));
         if (installed()) { state = "ready"; changed(); return; }
-        if (hasFiles()) throw new IllegalStateException(t("이전 Linux 설치 파일이 완전하지 않습니다. 삭제한 뒤 다시 설치해 주세요."));
-        if (availableBytes() < requiredFreeBytes()) throw new IllegalStateException(t("Linux 런타임 설치에 필요한 저장 공간이 부족합니다."));
+        if (hasFiles()) throw new IllegalStateException(t("The previous Linux installation is incomplete. Remove it, then install again."));
+        if (availableBytes() < requiredFreeBytes()) throw new IllegalStateException(t("There is not enough free space to install the Linux runtime."));
         busy = true; cancelled.set(false); error = ""; downloaded = 0; total = manifest.optLong("compressedBytes"); state = "downloading";
         changed();
         worker.execute(() -> installWorker(codexHome, aliases));
@@ -94,8 +98,8 @@ public final class LinuxRuntime implements AutoCloseable {
     }
 
     public synchronized void setEnabled(boolean value) {
-        if (busy) throw new IllegalStateException(t("Linux 설치가 끝난 뒤에 변경해 주세요."));
-        if (value && !installed()) throw new IllegalStateException(t("먼저 Linux 런타임을 설치해 주세요."));
+        if (busy) throw new IllegalStateException(t("Wait for Linux installation to finish before changing this setting."));
+        if (value && !installed()) throw new IllegalStateException(t("Install the Linux runtime first."));
         boolean previous = enabled;
         enabled = value;
         try { persistWrapperState(); }
@@ -105,25 +109,13 @@ public final class LinuxRuntime implements AutoCloseable {
         changed();
     }
 
-    public synchronized boolean voiceEnabled() {
-        // This is the user’s preference. A damaged installation must not opt them out.
-        return context.getSharedPreferences(PREFS, 0).getBoolean(VOICE_ENABLED, false);
-    }
-
-    public synchronized void setVoiceEnabled(boolean value) {
-        if (value && (!enabled || !installed()))
-            throw new IllegalStateException(t("먼저 Linux 환경을 켜 주세요."));
-        context.getSharedPreferences(PREFS, 0).edit().putBoolean(VOICE_ENABLED, value).apply();
-        changed();
-    }
-
     /** Explicit UI removal only. It removes the isolated rootfs, never a workspace or Codex home. */
     public synchronized void remove() {
-        if (busy) throw new IllegalStateException(t("Linux 설치가 진행 중일 때는 삭제할 수 없습니다."));
+        if (busy) throw new IllegalStateException(t("Linux cannot be removed while installation is running."));
         try {
-            deleteTree(rootfs.toPath()); cleanupStaging();
+            deleteTree(agentRoot.toPath()); deleteTree(rootfs.toPath()); cleanupStaging();
             enabled = false; state = "not_installed"; error = ""; downloaded = total = 0;
-            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).remove(VOICE_ENABLED).apply();
+            context.getSharedPreferences(PREFS, 0).edit().putBoolean(ENABLED, false).apply();
             persistWrapperState();
         } catch (IOException e) { state = "error"; error = safeError(e); }
         changed();
@@ -131,13 +123,19 @@ public final class LinuxRuntime implements AutoCloseable {
 
     /** Creates the host process that invokes PRoot; it never falls back to host tools. */
     public ProcessBuilder command(String command, File cwd, File codexHome, File aliases) {
+        return command(command,cwd,codexHome,aliases,rootfs);
+    }
+    synchronized ProcessBuilder agentCommand(String command, File cwd, File codexHome, File aliases) {
+        return command(command,cwd,codexHome,aliases,installedAt(agentRoot)?agentRoot:rootfs);
+    }
+    private ProcessBuilder command(String command,File cwd,File codexHome,File aliases,File rootfs) {
         synchronized (this) {
-            if (!installed() || !enabled) throw new IllegalStateException(t("Linux 런타임이 설치 또는 활성화되지 않았습니다."));
+            if (!installed() || !enabled) throw new IllegalStateException(t("The Linux runtime is not installed or enabled."));
         }
         try {
             copyRuntimeAssets();
             File selected = cwd == null ? null : cwd.getCanonicalFile();
-            if (selected == null || !selected.isDirectory()) throw new IOException(t("선택한 작업 폴더를 찾을 수 없습니다."));
+            if (selected == null || !selected.isDirectory()) throw new IOException(t("The selected working folder could not be found."));
             File proot = nativeFile("libproot.so"), loader = nativeFile("libproot_loader.so");
             File python = new File(devTools.prepare(), "bin/python3");
             List<String> argv = new ArrayList<>(List.of(python.getAbsolutePath(), script.getAbsolutePath(), "run",
@@ -290,7 +288,8 @@ public final class LinuxRuntime implements AutoCloseable {
 
     private synchronized void setState(String next) { state = next; changed(); }
     private void checkCancelled() throws IOException { if (cancelled.get()) throw new IOException("cancelled"); }
-    private synchronized boolean installed() {
+    private synchronized boolean installed() {return installedAt(rootfs);}
+    private boolean installedAt(File rootfs) {
         Path marker = new File(rootfs, READY).toPath();
         try { return Files.isDirectory(rootfs.toPath(), LinkOption.NOFOLLOW_LINKS) &&
             Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) && Files.size(marker) <= 128 && manifest != null &&

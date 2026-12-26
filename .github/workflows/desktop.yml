@@ -1,0 +1,94 @@
+name: PC app
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/rooms/**', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['desktop/**', 'app/src/main/java/**', 'app/src/main/assets/web/**', 'app/src/main/assets/rooms/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+          - { name: Linux, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle # Maven Central refuses runners that download everything each time
+          cache-dependency-path: |
+            desktop/*.gradle
+            gradle/wrapper/gradle-wrapper.properties
+      - name: Find the Windows installer toolset
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # jpackage builds the .msi with WiX 3, which the runner has but does not put on PATH.
+          if [ -n "$WIX" ]; then cygpath -w "$WIX/bin" >> "$GITHUB_PATH"; fi
+      - name: Fetch the bundled programs
+        shell: bash
+        run: ./gradlew -p desktop --no-daemon bundledTools
+      - name: Test, including a real run of Codex and both agent CLIs
+        shell: bash
+        env:
+          ENSEMBLE_LIVE_TESTS: '1'
+        run: ./gradlew -p desktop --no-daemon test
+      - name: Build the installer
+        shell: bash
+        run: ./gradlew -p desktop --no-daemon installer
+      - name: Name the installer
+        shell: bash
+        working-directory: desktop/build
+        run: |
+          ls -l installer
+          if [ "$RUNNER_OS" = Windows ]; then mv installer/*.msi Ensemble-Windows.msi
+          elif [ "$RUNNER_OS" = macOS ]; then mv installer/*.dmg "Ensemble-macOS-$(uname -m).dmg"
+          else mv installer/*.deb Ensemble-Linux.deb; fi
+      - name: Install it the way a user would, and start it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = Resolve-Path desktop/build/Ensemble-Windows.msi
+          $install = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "msiexec exited with $($install.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'EnsembleApp'
+          foreach ($file in 'Ensemble.exe', 'app\tools\node\node.exe', 'app\tools\codex\bin\codex.exe', 'app\tools\python\python.exe', 'app\tools\git\cmd\git.exe') {
+            if (-not (Test-Path (Join-Path $app $file))) { throw "The installed app is missing $file" }
+          }
+          if (-not (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Ensemble.lnk')) { throw 'No Start menu entry' }
+          # The installer opens the app when it finishes: it must be serving and showing its window.
+          $status = 0; $window = $null
+          foreach ($attempt in 1..45) {
+            Start-Sleep -Seconds 2
+            try { $status = (Invoke-WebRequest http://127.0.0.1:47600/index.html -SkipHttpErrorCheck -TimeoutSec 5).StatusCode } catch { $status = 0 }
+            $window = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--app=file:///*open.html*' } | Select-Object -First 1
+            if ($status -and $window) { break }
+          }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'Ensemble.exe', 'msedge.exe', 'chrome.exe' } | ForEach-Object { "$($_.Name): $($_.CommandLine)" } | Select-Object -First 12
+          # A stranger to the session is refused, which shows the installed app is serving.
+          if ($status -ne 403) { throw "The installed app did not start by itself (status $status)" }
+          if (-not $window) { throw 'The app started but did not open its window' }
+          Get-Process Ensemble -ErrorAction SilentlyContinue | Stop-Process -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ensemble-pc-${{ matrix.name }}
+          path: |
+            desktop/build/Ensemble-*.msi
+            desktop/build/Ensemble-*.dmg
+            desktop/build/Ensemble-*.deb
+          if-no-files-found: error
+          compression-level: 0

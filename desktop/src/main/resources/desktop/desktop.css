@@ -1,0 +1,20 @@
+/* What only the PC app shows: its own dialogs, the offline banner and the drop hint. Uses the app's design tokens. */
+.desktop-dialog { width: min(36rem, calc(100vw - 2rem)); max-height: min(42rem, calc(100dvh - 2rem)); padding: 0; border: 0; border-radius: var(--r-xl); background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--line), var(--shadow-3); overflow: hidden; }
+.desktop-dialog[open] { display: flex; flex-direction: column; animation: pop var(--med) var(--ease); }
+.desktop-dialog::backdrop { background: var(--scrim); }
+.desktop-dialog h2 { padding: var(--s5) var(--s5) var(--s3); font-size: var(--t-lg); }
+.desktop-body { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; padding: 0 var(--s5) var(--s4); overflow: auto; }
+.desktop-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s5) var(--s4); border-top: 1px solid var(--line); }
+.desktop-first { margin-inline-end: auto; }
+.desktop-places { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.desktop-folders { flex: 1; min-height: 14rem; max-height: 46vh; padding: var(--s1); border-radius: var(--r-md); background: var(--sunken); overflow: auto; }
+.desktop-folder { display: block; width: 100%; min-height: var(--row); padding: var(--s1) var(--s3); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.desktop-folder:hover { background: var(--hover); }
+.desktop-folder:focus-visible { outline-offset: -2px; }
+.desktop-none { padding: var(--s3); color: var(--text-2); }
+.desktop-note { color: var(--bad); font-size: var(--t-sm); } .desktop-note:empty { display: none; }
+
+.desktop-banner, .desktop-hint { display: none; position: fixed; left: 50%; transform: translateX(-50%); z-index: 90; padding: var(--s2) var(--s4); border-radius: var(--r-lg); font-size: var(--t-sm); font-weight: 550; box-shadow: var(--shadow-3); }
+.desktop-banner { top: var(--s3); background: var(--bad-bg); color: var(--bad); }
+.desktop-hint { bottom: var(--s12); background: var(--ink); color: var(--on-ink); pointer-events: none; }
+.desktop-offline .desktop-banner, .desktop-drop .desktop-hint { display: block; }

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Pin the newest published Android Codex runtime in tools/runtime-lock.json.
+"""Pin the newest Android build of Codex in tools/runtime-lock.json.
 
-Reads the npm registry's "latest" dist-tag, and only moves forward. The
-archive checksum comes from the registry's own sha512 integrity, which
-prepare_runtime.py verifies again before packaging. Nothing is downloaded or
-executed here; CI builds and checks the new runtime in the pull request.
+Reads the package index of Termux and only moves forward. The packages are
+pinned by the index's own SHA-256, which prepare_runtime.py verifies before
+packaging. Nothing is downloaded or executed here; CI builds and checks the
+new runtime in the pull request.
 """
 import argparse
 import json
@@ -13,85 +13,67 @@ from pathlib import Path
 import re
 import urllib.request
 
+import prepare_devtools as termux
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'tools/runtime-lock.json'
-REGISTRY = 'https://registry.npmjs.org/'
-# Files that name the bundled runtime version for users and licence notices.
-VERSION_TEXT = ['README.md', 'README.ko.md', 'THIRD_PARTY_NOTICES.md', 'app/src/main/assets/web/index.html',
-                'app/src/main/assets/web/translations.js', 'app/src/main/assets/translations-en.json']
+NOTICES = ROOT / 'THIRD_PARTY_NOTICES.md'
 
 
 def version_key(version):
-    """0.156.1 < 0.156.1-termux.1 < 0.156.1-termux.2 < 0.157.0; other prereleases are ignored."""
-    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-termux\.(\d+))?', version)
-    if not match:
-        return None
-    major, minor, patch, rebuild = match.groups()
-    return int(major), int(minor), int(patch), int(rebuild or 0)
+    """0.180.0 < 0.180.0-1 (packaged again) < 0.181.0; anything else, such as a prerelease, is ignored."""
+    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-(\d+))?', version)
+    return tuple(int(part or 0) for part in match.groups()) if match else None
 
 
-def newer_release(lock, metadata):
-    # A stock npm archive would discard the device-tested Live voice patch.
-    if lock.get('patchSha256'):
-        return None
-    latest = metadata.get('dist-tags', {}).get('latest', '')
-    current, candidate = version_key(lock['version']), version_key(latest)
+def pinned(name, record):
+    filename, sha256 = record.get('Filename', ''), record.get('SHA256', '')
+    if not re.fullmatch(r'[0-9a-f]{64}', sha256):
+        raise ValueError(f'{name} has no SHA-256; refusing to pin it')
+    if not re.fullmatch(r'pool/main/[A-Za-z0-9.+:~_/-]+_aarch64\.deb', filename) or '..' in filename:
+        raise ValueError(f'{name} has an unexpected file name')
+    return {'version': record['Version'], 'filename': filename, 'sha256': sha256}
+
+
+def updated_lock(lock, index):
+    """The lock for a newer Codex, or None. Its libraries come from the same index, which built them together."""
+    current, candidate = version_key(lock['packages']['codex']['version']), version_key(index['codex']['Version'])
     if candidate is None or current is None or candidate <= current:
         return None
-    dist = metadata['versions'][latest]['dist']
-    if not str(dist.get('integrity', '')).startswith('sha512-'):
-        raise ValueError(f'{latest} has no sha512 integrity; refusing to pin it')
-    if not dist.get('tarball', '').startswith(REGISTRY):
-        raise ValueError(f'{latest} is not served by the npm registry')
-    return latest, dist
+    version = '.'.join(map(str, candidate[:3]))
+    return dict(lock, version=version, packages={name: pinned(name, index[name]) for name in lock['packages']},
+                source=f'https://github.com/openai/codex/tree/rust-v{version}')
 
 
-def updated_lock(lock, version, dist):
-    if lock.get('patchSha256'):
-        raise ValueError('Patched runtime requires an explicit source and device review')
-    source = re.sub(r'/tree/v[^/]+$', '/tree/v' + version, lock['source'])
-    return dict(lock, version=version, url=dist['tarball'], integrity=dist['integrity'], source=source)
-
-
-def replace_version_text(text, old, new):
-    # Only exact runtime mentions: package@version, tag URLs and the settings footer.
-    patterns = [(f'codex-cli-termux@{old}', f'codex-cli-termux@{new}'), (f'/tree/v{old}', f'/tree/v{new}'),
-                (f'Codex 포트 {old}', f'Codex 포트 {new}'), (f'Codex port {old}', f'Codex port {new}')]
-    for before, after in patterns:
+def replace_versions(text, old, new):
+    """Only exact mentions of what is bundled."""
+    openssl = [lock['packages']['openssl']['version'].split(':')[-1].split('-')[0] for lock in (old, new)]
+    for before, after in [(f"Codex {old['version']} (", f"Codex {new['version']} ("), (f"/tree/rust-v{old['version']}", f"/tree/rust-v{new['version']}"),
+                          (f'OpenSSL {openssl[0]} (', f'OpenSSL {openssl[1]} (')]:
         text = text.replace(before, after)
     return text
 
 
-def fetch_metadata(package):
-    request = urllib.request.Request(REGISTRY + package.replace('/', '%2f'), headers={'Accept': 'application/json'})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--metadata', type=Path, help='registry JSON for offline use')
+    parser.add_argument('--index', type=Path, help='package index for offline use')
     args = parser.parse_args()
-    lock = json.loads(LOCK.read_text())
-    metadata = json.loads(args.metadata.read_text()) if args.metadata else fetch_metadata(lock['package'])
-    release = newer_release(lock, metadata)
-    outputs = {'changed': 'false', 'previous': lock['version'], 'version': lock['version']}
-    if release:
-        version, dist = release
-        LOCK.write_text(json.dumps(updated_lock(lock, version, dist), indent=2) + '\n')
-        for name in VERSION_TEXT:
-            path = ROOT / name
-            if path.exists():
-                path.write_text(replace_version_text(path.read_text(encoding='utf-8'), lock['version'], version), encoding='utf-8')
-        outputs.update(changed='true', version=version)
-        print(f"Pinned {lock['package']} {lock['version']} -> {version}")
-    elif lock.get('patchSha256'):
-        print(f"{lock['package']} {lock['version']} is pinned with a source patch; review upstream updates manually")
+    if args.index:
+        text = args.index.read_text(encoding='utf-8')
     else:
-        print(f"{lock['package']} {lock['version']} is already the newest release")
+        with urllib.request.urlopen(termux.INDEX_URL, timeout=60) as response:
+            text = response.read().decode('utf-8')
+    lock = json.loads(LOCK.read_text())
+    new = updated_lock(lock, termux.parse_control(text))
+    if new:
+        LOCK.write_text(json.dumps(new, indent=2) + '\n')
+        NOTICES.write_text(replace_versions(NOTICES.read_text(encoding='utf-8'), lock, new), encoding='utf-8')
+        print(f"Pinned Codex {lock['version']} -> {new['version']}")
+    else:
+        print(f"Codex {lock['version']} is already the newest release")
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-            for key, value in outputs.items():
+            for key, value in {'changed': 'true' if new else 'false', 'previous': lock['version'], 'version': (new or lock)['version']}.items():
                 out.write(f'{key}={value}\n')
 
 

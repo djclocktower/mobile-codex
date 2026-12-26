@@ -23,7 +23,6 @@ public class LinuxRuntimeTest {
         LinuxRuntime runtime = new LinuxRuntime(context, new DevTools(context), () -> {});
         assertFalse(runtime.status().optBoolean("enabled"));
         assertFalse(runtime.status().optBoolean("installed"));
-        assertFalse(runtime.status().getBoolean("voiceEnabled"));
         assertEquals("not_installed", runtime.status().optString("state"));
         runtime.close();
     }
@@ -54,6 +53,18 @@ public class LinuxRuntimeTest {
         } finally { runtime.close(); }
     }
 
+    @Test public void copiesOfCodexFromOlderVersionsAreRemovedAtTheStart() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        Path copies = new File(context.getFilesDir(), "codex-linux-releases").toPath(), chats = new File(context.getFilesDir(), ".codex").toPath();
+        Files.createDirectories(copies.resolve("0.174.0/bin")); Files.createFile(copies.resolve("0.174.0/bin/codex")); Files.createFile(copies.resolve("current"));
+        Files.createDirectories(chats); Files.createSymbolicLink(copies.resolve("home"), chats); Files.createFile(chats.resolve("keep"));
+        LinuxRuntime runtime = new LinuxRuntime(context, new DevTools(context), () -> {});
+        try {
+            for (int i = 0; i < 100 && Files.exists(copies); i++) Thread.sleep(50);
+            assertFalse(Files.exists(copies)); assertTrue(Files.exists(chats.resolve("keep")));
+        } finally { runtime.close(); }
+    }
+
     @Test public void togglePersistsForAlreadyRunningShellsAndRollsBackWhenWriteFails() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         context.getSharedPreferences("settings", 0).edit().remove("linuxRuntimeEnabled").commit();
@@ -70,11 +81,8 @@ public class LinuxRuntimeTest {
         Files.write(root.resolve(".mobile-codex-ready"), pinned.getString("id").getBytes(StandardCharsets.UTF_8));
         try {
             runtime.setEnabled(true);
-            runtime.setVoiceEnabled(false);
-            assertFalse(runtime.status().getBoolean("voiceEnabled"));
-            runtime.setVoiceEnabled(true);
             try (LinuxRuntime reloaded = new LinuxRuntime(context, new DevTools(context), () -> {})) {
-                assertTrue(reloaded.status().getBoolean("voiceEnabled"));
+                assertTrue(reloaded.status().getBoolean("enabled"));
             }
             assertTrue(new JSONObject(new String(Files.readAllBytes(home.resolve("state.json")), StandardCharsets.UTF_8)).getBoolean("enabled"));
             runtime.setEnabled(false);

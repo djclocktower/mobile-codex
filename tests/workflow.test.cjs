@@ -11,7 +11,7 @@ function job(name) {
 test('required checks gate Android work; only trusted private artifact uploads tolerate quota failures',()=>{
  const checks=job('checks'),build=job('build');
  assert.match(checks,/npm test/);
- assert.match(checks,/npm run test:layout/);
+ assert.match(checks,/npm run test:screen/);
  assert.match(checks,/unittest discover/);
  assert.doesNotMatch(checks,/setup-android|gradlew|prepare_runtime|sdkmanager/);
  assert.match(build,/^    needs: checks$/m);
@@ -36,7 +36,7 @@ test('required checks gate Android work; only trusted private artifact uploads t
   }
  }
  assert.equal(optionalCount,optionalUploads.size,'all expected private quota fallbacks are present');
- const androidStep=build.slice(build.indexOf('- name: Build and check Android app'),build.indexOf('- name: Verify Android'));
+ const androidStep=build.slice(build.indexOf('- name: Build and check Android app'),build.indexOf('- name: Build APK without'));
  assert.doesNotMatch(androidStep,/always\(|failure\(/);
 });
 test('cached packaging outputs are exact-keyed and still verified',()=>{

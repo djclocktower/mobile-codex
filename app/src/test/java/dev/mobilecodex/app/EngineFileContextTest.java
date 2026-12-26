@@ -34,19 +34,17 @@ public class EngineFileContextTest {
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();
-        new File(context.getFilesDir(), "sessions.json").delete();
-        new File(context.getFilesDir(), "sessions.json.tmp").delete();
+        SavedChats.clear(context);
         engine = new Engine(context);
         source = new File(new File(context.getFilesDir(), "workspace"), "file-context-test.txt");
         Files.write(source.toPath(), "original".getBytes(StandardCharsets.UTF_8));
     }
     @After public void after() throws Exception {
         engine.io.shutdownNow();
-        java.lang.reflect.Field field = Engine.class.getDeclaredField("approvalTimer"); field.setAccessible(true);
+        java.lang.reflect.Field field = Engine.class.getDeclaredField("timer"); field.setAccessible(true);
         ((ScheduledExecutorService) field.get(engine)).shutdownNow();
         Files.deleteIfExists(source.toPath());
-        new File(context.getFilesDir(), "sessions.json").delete();
-        new File(context.getFilesDir(), "sessions.json.tmp").delete();
+        SavedChats.clear(context);
         context.getSharedPreferences("projects", 0).edit().clear().commit();
         context.getSharedPreferences("workspace", 0).edit().clear().commit();
         context.getSharedPreferences("settings", 0).edit().clear().commit();
@@ -59,32 +57,13 @@ public class EngineFileContextTest {
     private JSONObject handle(String action, JSONObject args) throws Exception { return request(action, args).get(5, TimeUnit.SECONDS); }
     private void assertStale(CompletableFuture<JSONObject> result) throws Exception {
         try { result.get(5, TimeUnit.SECONDS); fail("stale file operations must fail"); }
-        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("프로젝트가 바뀌었습니다")); }
+        catch (ExecutionException expected) { assertTrue(expected.getCause().getMessage().contains("The project changed")); }
     }
-    @Test public void scopedFileRequestsRejectAnotherWorkspaceBeforeReadingOrMutating() throws Exception {
-        for (String action : new String[]{"files.list", "files.search", "files.read", "files.mention", "images.read"}) {
+    @Test public void scopedFileRequestsRejectAnotherWorkspaceBeforeReading() throws Exception {
+        for (String action : new String[]{"files.list", "files.search", "files.read", "images.read"}) {
             assertStale(request(action, obj("workspaceKey", "another-project", "path", source.getName(), "query", "file-context")));
         }
-        JSONObject original = handle("files.read", obj("workspaceKey", "", "path", source.getName()));
-        assertStale(request("files.mutate", obj("workspaceKey", "another-project", "operation", "mobile_write", "arguments",
-            obj("path", source.getName(), "content", "wrong-project-edit", "expectedSha256", original.getString("sha256")))));
         assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));
         assertEquals("original", handle("files.read", obj("path", source.getName())).getString("content"));
-    }
-    @Test public void approvingAnOldFileMutationAfterProjectSwitchDoesNotModifyTheOriginalFile() throws Exception {
-        CompletableFuture<Engine.Approval> shown = new CompletableFuture<>();
-        engine.attach(new Engine.Ui() {
-            public void event(String name, JSONObject data) {}
-            public void approval(Engine.Approval approval) { shown.complete(approval); }
-        });
-        JSONObject original = handle("files.read", obj("workspaceKey", "", "path", source.getName()));
-        CompletableFuture<JSONObject> mutation = request("files.mutate", obj("workspaceKey", "", "operation", "mobile_write", "arguments",
-            obj("path", source.getName(), "content", "pending edit", "expectedSha256", original.getString("sha256"))));
-        Engine.Approval approval = shown.get(5, TimeUnit.SECONDS);
-        handle("projects.create", obj("name", "Another project"));
-        assertFalse(handle("state", obj()).getJSONObject("workspace").getString("key").isEmpty());
-        approval.decision.complete(true);
-        assertStale(mutation);
-        assertEquals("original", new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8));
     }
 }

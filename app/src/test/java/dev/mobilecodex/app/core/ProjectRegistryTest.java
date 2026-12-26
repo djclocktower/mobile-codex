@@ -13,7 +13,6 @@ public class ProjectRegistryTest {
         assertEquals("project-1", restored.selectedKey());
         assertEquals("content://provider/tree/new", restored.get("project-1").uri);
         JSONArray entries = restored.entries(project -> project.uri.contains("new"));
-        assertTrue(entries.getJSONObject(0).getBoolean("selected"));
         assertTrue(entries.getJSONObject(0).getBoolean("available"));
     }
 
@@ -23,8 +22,6 @@ public class ProjectRegistryTest {
         assertEquals("project-a", registry.restoreLegacyKey("thread-a", "", "A"));
         assertEquals("", registry.restoreLegacyKey("thread-lost", "", "Forgotten"));
         assertEquals("", registry.restoreLegacyKey("thread", "old-key", "A"));
-        registry.ensurePlaceholder("imported-unbound", "Imported");
-        assertEquals("imported-unbound", registry.restoreLegacyKey("thread", "imported-unbound", "Imported"));
     }
     @Test public void removedProjectStaysTombstonedAcrossRestartAndIsNotRestoredByHistory() {
         ProjectRegistry registry = new ProjectRegistry();
@@ -48,5 +45,12 @@ public class ProjectRegistryTest {
         assertEquals("My project", restored.get("project-a").name);
         assertEquals("content://provider/tree/a", restored.get("project-a").uri);
         assertEquals("project-a", restored.selectedKey());
+    }
+    @Test public void aFolderBelongsToOneProject() {
+        ProjectRegistry registry = new ProjectRegistry();
+        registry.put("content://one", "A", "a"); registry.put("content://two", "B", "b"); String before = registry.toJson();
+        assertEquals("a", registry.keyOf("content://one")); assertEquals("", registry.keyOf("content://three"));
+        assertThrows(IllegalArgumentException.class, () -> registry.put("content://one", "B", "b"));
+        assertEquals(before, registry.toJson());
     }
 }

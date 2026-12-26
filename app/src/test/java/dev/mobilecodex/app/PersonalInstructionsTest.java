@@ -22,6 +22,7 @@ public class PersonalInstructionsTest {
     @Before public void before() { context = RuntimeEnvironment.getApplication(); remove(new File(context.getFilesDir(), ".codex")); remove(new File(context.getFilesDir(), "codex")); context.getSharedPreferences("codex-home-migration", 0).edit().clear().commit(); }
     @After public void after() { remove(new File(context.getFilesDir(), ".codex")); remove(new File(context.getFilesDir(), "codex")); context.getSharedPreferences("codex-home-migration", 0).edit().clear().commit(); }
     private static void remove(File value) { File[] children = value.listFiles(); if (children != null) for (File child : children) remove(child); value.delete(); }
+    private JSONObject open(Engine engine, String id) throws Exception { handle(engine, "chat.open", obj("id", id)); return handle(engine, "state", obj()); }
     private JSONObject handle(Engine engine, String action, JSONObject args) throws Exception {
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
         engine.handle(action, args, (value, error) -> { if (error == null) result.complete(value); else result.completeExceptionally(error); });
@@ -40,7 +41,7 @@ public class PersonalInstructionsTest {
         assertFalse(fallback.getBoolean("overridden"));
         assertTrue(fallback.getString("activePath").endsWith("AGENTS.md"));
         assertEquals("Always test.", fallback.getString("content"));
-        assertTrue(fallback.getString("notice").contains("다시 활성화"));
+        assertTrue(fallback.getString("notice").contains("AGENTS.md is active again"));
     }
     @Test public void failedAtomicWriteRetainsExistingData() throws Exception {
         File blocked = new File(CodexHome.open(context).root(), "blocked");
@@ -51,24 +52,23 @@ public class PersonalInstructionsTest {
     @Test public void engineActionsSaveOfflineAndStopTheRuntimeForReload() throws Exception {
         Engine engine = new Engine(context);
         engine.setTestTransport((method, params) -> { throw new AssertionError(method); });
-        handle(engine, "runtime.start", new JSONObject());
-        JSONObject saved = handle(engine, "instructions.save", obj("content", "Use Korean."));
+        OnEngine.start(engine);
+        JSONObject saved = handle(engine, "instructions.save", obj("content", "Use British English."));
         assertTrue(saved.getString("path").endsWith("AGENTS.md"));
         assertFalse(handle(engine, "state", new JSONObject()).getBoolean("ready"));
         Engine reopened = new Engine(context);
-        assertEquals("Use Korean.", handle(reopened, "instructions.read", new JSONObject()).getString("content"));
+        assertEquals("Use British English.", handle(reopened, "instructions.read", new JSONObject()).getString("content"));
         engine.io.shutdownNow(); reopened.io.shutdownNow();
     }
     @Test public void savingInstructionsForcesTheSameThreadToResumeInTheNextServer() throws Exception {
-        File sessions = new File(context.getFilesDir(), "sessions.json");
-        dev.mobilecodex.app.core.Utf8Files.write(sessions.toPath(), array(obj("id", "thread", "title", "Existing", "workspaceKey", "", "messages", array(), "imageHistoryVersion", 1)).toString());
+        SavedChats.old(context, array(obj("id", "thread", "title", "Existing", "workspaceKey", "", "messages", array(), "imageHistoryVersion", 1)).toString());
         Engine engine = new Engine(context); java.util.ArrayList<String> calls = new java.util.ArrayList<>();
         engine.setTestTransport((method, params) -> { calls.add(method); assertEquals("thread/resume", method); return obj(); });
-        handle(engine, "chat.resume", obj("id", "thread"));
-        handle(engine, "runtime.start", obj()); assertEquals(1, calls.size());
-        handle(engine, "instructions.save", obj("content", "Use concise Korean."));
-        handle(engine, "runtime.start", obj()); assertEquals(2, calls.size());
-        engine.io.shutdownNow(); sessions.delete();
+        open(engine, "thread");
+        OnEngine.start(engine); assertEquals(1, calls.size());
+        handle(engine, "instructions.save", obj("content", "Use concise British English."));
+        OnEngine.start(engine); assertEquals(2, calls.size());
+        engine.io.shutdownNow(); SavedChats.clear(context);
     }
 
 }

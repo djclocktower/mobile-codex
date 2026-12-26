@@ -1,8 +1,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
-const {spawn}=require('node:child_process');
-const {CliProvider}=require('../app/src/main/assets/rooms/providers.cjs');
+const {spawn,spawnSync}=require('node:child_process');
+const {CliProvider,exitReason}=require('../app/src/main/assets/rooms/providers.cjs');
 
 test('quota observation time survives failed checks and is cleared on sign-out',()=>{
  const provider=new CliProvider('claude',{root:'.',host:async()=>({}),emit:()=>{}});
@@ -21,11 +21,11 @@ test('auto review is offered only by a capable Claude CLI and remains model gate
  const member={model:'m',approvalMode:'auto-review'};
  await provider.validate(member);
  provider.cap.autoReviewUnavailableModels=['m'];
- await assert.rejects(provider.validate(member),/자동 검토/);
+ await assert.rejects(provider.validate(member),/auto-review/i);
  provider.cap.autoReviewUnavailableModels=[];provider.cap.nativeAutoReview=false;
- await assert.rejects(provider.validate(member),/자동 검토/);
+ await assert.rejects(provider.validate(member),/auto-review/i);
  provider.id='agy';provider.cap.nativeAutoReview=true;
- await assert.rejects(provider.validate(member),/자동 검토/);
+ await assert.rejects(provider.validate(member),/auto-review/i);
 });
 // Answers each probe with the next scripted line; undefined exits without answering.
 function probing(t,answers,id='claude') {
@@ -36,21 +36,20 @@ function probing(t,answers,id='claude') {
  return provider;
 }
 const models=[{id:'m',efforts:[]}],usage=[{label:'week',remainingPercent:50}];
-const ready={state:'ready',auth:'signed_in',reason:'',models,usage,nativeAutoReview:true},slow={state:'unverified',auth:'unknown',reason:'느림',models:[]};
+const ready={state:'ready',auth:'signed_in',reason:'',models,usage,nativeAutoReview:true},slow={state:'unverified',auth:'unknown',reason:'slow',models:[]};
 
-test('a failed check keeps the last good connection and lists',{timeout:10000},async t=>{
+test('a failed check invalidates sign-in but keeps the last model and usage lists',{timeout:10000},async t=>{
  const provider=probing(t,[ready,slow,undefined,{...ready,models:[],usage:[]},ready]);
  assert.equal((await provider.check()).state,'ready');
  for(let i=0;i<2;i++){
   const cap=await provider.check({force:true});
-  assert.equal(cap.state,'ready');assert.equal(cap.auth,'signed_in');assert.deepEqual(cap.models,models);assert.deepEqual(cap.usage,usage);assert.equal(cap.nativeAutoReview,true);
-  assert.match(cap.reason,/마지막 연결 상태/);
+  assert.equal(cap.state,'unverified');assert.equal(cap.auth,'unknown');assert.deepEqual(cap.models,models);assert.deepEqual(cap.usage,usage);assert.equal(cap.nativeAutoReview,false);
  }
  const partial=await provider.check({force:true});
  assert.deepEqual(partial.models,models);assert.deepEqual(partial.usage,usage);assert.equal(partial.reason,'');
 });
 test('the CLI saying signed out still ends the connection and clears its lists',{timeout:10000},async t=>{
- const provider=probing(t,[ready,{state:'login_required',auth:'signed_out',reason:'로그인',models:[],usage:[]}]);
+ const provider=probing(t,[ready,{state:'login_required',auth:'signed_out',reason:'Sign in',models:[],usage:[]}]);
  await provider.check();const cap=await provider.check({force:true});
  assert.equal(cap.state,'login_required');assert.deepEqual(cap.models,[]);assert.deepEqual(cap.usage,[]);
 });
@@ -58,8 +57,8 @@ test('a first failed check is unverified, and Linux not starting stays unavailab
  const provider=probing(t,[slow,undefined]);
  assert.equal((await provider.check()).state,'unverified');
  assert.equal((await provider.check()).state,'unverified');
- provider.launch=async()=>{throw new Error('Linux 비활성');};
- const cap=await provider.check();assert.equal(cap.state,'unavailable');assert.equal(cap.reason,'Linux 비활성');
+ provider.launch=async()=>{throw new Error('Linux disabled');};
+ const cap=await provider.check();assert.equal(cap.state,'unavailable');assert.equal(cap.reason,'Linux disabled');
 });
 test('a recent good check is reused, unless forced or a turn failed',{timeout:10000},async t=>{
  const provider=probing(t,[ready,ready,ready]);
@@ -78,7 +77,7 @@ test('starting a login cancels a running check without letting it overwrite the 
  const provider=new CliProvider('claude',{root,host:async()=>({}),emit:()=>{}});t.after(()=>provider.dispose());
  provider.launch=async()=>spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  const check=provider.check();while(!provider.probeChild)await new Promise(r=>setTimeout(r,5));
- const started=Date.now();await provider.setupStart('login');await check;
+ const started=Date.now();await provider.setupStart('connect');await check;
  assert.ok(Date.now()-started<10000);assert.equal(provider.cap.state,'login');
  await provider.setupStop();
 });
@@ -87,8 +86,14 @@ test('a failed turn makes the next check real',{timeout:10000},async t=>{
  const provider=new CliProvider('agy',{root,host:async()=>({}),emit:()=>{}});provider.checkedAt=Date.now();
  provider.launch=async()=>spawn(process.execPath,['-e','console.error("invalid_grant");setTimeout(()=>process.exit(1),100)'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  t.after(()=>provider.close());
- await assert.rejects(provider.run({room:{id:'r',runId:'a',mode:'chat'},member:{id:'g',model:'',session:{id:''}},prompt:'p',signal:new AbortController().signal,event:()=>{}}),/CLI가 종료/);
+ await assert.rejects(provider.run({room:{id:'r',runId:'a',mode:'chat'},member:{id:'g',model:'',session:{id:''}},prompt:'p',signal:new AbortController().signal,event:()=>{}}),/^Error: Gemini stopped: invalid_grant$/);
  assert.equal(provider.checkedAt,0);
+});
+test('a program that stops says why, without its secrets',()=>{
+ assert.equal(exitReason('claude',1,'Starting\nError: Claude Code on Windows requires git-bash\n    at main (cli.js:1:2)\n'),'Claude stopped: Claude Code on Windows requires git-bash');
+ assert.match(exitReason('agy',7,''),/^Gemini stopped without saying why \(exit code 7\)/);
+ const said=exitReason('claude',1,'request failed: Authorization: Bearer abcdefghijkl123 token=supersecretvalue sk-ant-aaaa-bbbb https://example.test/cb?code=abcdefghijklmnopqrstuvw\n');
+ assert.match(said,/request failed/);assert.doesNotMatch(said,/abcdefgh|supersecret|aaaa/);
 });
 const shell=process.platform==='win32'
  ? [path.join(process.env.ProgramFiles||'C:/Program Files','Git/bin/sh.exe'),path.join(process.env.LOCALAPPDATA||'','Programs/Git/bin/sh.exe')].find(p=>fs.existsSync(p))
@@ -106,10 +111,10 @@ for (const permission of ['auto','default','missing']) test('Claude MCP auto rev
  t.after(()=>provider.close());const controller=new AbortController();
  const pending=provider.run({room:{id:'room',runId:'turn-1',mode:'write',projectKey:'p'},
    member:{id:'claude',model:'m',effort:'',approvalMode:'auto-review',session:{id:''}},
-   prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>true});
+   prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:true})});
  const outcome=pending.then(value=>({value}),error=>({error}));
  if(permission==='default'){
-   assert.match((await outcome).error.message,/자동 검토/);
+   assert.match((await outcome).error.message,/auto-review/i);
    assert.deepEqual(provider.cap.autoReviewUnavailableModels,['m']);
    assert.ok(events.some(e=>e.name==='agents.providers'));
    return;
@@ -155,8 +160,10 @@ test('immediate resend waits for the cancelled CLI and uses a fresh process',{ti
 const configureDownloadUser=engineSource.match(/String configureDownloadUser =\s*([\s\S]+?";)/)[1]
  .match(/"(?:[^"\\]|\\.)*"/g).map(literal=>JSON.parse(literal)).join('')
  .replaceAll('pacman-conf','fixture_pacman_conf').replace('/etc/pacman.conf','./pacman.conf');
+const guardPackages=engineSource.match(/String guardPackages =\s*([\s\S]+?";)\n/)[1]
+ .match(/"(?:[^"\\]|\\.)*"/g).map(literal=>JSON.parse(literal)).join('');
 const installPackages=JSON.parse(engineSource.match(/String installPackages = (".*");/)[1]);
-const installBootstrap=configureDownloadUser+installPackages+' && ';
+const installBootstrap=guardPackages+configureDownloadUser+installPackages+' && ';
 const freshPacmanConfig='[options]\nDownloadUser = alpm\n\n[aur]\nInclude = /etc/pacman.d/mirrorlist\n';
 const configuredPacmanConfig=freshPacmanConfig.replace('alpm','root');
 
@@ -175,21 +182,22 @@ output('PROMPT_0');readline.createInterface({input:process.stdin}).on('line',lin
 });`;
  provider.launch=async()=>spawn(process.execPath,['-e',script],{stdio:['pipe','pipe','pipe'],windowsHide:true});
  const waitText=text=>new Promise(resolve=>{const check=()=>{if(events.some(e=>e.text===text))resolve();};waiters.push(check);check();});
- await provider.setupStart('install');await waitText('PROMPT_0');assert.equal(provider.setup.exitCode,null);
+ await provider.setupStart('connect');await waitText('PROMPT_0');assert.equal(provider.setup.exitCode,null);
  for(const [index,text] of ['y\n','n\n','\n','custom answer\n'].entries()){
   assert.deepEqual(await provider.setupInput(text),{ok:true});
   await waitText(index===3?'INPUTS_ACCEPTED':'PROMPT_'+(index+1));
  }
- assert.equal(await finished,0);assert.throws(()=>provider.setupInput('y\n'),/진행 중인 설치 또는 로그인이 없습니다/);
+ assert.equal(await finished,0);assert.throws(()=>provider.setupInput('y\n'),/No install or sign-in is in progress/);
 });
 
 // Exercise the shipped shell prefix through the real setup process/event reader.
 // The fixture models a rootfs sync DB that -Sy considers current even though its
 // package URLs are gone. It performs no downloads or changes to the host system.
-async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacmanConfig){
+async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacmanConfig,{prepare,during}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-bootstrap-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const configPath=path.join(root,'pacman.conf');
- fs.writeFileSync(configPath,pacmanConfig);
+ const configPath=path.join(root,'pacman.conf'),db=path.join(root,'pacman-db');
+ fs.writeFileSync(configPath,pacmanConfig);fs.mkdirSync(db);
+ if(prepare)await prepare({root,db});
  const events=[];let finished;const done=new Promise(resolve=>finished=resolve);
  const provider=new CliProvider('claude',{root,host:async()=>({}),emit:(name,data)=>{events.push({name,...data});if(data.kind==='exit')finished(data.code);}});
  provider.check=async()=>provider.cap;t.after(()=>provider.dispose());
@@ -207,10 +215,11 @@ async function bootstrapFixture(t,bootstrap,offline=false,pacmanConfig=freshPacm
  }
  `;
  const marker=`printf '%s\\n' '{"kind":"output","text":"OFFICIAL_INSTALLER_STARTED"}'`;
- provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no'},stdio:['pipe','pipe','pipe'],windowsHide:true});
- await provider.setupStart('install');
+ provider.launch=async()=>spawn(shell,['-c',pacman+bootstrap+marker],{cwd:root,env:{...process.env,fixture_offline:offline?'yes':'no',MC_PACMAN_DB:db},stdio:['pipe','pipe','pipe'],windowsHide:true});
+ await provider.setupStart('connect');
+ if(during)await during({root,db,events});
  const code=await done;
- return {code,events,pacmanConfig:fs.readFileSync(configPath,'utf8')};
+ return {code,events,db,pacmanConfig:fs.readFileSync(configPath,'utf8')};
 }
 
 test('CLI installation refreshes stale sync metadata and streams bootstrap diagnostics without corrupting JSONL',{skip:!shell,timeout:10000},async t=>{
@@ -220,7 +229,7 @@ test('CLI installation refreshes stale sync metadata and streams bootstrap diagn
  assert.equal(after.code,0);assert.ok(after.events.some(e=>e.text?.includes('Synchronizing package databases')));
  assert.equal(after.pacmanConfig,configuredPacmanConfig);
  assert.ok(after.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
- assert.ok(!after.events.some(e=>e.text?.includes('CLI 출력을 읽지 못했습니다.')));
+ assert.ok(!after.events.some(e=>e.text?.includes('Could not read the CLI output.')));
 });
 
 test('package setup repairs a misplaced download user and preserves a configured guest',{skip:!shell,timeout:10000},async t=>{
@@ -231,6 +240,42 @@ test('package setup repairs a misplaced download user and preserves a configured
  const initialized=await bootstrapFixture(t,installBootstrap,false,configuredPacmanConfig+'# existing configuration\n');
  assert.equal(initialized.code,0);
  assert.equal(initialized.pacmanConfig,configuredPacmanConfig+'# existing configuration\n');
+});
+
+test('a lock left by an interrupted pacman is cleared so setup and sign-in can continue',{skip:!shell||process.platform!=='linux',timeout:10000},async t=>{
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{prepare:({db})=>fs.writeFileSync(path.join(db,'db.lck'),'')});
+ assert.equal(result.code,0);assert.equal(fs.existsSync(path.join(result.db,'db.lck')),false);
+ assert.ok(result.events.some(e=>e.text?.includes('Removing a package lock left by an interrupted install')));
+ assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+});
+
+test('a lock held by a running pacman is kept until that pacman exits',{skip:!shell||process.platform!=='linux',timeout:15000},async t=>{
+ let holder;
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{
+  prepare:({root,db})=>{
+   fs.writeFileSync(path.join(db,'db.lck'),'');
+   const fake=path.join(root,'bin','pacman');fs.mkdirSync(path.dirname(fake));fs.symlinkSync(process.execPath,fake);
+   holder=spawn(fake,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});t.after(()=>holder.kill('SIGKILL'));
+  },
+  during:async({db,events})=>{
+   while(!events.some(e=>e.text?.includes('Waiting for another package install to finish')))await new Promise(r=>setTimeout(r,20));
+   assert.equal(fs.existsSync(path.join(db,'db.lck')),true);
+   assert.ok(!events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+   holder.kill('SIGKILL');
+  }});
+ assert.equal(result.code,0);assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+});
+
+test('package steps from Claude and Gemini setups take turns',{skip:!shell||process.platform!=='linux'||spawnSync('sh',['-c','command -v flock']).status!==0,timeout:15000},async t=>{
+ let holder;
+ const result=await bootstrapFixture(t,installBootstrap,false,freshPacmanConfig,{
+  prepare:({db})=>{holder=spawn('sh',['-c','exec 9>"$1"; flock 9; exec sleep 60','sh',path.join(db,'.mobile-codex-setup.lock')],{stdio:'ignore'});t.after(()=>holder.kill('SIGKILL'));return new Promise(r=>setTimeout(r,200));},
+  during:async({events})=>{
+   while(!events.some(e=>e.text?.includes('Waiting for another Claude or Gemini setup')))await new Promise(r=>setTimeout(r,20));
+   assert.ok(!events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
+   holder.kill('SIGKILL');
+  }});
+ assert.equal(result.code,0);assert.ok(result.events.some(e=>e.text?.includes('OFFICIAL_INSTALLER_STARTED')));
 });
 
 test('failed package synchronization keeps diagnostics and never starts the official CLI installer',{skip:!shell,timeout:10000},async t=>{
@@ -260,19 +305,39 @@ test('actual MCP HTTP endpoint authenticates, gates writes, revokes after cancel
  const tools=[];const provider=new CliProvider('agy',{root,host:async(method,args)=>{tools.push({method,args});return {ok:true};},emit:()=>{}});
  provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});t.after(()=>provider.close());
  const controller=new AbortController();let approved=false;
- const pending=provider.run({room:{id:'room',mode:'write',projectKey:'p'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>approved});
+ const pending=provider.run({room:{id:'room',mode:'write',projectKey:'p'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:approved,note:'use tabs'})});
  await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy'),port=s.server.address().port;
  assert.equal((await httpCall(port,'wrong',{action:'list'})).code,403);
- assert.equal((await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}})).code,403);assert.equal(tools.length,0);
+ const declined=await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}});
+ assert.equal(declined.code,403);assert.equal(declined.body.error,'The user declined the action. They said: use tabs');assert.equal(tools.length,0);
  approved=true;assert.equal((await httpCall(port,s.token,{action:'call',name:'mobile_write',arguments:{path:'x'}})).code,200);assert.equal(tools.length,1);
+ assert.match(tools[0].args.callId,/^call-[0-9a-f]{16}$/);
  controller.abort();await assert.rejects(pending);await assert.rejects(httpCall(port,s.token,{action:'list'}));
 });
 test('read mode denies writes even when a caller offers approval',async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-read-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const provider=new CliProvider('agy',{root,host:async()=>{throw new Error('must not reach host');},emit:()=>{}});provider.launch=async()=>spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});t.after(()=>provider.close());
- const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>true});
+ const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read'},member:{id:'agy',model:'',effort:'',session:{id:''}},prompt:'wait',signal:controller.signal,event:()=>{},approve:async()=>({allow:true})});
  await new Promise(r=>setTimeout(r,50));const s=provider.sessions.get('room-agy');const response=await httpCall(s.server.address().port,s.token,{action:'call',name:'mobile_exec',arguments:{command:'echo bad'}});assert.equal(response.code,403);
  controller.abort();await assert.rejects(pending);
+});
+
+test('team tools need a team turn but no approval, also in a read-only chat',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'provider-team-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const calls=[],asked=[];const provider=new CliProvider('agy',{root,host:async(method,args)=>{calls.push(args.name);return {teamText:'ok'};},emit:()=>{}});let launches=0;
+ provider.launch=async()=>{launches++;return spawn(process.execPath,['-e',fixture],{stdio:['pipe','pipe','pipe']});};t.after(()=>provider.close());
+ const member={id:'agy',model:'',effort:'',session:{id:''}},approve=async name=>{asked.push(name);return false;};
+ const call=(name,args={})=>{const s=provider.sessions.get('room-agy');return httpCall(s.server.address().port,s.token,{action:'call',name,arguments:args});};
+ const turn=async(team,check)=>{const controller=new AbortController();const pending=provider.run({room:{id:'room',mode:'read',team},member,prompt:'wait',signal:controller.signal,event:()=>{},approve});
+  await new Promise(r=>setTimeout(r,50));await check();controller.abort();await assert.rejects(pending);};
+ await turn(true,async()=>{assert.equal((await call('team_note',{to:'all',text:'x'})).code,200);assert.equal((await call('mobile_grep',{query:'x'})).code,200);assert.equal((await call('mobile_edit',{path:'x'})).code,403);});
+ await turn(false,async()=>assert.equal((await call('team_note',{to:'all',text:'x'})).code,403));
+ assert.deepEqual(calls,['team_note','mobile_grep']);assert.deepEqual(asked,[]);
+ // A warm CLI keeps its tool list, so joining a team starts a fresh one.
+ const solo=await provider.run({room:{id:'room',mode:'read'},member,prompt:'one',signal:new AbortController().signal,event:()=>{}});member.session.id=solo.sessionId;
+ const before=launches;
+ await provider.run({room:{id:'room',mode:'read'},member,prompt:'two',signal:new AbortController().signal,event:()=>{}});assert.equal(launches,before);
+ await provider.run({room:{id:'room',mode:'read',team:true},member,prompt:'three',signal:new AbortController().signal,event:()=>{}});assert.equal(launches,before+1);
 });
 
 // Stops must work through PRoot, which ignores SIGTERM and whose children can keep our pipes.
@@ -311,10 +376,10 @@ test('Claude sends native image blocks while plain turns preserve their existing
  assert.deepEqual(providerInput('claude','prompt',images),{type:'user',message:{role:'user',content:[
   {type:'text',text:'prompt'},{type:'image',source:{type:'base64',media_type:'image/png',data:'aW1n'}}]}});
  assert.equal(providerInput('claude','prompt',[]).message.content,'prompt');
- assert.throws(()=>turnImages([{mime:'text/html',data:'aW1n'}]),/형식/);
- assert.throws(()=>turnImages([{mime:'image/png',data:'a=bc'}]),/형식/);
- assert.throws(()=>turnImages(Array(7).fill(images[0])),/데이터/);
- assert.throws(()=>turnImages([{mime:'image/png',data:'A'.repeat(1024*1024+28)}]),/용량/);
+ assert.throws(()=>turnImages([{mime:'text/html',data:'aW1n'}]),/format/);
+ assert.throws(()=>turnImages([{mime:'image/png',data:'a=bc'}]),/format/);
+ assert.throws(()=>turnImages(Array(7).fill(images[0])),/data/);
+ assert.throws(()=>turnImages([{mime:'image/png',data:'A'.repeat(1024*1024+28)}]),/too large/);
 });
 
 test('AGY image relay is turn-scoped and cannot expose a project tool in chat mode',{timeout:10000},async t=>{

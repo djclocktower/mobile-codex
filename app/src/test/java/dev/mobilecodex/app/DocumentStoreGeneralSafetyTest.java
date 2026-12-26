@@ -85,22 +85,15 @@ public class DocumentStoreGeneralSafetyTest {
         assertEquals("external", new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
     }
 
-    @Test public void smallWriteAndDeleteRecoveryRestoreOriginalBytes() throws Exception {
+    @Test public void whatAChangeOrDeletionReplacesIsKeptAside() throws Exception {
         File file = new File(fixture, "recover.txt"); Files.write(file.toPath(), "before".getBytes(StandardCharsets.UTF_8));
         DocumentStore store = store(); String item = path("recover.txt");
-        JSONObject read = store.read(item);
-        String writeRecovery = store.commit(store.prepare("mobile_write", obj("path", item, "content", "after", "expectedSha256", read.getString("sha256")))).getString("recoveryId");
-        JSONObject preview = store.previewRecovery(writeRecovery); assertTrue(preview.getBoolean("canRestore"));
-        JSONObject restore = store.recoveryMutation(writeRecovery);
-        store.commit(store.prepare(restore.getString("operation"), restore.getJSONObject("arguments")));
-        assertEquals("before", store.read(item).getString("content"));
-
-        String deleteRecovery = store.commit(store.prepare("mobile_delete", obj("path", item))).getString("recoveryId");
-        assertFalse(file.exists()); assertTrue(store.previewRecovery(deleteRecovery).getBoolean("canRestore"));
-        restore = store.recoveryMutation(deleteRecovery);
-        store.commit(store.prepare(restore.getString("operation"), restore.getJSONObject("arguments")));
-        assertArrayEquals("before".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file.toPath()));
+        String written = store.commit(store.prepare("mobile_write", obj("path", item, "content", "after", "expectedSha256", store.read(item).getString("sha256")))).getString("recoveryId");
+        assertEquals("before", kept(written));
+        String deleted = store.commit(store.prepare("mobile_delete", obj("path", item))).getString("recoveryId");
+        assertFalse(file.exists()); assertEquals("after", kept(deleted));
     }
+    private String kept(String id) throws IOException { return new String(Files.readAllBytes(new File(context.getFilesDir(), "recovery/" + id + ".bin").toPath()), StandardCharsets.UTF_8); }
 
     @Test public void mkdirListSearchRenameAndMovePreserveContent() throws Exception {
         DocumentStore store = store(); String folder = path("folder"), destination = path("destination");

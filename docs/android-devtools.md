@@ -1,58 +1,64 @@
-# Android 개발 도구 번들
+# Android developer tools bundle
 
-0.1.7은 Codex와 터미널에서 공통으로 사용할 Python 3.14.6, Node.js 24.18.0,
-Git 2.55.0, npm 11.19.1, pip 26.2.1을 ARM64 APK에 포함한다.
-별도 Termux 앱, 루트 권한, 첫 실행 시 실행 파일 다운로드가 필요하지 않다.
-실기기 실행 성공을 확인한 버전으로 표기하지 않는다.
+0.1.7 includes Python 3.14.6, Node.js 24.18.0, Git 2.55.0, npm 11.19.1 and pip 26.2.1
+in the ARM64 APK, shared by Codex and the terminal.
+No separate Termux app, root access or executable download on first launch is required.
+A version is not labeled as confirmed to run successfully on a physical device unless it has been.
 
-## 패키징과 설치
+## Packaging and installation
 
-- `tools/devtools-lock.json`은 Termux 공식 패키지 저장소의 `.deb` URL·버전·SHA-256,
-  소스 및 빌드 레시피 커밋을 고정한다. 자동 최신 버전 선택은 일반 빌드에서 하지 않는다.
-- `prepare_devtools.py`는 체크섬과 ARM64 ELF를 확인하고, 실행 파일·공유 라이브러리·
-  Python 확장 모듈을 Android가 설치할 `lib*.so` 파일로 패키징한다.
-  Debian 설치 스크립트나 npm lifecycle 코드를 호스트에서 실행하지 않는다.
-- LIEF로 DT_NEEDED와 SONAME을 설치 파일명에 맞추고 기존 RPATH/RUNPATH를 변경한다.
-  의존 라이브러리 누락 및 기존 Codex용 libc++에 필요한 심볼이 없으면 실패한다.
-- `build_native.py`는 NDK r28c로 npm/npx/pip 명령 런처와 스크립트 실행 호환 계층을 만든다.
-  APK 라이브러리 외부의 ELF를 실행하도록 복사하거나 OS 실행 제한을 해제하지 않는다.
-- `DevTools`는 payload ZIP의 SHA-256을 검사하고 경로 이탈을 차단한 뒤 별도 임시
-  디렉터리에 추출한다. 완성된 버전만 활성화하고, APK 재설치로 달라진 네이티브
-  라이브러리 경로에 맞춰 심볼릭 링크를 복구한다. 사용자 pip/npm 설치 경로는 별도다.
+- `tools/devtools-lock.json` pins the `.deb` URLs, versions and SHA-256 hashes from the official
+  Termux package repository, along with the source and build recipe commits. Normal builds do not
+  automatically select the latest version.
+- `prepare_devtools.py` checks checksums and ARM64 ELF files, and packages executables, shared
+  libraries and Python extension modules as `lib*.so` files for Android to install.
+  It does not run Debian install scripts or npm lifecycle code on the host.
+- LIEF adjusts DT_NEEDED and SONAME to match the installed file names and changes the existing
+  RPATH/RUNPATH. It fails if a dependent library is missing or if symbols required by the existing
+  Codex libc++ are absent.
+- `build_native.py` uses NDK r28c to build the npm/npx/pip command launchers and the script execution
+  compatibility layer. It does not copy ELF files outside the APK libraries for execution or lift
+  OS execution restrictions.
+- `DevTools` verifies the SHA-256 of the payload ZIP, blocks path traversal, and then extracts it
+  into a separate temporary directory. Only a completed version is activated, and symbolic links
+  are repaired to match native library paths that change when the APK is reinstalled. User
+  pip/npm install paths are kept separate.
 
-## 지원 범위
+## Supported scope
 
-일반 Python/JavaScript 실행, 표준 라이브러리, npm scripts, 호환되는 pip/npm 패키지,
-Git의 로컬 저장소 작업과 HTTPS 전송을 대상으로 한다. Git HTTPS 인증은 사용자 설정이
-필요하다. 인증서 검증을 끄지 않는다. SSH 클라이언트·Perl·컴파일러·JDK는 번들하지 않는다.
-따라서 Git SSH 전송, git-svn 및 네이티브 확장 빌드 등의 추가 도구가 필요한 작업은
-별도 지원 전까지 작동한다고 보장하지 않는다.
+The target is general Python/JavaScript execution, standard libraries, npm scripts, compatible
+pip/npm packages, and Git local repository operations and HTTPS transport. Git HTTPS authentication
+requires user configuration. Certificate verification is never disabled. No SSH client, Perl,
+compiler or JDK is bundled. Tasks that need additional tools, such as Git SSH transport, git-svn
+and building native extensions, are therefore not guaranteed to work until separately supported.
 
-셸 스크립트·Python·Node의 일반적인 shebang을 APK에 설치된 인터프리터로 연결한다.
-지원하지 않는 복잡한 `env` 옵션을 조용히 제거하여 실행 의미를 바꾸지 않는다.
-공유 저장소의 심볼릭 링크 제한, Python 가상 환경, 플랫폼 전용 패키지, 장시간
-백그라운드 실행은 기기/패키지별 확인이 필요하다. 설정의 실행 확인 결과도 해당
-검사 명령의 성공만 의미하며 모든 외부 패키지의 호환성을 보장하지 않는다.
+Common shebangs for shell scripts, Python and Node are routed to the interpreters installed in the
+APK. Complex unsupported `env` options are not silently dropped in a way that would change what is
+executed. Symbolic link restrictions on shared storage, Python virtual environments,
+platform-specific packages and long-running background execution need to be checked per device and
+package. The execution check result in Settings only means that the check command itself
+succeeded; it does not guarantee compatibility with every external package.
 
-## 출처와 재배포
+## Sources and redistribution
 
-Termux 포트와 해당 upstream 프로젝트의 라이선스를 따른다. 전체 패키지 목록,
-바이너리 체크섬, 원본 소스 URL·체크섬, 수정 내역은 lock 및 생성된 manifest에 있다.
-APK payload의 `share/licenses/mobile-codex` 및 각 패키지의 `share/doc` 아래에 고지 문구를 포함한다.
+The licenses of the Termux ports and their upstream projects apply. The full package list,
+binary checksums, original source URLs and checksums, and modification history are in the lock
+and the generated manifest. Notices are included under `share/licenses/mobile-codex` in the APK
+payload and under each package's `share/doc`.
 
-APK를 배포할 때 `python3 tools/prepare_devtools_sources.py`로 생성한
-`artifacts/devtools-corresponding-source.zip`도 같은 위치에서 제공한다.
-해당 묶음에는 고정된 upstream 아카이브, Termux 레시피·패치와 앱의 런처/패키징
-소스가 포함된다. APK·다운로드 캐시·서명키는 Git에 커밋하지 않는다.
+When distributing the APK, also provide `artifacts/devtools-corresponding-source.zip`, generated
+with `python3 tools/prepare_devtools_sources.py`, from the same location.
+That bundle contains the pinned upstream archives, the Termux recipes and patches, and the app's
+launcher and packaging sources. APKs, download caches and signing keys are never committed to Git.
 
-이 소스 프로젝트의 기본 Java 패키지와 앱 ID는 `dev.mobilecodex.app`이다.
-이전 앱 ID가 다른 배포본과는 별도 설치되며, 동일한 서명만으로 기존 앱 데이터를
-승계한다고 안내하지 않는다.
+The default Java package and app ID of this source project are `dev.mobilecodex.app`.
+It installs separately from distributions with a different previous app ID, and the docs do not
+claim that the same signature alone carries over existing app data.
 
-## 검증 경계
+## Verification boundaries
 
-호스트에서 패키지 무결성·ELF 의존성·APK 구성, Java/DOM 테스트, Android 빌드와
-lint를 검사한다. Linux CI에서는 실행 호환 계층을 호스트용으로 컴파일한 동작
-테스트도 수행한다. 이는 ARM64 Android에서 실행한 결과와 다르다.
-`DevToolsSmokeTest`는 로그인·네트워크 없이 도구 기동과 Git 커밋·npm 스크립트를
-검사하는 선택적 기기 테스트다. 기기에서 실행하지 않았다면 실행했다고 보고하지 않는다.
+The host checks package integrity, ELF dependencies, APK composition, Java/DOM tests, the Android
+build and lint. Linux CI also runs behavior tests of the execution compatibility layer compiled
+for the host. These differ from results on ARM64 Android.
+`DevToolsSmokeTest` is an optional device test that checks tool startup, a Git commit and an npm
+script without login or network. If it was not run on a device, do not report it as run.
