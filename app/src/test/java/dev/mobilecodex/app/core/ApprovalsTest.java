@@ -9,7 +9,7 @@ import static org.junit.Assert.*;
 public class ApprovalsTest {
     private final Approvals approvals = new Approvals();
     private final List<Approvals.Decision> decisions = new ArrayList<>();
-    private String ask(String thread, String source, String rule) { return approvals.add(obj("threadId", thread, "agent", "claude", "kind", "command", "command", "npm test", "diff", null), source, rule, decisions::add); }
+    private String ask(String thread, String source, String rule) { return approvals.add(obj("threadId", thread, "agent", "claude", "kind", "command", "command", "npm test", "diff", null), source, rule, true, decisions::add); }
 
     @Test public void waitsInOrderAndTellsTheAgentWhatTheUserWants() throws Exception {
         String first = ask("a", "run-1", "command:npm test"), second = ask("b", "run-2", "");
@@ -43,11 +43,11 @@ public class ApprovalsTest {
     }
     @Test public void questionsNeedAnAnswerUnlessTheyAreSkipped() throws Exception {
         JSONObject view = obj("threadId", "a", "agent", "codex", "kind", "question", "questions", array(obj("id", "q1"), obj("id", "q2")));
-        String id = approvals.add(view, "run", "", decisions::add);
+        String id = approvals.add(view, "run", "", false, decisions::add);
         assertThrows(IllegalArgumentException.class, () -> approvals.respond(id, "once", obj("q1", array("x")), ""));
         approvals.respond(id, "once", obj("q1", array("x"), "q2", array("y", "z")), "");
         assertEquals("z", decisions.get(0).answers().getJSONArray("q2").getString(1));
-        approvals.respond(approvals.add(view, "run", "", decisions::add), "deny", null, null);
+        approvals.respond(approvals.add(view, "run", "", false, decisions::add), "deny", null, null);
         assertFalse(decisions.get(1).allowed());
     }
 }

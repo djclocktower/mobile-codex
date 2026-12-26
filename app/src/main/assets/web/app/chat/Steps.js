@@ -11,17 +11,18 @@ import {FileLink, Markdown, openFile} from './Markdown.js';
 
 const KINDS = { // icon, while it runs, when it is done
   command: ['terminal', 'Running', 'Ran'], edit: ['edit', 'Editing', 'Edited'], create: ['file', 'Creating', 'Created'], delete: ['trash', 'Deleting', 'Deleted'],
-  read: ['eye', 'Reading', 'Read'], list: ['folder', 'Looking in', 'Looked in'], search: ['search', 'Searching for', 'Searched for'], web: ['globe', 'Searching the web for', 'Searched the web for'],
+  read: ['eye', 'Reading', 'Read'], list: ['folder', 'Looking in', 'Looked in'], search: ['search', 'Searching for', 'Searched for'], web: ['globe', 'Searching the web', 'Searched the web'],
   tool: ['tool', 'Using', 'Used'], phone: ['phone', 'On the phone:', 'On the phone:'], team: ['team', '', ''],
 };
-const kindOf = step => KINDS[step.kind] || KINDS.tool;
+const OPEN = ['globe', 'Opening', 'Opened'], FOR = ['globe', 'Searching the web for', 'Searched the web for'];
+const kindOf = step => step.kind === 'web' && target(step) ? /^https?:/.test(step.title) ? OPEN : FOR : KINDS[step.kind] || KINDS.tool;
 const FILES = ['read', 'list', 'edit', 'create', 'delete'];
 /** Paths inside the project are shown from the project's folder. */
 export function shortPath(path) {
   const root = (get().engine.project?.path || '').replaceAll('\\', '/').replace(/\/$/, ''), name = String(path || '').replaceAll('\\', '/');
   return root && name.startsWith(root + '/') ? name.slice(root.length + 1) : name;
 }
-const target = step => { const title = String(step.title || step.path || '').trim(); return FILES.includes(step.kind) ? shortPath(step.path || title) : title.split('\n')[0]; };
+const target = step => { const title = String(step.title || step.path || '').trim(); if (step.kind === 'web' && title === 'Search the web') return ''; return FILES.includes(step.kind) ? shortPath(step.path || title) : title.split('\n')[0]; };
 /** "Running npm test". `state` decides the tense. */
 export const stepLabel = step => [kindOf(step)[step.state === 'running' ? 1 : 2], target(step) || (step.kind === 'command' ? 'a command' : '')].filter(Boolean).join(' ');
 

@@ -39,7 +39,8 @@ public final class CodexItems {
                 JSONObject action = item.optJSONObject("action");
                 String title = action == null ? "" : text(action, action.isNull("url") ? "query" : "url");
                 if (title.isBlank()) title = text(item, "query");
-                activity.step(id, obj("kind", "web", "title", title.isBlank() ? "Search the web" : title, "state", completed ? "done" : "running"));
+                if (title.isBlank() && action != null) title = join(action.optJSONArray("queries")).replace("\n\n", ", ");
+                activity.step(id, obj("kind", "web", "title", title, "state", completed ? "done" : "running"));
                 return true;
             }
             case "collabAgentToolCall" -> activity.step(id, obj("kind", "tool", "title", ToolSteps.title("", item.optString("tool")), "output", text(item, "prompt")));

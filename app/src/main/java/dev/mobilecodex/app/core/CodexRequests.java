@@ -37,6 +37,12 @@ public final class CodexRequests {
             default -> null;
         };
     }
+    /** Whether Codex only asks to go ahead. Questions, forms and sign-ins of a tool need the user in any case. */
+    public static boolean permission(String method, JSONObject params) {
+        JSONObject meta = params.optJSONObject("_meta");
+        return Set.of("item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval").contains(method)
+            || method.equals("mcpServer/elicitation/request") && meta != null && meta.optString("codex_approval_kind").equals("mcp_tool_call") && fields(params.optJSONObject("requestedSchema")).length() == 0;
+    }
     /** What "always" stands for, or empty when the request cannot be allowed for the whole chat. {@code ordinary}: it only changes files of the project. */
     public static String rule(String method, JSONObject params, boolean ordinary) {
         JSONObject network = params.optJSONObject("networkApprovalContext");

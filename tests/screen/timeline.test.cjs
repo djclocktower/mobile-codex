@@ -30,6 +30,18 @@ test('a step without output opens its file', async () => {
   assert.deepEqual(await page.ui(), {panel: 'files', panelArg: {path: 'src/ui/ForecastPage.js', line: 0}});
 });
 
+test('says what was searched on the web, and nothing when that is unknown', async () => {
+  const page = await open('solo');
+  await startAnswer(page);
+  const line = async (title, state) => {
+    await page.engine(({state: now}, step) => { now.thread.messages.at(-1).parts = [{id: 'w', type: 'step', kind: 'web', at: 1, ms: 1, ...step}]; }, {title, state});
+    return (await page.locator('.reply').last().locator('.step-line').textContent()).replace(/\s+/g, ' ').trim();
+  };
+  assert.equal(await line('clocktower rules', 'done'), 'Searched the web for clocktower rules');
+  for (const title of ['', 'Search the web']) assert.equal(await line(title, 'done'), 'Searched the web');
+  assert.equal(await line('https://example.test/a', 'done'), 'Opened https://example.test/a');
+});
+
 test('shows what runs now, then what it came to', async () => {
   const page = await open('solo');
   await startAnswer(page);

@@ -16,7 +16,9 @@ public final class Approvals {
         /** For the agent: that it was refused, and what the user wants instead. */
         public String refusal() { return cancelled ? "This was stopped." : "The user declined." + (note.isBlank() ? "" : " They said: " + note); }
     }
-    private record Request(JSONObject view, String source, String rule, Consumer<Decision> answer) {}
+    private record Request(JSONObject view, String source, String rule, boolean permission, Consumer<Decision> answer) {
+        boolean from(String origin) { return source.equals(origin) || source.startsWith(origin + "/"); }
+    }
     private final Map<String, Request> requests = new LinkedHashMap<>();
     /** What the user always allows, for each chat. Kept in memory: a restart asks again. */
     private final Map<String, Set<String>> always = new HashMap<>();
@@ -25,14 +27,15 @@ public final class Approvals {
      * @param view the Approval as the screen shows it, without id and canAlways
      * @param source what asked, for {@link #cancel}
      * @param rule what "always" would allow in this chat, or empty when it cannot be offered
+     * @param permission whether it only asks to go ahead, so that full access answers it; not a question or a sign-in
      * @return the id, or empty when the user had allowed this for the whole chat
      */
-    public synchronized String add(JSONObject view, String source, String rule, Consumer<Decision> answer) {
+    public synchronized String add(JSONObject view, String source, String rule, boolean permission, Consumer<Decision> answer) {
         if (!rule.isEmpty() && always.getOrDefault(view.optString("threadId"), Set.of()).contains(rule)) { answer.accept(Decision.ALLOWED); return ""; }
         String id = UUID.randomUUID().toString();
         JSONObject full = obj("id", id, "taskId", "", "title", "", "detail", "", "command", "", "path", "", "diff", "", "outside", "", "reason", "", "canAlways", !rule.isEmpty(), "questions", new JSONArray());
         for (Iterator<String> names = view.keys(); names.hasNext();) { String name = names.next(); if (!view.isNull(name)) put(full, name, view.opt(name)); }
-        requests.put(id, new Request(full, source, rule, answer));
+        requests.put(id, new Request(full, source, rule, permission, answer));
         return id;
     }
     public void respond(String id, String decision, JSONObject answers, String note) {
@@ -57,9 +60,13 @@ public final class Approvals {
         for (Request same : remove(r -> !r.rule().isEmpty() && r.rule().equals(allowed.rule()) && r.view().optString("threadId").equals(allowed.view().optString("threadId"))))
             same.answer().accept(Decision.ALLOWED);
     }
+    /** Allows what this source, or a part of it, asks permission for. Its questions stay. */
+    public void allow(String source) {
+        for (Request request : remove(r -> r.permission() && r.from(source))) request.answer().accept(Decision.ALLOWED);
+    }
     /** Refuses everything this source, or a part of it ("source/part"), still waits for. True when there was something. */
     public boolean cancel(String source) {
-        List<Request> gone = remove(r -> r.source().equals(source) || r.source().startsWith(source + "/"));
+        List<Request> gone = remove(r -> r.from(source));
         for (Request request : gone) request.answer().accept(Decision.CANCELLED);
         return !gone.isEmpty();
     }

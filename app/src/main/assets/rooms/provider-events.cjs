@@ -26,7 +26,7 @@ function step(name,input={}) {
     case 'grep': case 'glob': case 'grep_search': case 'code_search': case 'find_by_name': return {kind:'search',title:first(input,'pattern','Query','Pattern')};
     case 'ls': case 'list_dir': return {kind:'list',title:path||first(input,'DirectoryPath'),path};
     case 'webfetch': case 'read_url_content': return {kind:'web',title:first(input,'url','Url','prompt')};
-    case 'websearch': case 'web_search': case 'search_web': return {kind:'web',title:first(input,'query')||'Search the web'};
+    case 'websearch': case 'web_search': case 'search_web': return {kind:'web',title:first(input,'query')};
     case 'todowrite': case 'toolsearch': return null;
     default: return {kind:'tool',title:first(input,'description')||words(name)};
   }

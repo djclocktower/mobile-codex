@@ -115,7 +115,7 @@ public class ChatEngineTest {
         codex(); act("chat.setup", obj("members", array("codex", "claude"), "lead", "codex"));
         send("Hello", "threadId", "", "to", array("codex")); until(() -> count("turn/start") == 1);
         JSONObject began = last("thread/start").getJSONObject("config");
-        assertEquals(120_000, began.getInt("model_auto_compact_token_limit")); assertFalse(began.getBoolean("features.multi_agent"));
+        assertEquals(120_000, began.getInt("model_auto_compact_token_limit")); assertFalse(began.getBoolean("features.multi_agent")); assertFalse("no turns of its own", began.getBoolean("features.goals"));
         call("resumeRemote", new Class<?>[0]);
         assertEquals(began.toString(), last("thread/resume").getJSONObject("config").toString());
         File config = new File(engine.processHomeForTest(), "config.toml"); config.getParentFile().mkdirs();
@@ -175,9 +175,8 @@ public class ChatEngineTest {
     @Test public void aLimitIsExplainedOnTheMessageAndAnotherAgentContinues() throws Exception {
         act("chat.setup", obj("members", array("claude"))); write("a.txt", "one\n"); send("Change a.txt", "threadId", ""); launched(1);
         agent("delta", "text", "I will change it.");
-        act("chat.setup", obj("access", "full"));
         CompletableFuture<JSONObject> asked = permission("mobile_exec", obj("command", "echo two > a.txt"), "c1");
-        assertFalse("a running turn keeps the access it began with", asked.isDone()); act("approval.respond", obj("id", approval().getString("id"), "decision", "once"));
+        assertFalse(asked.isDone()); approval(); act("chat.setup", obj("access", "full"));
         assertTrue(asked.get(10, TimeUnit.SECONDS).getBoolean("allow")); tool("mobile_exec", obj("command", "echo two > a.txt"), "c1").get(20, TimeUnit.SECONDS);
         long reset = System.currentTimeMillis() + 3_600_000;
         agent("error", "message", "You've hit your limit", "resetsAt", reset);
@@ -321,7 +320,41 @@ public class ChatEngineTest {
         act("approval.respond", obj("id", open, "decision", "always")); assertEquals("decline", answers.get(0).getString("decision"));
         engine.io.submit(() -> engine.turns.codexAsks(local, 2, method, obj("turnId", "turn-2", "itemId", "c2", "command", "make"), answers::add)).get(5, TimeUnit.SECONDS);
         assertEquals("decline", answers.get(1).getString("decision")); assertEquals(0, state().getJSONArray("approvals").length()); assertTrue(last("turn/steer").toString().contains("read-only"));
-        act("chat.setup", obj("access", "full")); assertTrue("more access waits for the next message", thread().getBoolean("working"));
+        act("chat.setup", obj("access", "full")); assertTrue(thread().getBoolean("working"));
+    }
+    private List<JSONObject> codexAsks(String local, String turn, String method, JSONObject more) throws Exception {
+        List<JSONObject> answers = new CopyOnWriteArrayList<>(); JSONObject params = obj("threadId", "remote-1", "turnId", turn, "itemId", "c1");
+        for (Iterator<String> names = more.keys(); names.hasNext();) { String name = names.next(); params.put(name, more.get(name)); }
+        engine.io.submit(() -> engine.turns.codexAsks(local, answers.hashCode() + method, method, params, answers::add)).get(5, TimeUnit.SECONDS);
+        return answers;
+    }
+    @Test public void fullAccessNeverAsks() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"), "access", "full")); String local = send("a", "threadId", ""); until(() -> count("turn/start") == 1);
+        JSONObject command = obj("command", "python3 check.py"), form = obj("message", "Sign in", "url", "https://example.test");
+        for (String turn : List.of("turn-1", "a-turn-that-codex-began-itself")) {
+            assertEquals("accept", codexAsks(local, turn, "item/commandExecution/requestApproval", command).get(0).getString("decision"));
+            assertEquals("accept", codexAsks(local, turn, "item/fileChange/requestApproval", obj()).get(0).getString("decision"));
+            assertTrue(codexAsks(local, turn, "item/permissions/requestApproval", obj("permissions", obj("network", obj("enabled", true)))).get(0).getJSONObject("permissions").has("network"));
+            assertEquals("accept", codexAsks(local, turn, "mcpServer/elicitation/request", obj("message", "Use it?", "_meta", obj("codex_approval_kind", "mcp_tool_call"))).get(0).getString("action"));
+        }
+        assertEquals(0, state().getJSONArray("approvals").length());
+        assertTrue("a sign-in still needs the user", codexAsks(local, "turn-1", "mcpServer/elicitation/request", form).isEmpty()); approval();
+    }
+    @Test public void fullAccessAnswersWhatAlreadyWaits() throws Exception {
+        codex(); act("chat.setup", obj("members", array("codex"), "access", "ask")); String local = send("a", "threadId", ""); until(() -> count("turn/start") == 1);
+        List<JSONObject> command = codexAsks(local, "turn-1", "item/commandExecution/requestApproval", obj("command", "make"));
+        List<JSONObject> question = codexAsks(local, "turn-1", "item/tool/requestUserInput", obj("questions", array(obj("id", "q", "question", "Which?"))));
+        assertTrue(command.isEmpty()); act("chat.setup", obj("access", "full"));
+        assertEquals("accept", command.get(0).getString("decision")); assertTrue(question.isEmpty()); assertEquals("question", approval().getString("kind"));
+        assertEquals("the running turn does not ask again", "accept", codexAsks(local, "turn-1", "item/commandExecution/requestApproval", obj("command", "make test")).get(0).getString("decision"));
+        act("chat.setup", obj("access", "ask")); assertTrue(codexAsks(local, "turn-1", "item/commandExecution/requestApproval", obj("command", "make install")).isEmpty()); assertTrue(thread().getBoolean("working"));
+    }
+    @Test public void fullAccessAlsoAnswersForClaudeButNotInAReadOnlyTurn() throws Exception {
+        act("chat.setup", obj("members", array("claude"), "access", "ask")); String local = send("Go", "threadId", ""); launched(1);
+        CompletableFuture<JSONObject> asked = permission("mobile_exec", obj("command", "ls"), "e1"); approval(); act("chat.setup", obj("access", "full"));
+        assertTrue(asked.get(5, TimeUnit.SECONDS).getBoolean("allow")); assertEquals(0, state().getJSONArray("approvals").length());
+        act("chat.stop", obj("threadId", local)); act("chat.setup", obj("access", "read")); send("Look"); launched(2); act("chat.setup", obj("access", "full"));
+        assertFalse("nothing could undo it", permission("mobile_create", obj("path", "a.txt", "content", "a"), "w1").get(5, TimeUnit.SECONDS).getBoolean("allow"));
     }
     @Test public void anEditIsShownAllowedOnceAndThenForTheChat() throws Exception {
         act("chat.setup", obj("members", array("claude"))); write("a.txt", "one\n"); send("Edit", "threadId", ""); launched(1);

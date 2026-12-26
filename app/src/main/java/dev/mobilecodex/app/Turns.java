@@ -568,15 +568,21 @@ final class Turns {
 
     Turn turn(String id) { return turns.get(id); }
 
-    /** Lowering the access of a chat also binds the turn that is already running. */
+    /** What the chat allows now, also for a turn that is already running. Only one that began read-only stays so: it has no snapshot to undo it with. */
     private String access(Turn turn) {
-        JSONObject chat = engine.session(turn.local); String now = turn.foreign || chat == null ? turn.access : engine.access(chat);
-        return List.of("read", "ask", "full").indexOf(now) < List.of("read", "ask", "full").indexOf(turn.access) ? now : turn.access;
+        JSONObject chat = engine.session(turn.local);
+        return chat == null || turn.access.equals("read") ? turn.access : engine.access(chat);
     }
-    /** Codex on its own with full access asks nobody about its commands, and its limits only change with a new turn. Everything else asks here first. */
+    /**
+     * Codex on its own with full access asks nobody about its commands, and its limits only change with a new turn. Everything else asks here first.
+     * What was asked before the user gave full access is answered by it.
+     */
     void accessChanged(String local) {
-        for (Turn turn : new ArrayList<>(turns.values()))
-            if (turn.local.equals(local) && turn.agent.equals("codex") && turn.member == null && turn.access.equals("full") && !access(turn).equals("full")) stop(turn, "Stopped, because this chat now gives less access.");
+        for (Turn turn : new ArrayList<>(turns.values())) {
+            if (!turn.local.equals(local)) continue;
+            if (access(turn).equals("full")) approvals.allow(turn.id);
+            else if (turn.agent.equals("codex") && turn.member == null && turn.access.equals("full")) stop(turn, "Stopped, because this chat now gives less access.");
+        }
     }
     private static boolean harmless(String tool) { return ToolCatalog.READ.contains(tool) || LOOKING.contains(tool) || ToolCatalog.TEAM.contains(tool); }
 
@@ -598,7 +604,7 @@ final class Turns {
         } else view = obj("kind", "tool", "title", view.optString("title"), "detail", details(args));
         step(turn, call, with(ToolSteps.tool(tool, args), "state", "running"));
         Object granted = grant;
-        request(turn, view, turn.id, rule, decision -> {
+        request(turn, view, turn.id, rule, true, decision -> {
             if (decision.allowed()) turn.granted.put(signature(tool, args), granted);
             else if (!turn.ended) step(turn, call, obj("state", "denied", "output", decision.note()));
             then.accept(decision);
@@ -611,10 +617,10 @@ final class Turns {
         for (Iterator<String> names = args.keys(); names.hasNext();) { String name = names.next(); lines.add(name + ": " + args.opt(name)); }
         return String.join("\n", lines);
     }
-    /** Shows a request to the user, wherever they are. */
-    private void request(Turn turn, JSONObject view, String source, String rule, Consumer<Approvals.Decision> answer) {
+    /** Shows a request to the user, wherever they are. {@code permission}: full access would have answered it. */
+    private void request(Turn turn, JSONObject view, String source, String rule, boolean permission, Consumer<Approvals.Decision> answer) {
         put(view, "threadId", turn.local); put(view, "agent", turn.agent); put(view, "taskId", turn.message == null ? "" : turn.message.optString("taskId"));
-        String id = approvals.add(view, source, rule, answer);
+        String id = approvals.add(view, source, rule, permission, answer);
         if (id.isEmpty()) return;
         String what = view.optString("command", view.optString("title"));
         engine.taskNotification("approval", view.optString("kind").equals("question") ? name(turn.agent) + " has a question" : name(turn.agent) + " needs your approval", what.length() > 200 ? what.substring(0, 200) + "…" : what, turn.local, id);
@@ -696,7 +702,7 @@ final class Turns {
         if (turn.activity != null) for (int i = 0; where(turn, item).has(i == 0 ? item : item + "#" + i); i++) steps.add(where(turn, item).part(i == 0 ? item : item + "#" + i));
         JSONObject view = CodexRequests.view(method, p, steps);
         if (view == null) return false;
-        boolean question = method.equals("item/tool/requestUserInput");
+        boolean question = method.equals("item/tool/requestUserInput"), permission = CodexRequests.permission(method, p);
         if (!question && access(turn).equals("read")) { answer.accept(CodexRequests.answer(method, p, READ_ONLY)); tell(turn, READ_ONLY.note()); return true; }
         if (turn.member != null && Set.of("item/fileChange/requestApproval", "item/commandExecution/requestApproval").contains(method)) {
             List<String> paths = turn.patches.getOrDefault(item, List.of());
@@ -707,13 +713,14 @@ final class Turns {
             }
             Consumer<JSONObject> settled = answer;
             answer = reply -> { if (reply.optString("decision").equals("accept")) teams.changing(turn.member, paths); settled.accept(reply); };
-            if (access(turn).equals("full")) { answer.accept(CodexRequests.answer(method, p, Approvals.Decision.ALLOWED)); return true; }
         }
+        // Codex also asks with full access: always in a team, and in turns that it starts by itself.
+        if (permission && access(turn).equals("full")) { answer.accept(CodexRequests.answer(method, p, Approvals.Decision.ALLOWED)); return true; }
         Consumer<JSONObject> respond = answer;
         // The folder only matters where it is not the project itself.
         if (view.optString("detail").equals(root(turn))) put(view, "detail", "");
         boolean ordinary = method.equals("item/fileChange/requestApproval") && ordinary(turn, item, view);
-        request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p, ordinary), given -> {
+        request(turn, view, codexSource(turn, request), CodexRequests.rule(method, p, ordinary), permission, given -> {
             Approvals.Decision decision = given.allowed() && !question && access(turn).equals("read") ? READ_ONLY : given;
             respond.accept(CodexRequests.answer(method, p, decision));
             // Codex only learns that it was declined. What the user wants instead reaches it as an addition to the turn.

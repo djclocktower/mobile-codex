@@ -168,7 +168,7 @@ Approval = {
 | `agent.set` | `agent, model, effort, fast` | |
 | `chat.new` | `projectKey` | |
 | `chat.open` | `id` | |
-| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. Less access counts at once: what an agent asks for from then on is refused, and Codex, which cannot be held back in the middle of a turn with full access, is stopped. More access counts from the next message. |
+| `chat.setup` | `members, lead, access` | For the open thread, or for the draft. Any subset. Less access counts at once: what an agent asks for from then on is refused, and Codex, which cannot be held back in the middle of a turn with full access, is stopped. More access counts at once too: Full access also answers what already waits for permission, but not questions. Only a turn that began read-only stays read-only. |
 | `chat.send` | `text, attachments, to, threadId` | `threadId: ''` for a new chat. While an agent is working the message is queued, or with `now: true` steers the running turn. While a team is working, `to` with one member hands it the text as a note, and `now: true` without `to` gives it to the lead; `now: true` with `to` stops the team and asks only those. Messages with files wait. |
 | `chat.stop` | `threadId` | Stops everyone who is working in the chat. |
 | `chat.unqueue` | `id` | |
@@ -281,7 +281,8 @@ tools, which it only accepts in `thread/start`. A Codex thread from before the
 chat had a team, or with older team tools (`ToolCatalog.TEAM_VERSION`), is therefore replaced, and the new one is told the story so far.
 In a team chat Codex asks before every patch and command (`untrusted`), which the
 app answers itself where the access setting allows it: that is how it can refuse a
-file someone else is working on. Codex's own helper agents are switched off there.
+file someone else is working on. Codex's own helper agents are switched off there. Its goals are switched off in
+every chat: with one, Codex starts turns by itself, which no team knows about.
 All of them reach the same `TeamRun`.
 
 ## What a chat costs

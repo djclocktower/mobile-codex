@@ -839,6 +839,8 @@ public final class Engine {
     JSONObject codexConfig(boolean teamTools) {
         JSONObject config = obj();
         if (!configured(new File(processHome, "config.toml"), "model_auto_compact_token_limit\\b")) put(config, "model_auto_compact_token_limit", CODEX_MEMORY);
+        // With a goal, Codex goes on by itself after its answer, with turns nobody asked for: outside of a team, and at the cost of the limit.
+        put(config, "features.goals", false);
         // Helpers that Codex starts by itself would work past the team, and nobody could keep them out of a teammate's files.
         if (teamTools) for (String off : List.of("features.multi_agent", "features.multi_agent_v2", "agents.enabled")) put(config, off, false);
         return config;
