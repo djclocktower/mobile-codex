@@ -31,6 +31,7 @@ test('the board shows who does what, who waits for whom, held files and verdicts
   assert.match(await page.locator('.board-task').nth(0).innerText(), /Codex · approved by Claude/);
   assert.match(await page.locator('.board-task').nth(3).innerText(), /waits for “Alert settings screen” and “Send the notification”/);
   assert.match(await text(page, '.board-talk'), /Claude\s+to Codex[\s\S]*Approved “Alert rules and storage”[\s\S]*Gemini\s+to everyone/);
+  assert.match(await text(page, '.board-agreed'), /alert rule\s+Claude\s+\{kind:[\s\S]*evaluate\(\)\s+Codex changed it\s+evaluate\(forecast, rules\)/);
 
   await page.engine(m => { m.state.approvals = [{id: 'a', threadId: 'th1', agent: 'gemini', kind: 'command', title: 'Run', command: 'npm i', questions: []}]; });
   await page.waitForSelector('.board-member:has-text("Waiting for your answer")');

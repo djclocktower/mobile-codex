@@ -139,6 +139,7 @@ TeamRun = {
            summary, reviewNote, verdict: ''|'approved'|'changes', rounds, files: [path], startedAt, endedAt, messageIds: [id]}],
   notes: [{id, from: agentId|'user', to: agentId|'all', text, taskId,          // what they said to each other
            verdict: ''|'approved'|'changes', at}],                             // set when the note is the result of a review
+  agreements: [{name, value, by, version, at}],                           // what several tasks do the same way; tasks name them in `uses`
   claims: [{path, owner, taskId}],
   checkpoint: Checkpoint | null,    // everything since the run started; the messages of a run have none of their own
 }                                   // request, turnsUsed, planned, trouble, open and byUser are the engine's own notes
@@ -231,6 +232,27 @@ only starts turns and carries messages.
    The lead can mark a small task `check: false`; it is then not checked.
 4. **Report.** The lead gets the board and closes with one answer to the user.
 
+What members have to know from each other goes through the run, not through messages
+they write. Models read and write text whatever we do, and a code of our own would only
+cost them accuracy; what can be saved is saying things twice, telling those who do not
+need it, and reading whole files to find out what happened. Therefore:
+
+- **Agreements.** What two tasks must do the same way (a signature, a format, a path)
+  is written down once, in `team_assign` or with `team_agree`. A task names what it
+  relies on in `uses`; its owner and its checker get the current value in their
+  briefing, and at once when it changes. Everyone else sees only the name. Nobody can
+  replace a value without having seen it, and whoever changes one is told which
+  finished tasks were built on the old one.
+- **Changes come from the project.** A checker gets the exact diff of the task's files
+  since the task began, made by the app from its own snapshots (`ChangeText`: 10,000
+  characters a file, 24,000 in all, larger ones are named). The second check shows
+  only what is new since the first. Anyone gets the same with `team_board {show: 't1'}`.
+- **Findings are entries**, `{file, line, problem, expected}`, numbered for the answer.
+  Approving needs no words.
+- **Nothing twice.** `team_board` shows only what is new since the last look in that
+  turn. An agent whose session still has the request and the working rules from an
+  earlier turn of the run gets a short reminder instead (`StartTurn.brief`).
+
 The run is bounded: at most 8 tasks, 2 review rounds per task and 30 agent turns.
 A turn may take as long as it needs; only ten minutes without any sign of life end
 it. A command may run for ten minutes and is then stopped, and the agent is told
@@ -248,14 +270,15 @@ approval holds up only the one who asks.
 
 | Tool | Who | |
 | --- | --- | --- |
-| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files, check}]`. `owner: 'any'`: whoever is free first. |
-| `team_board` | all | The board, notes and claims. |
+| `team_assign` | lead, while planning or when woken | `tasks: [{title, brief, owner, after, files, uses, check}], agreements: [{name, value}]`. `owner: 'any'`: whoever is free first. |
+| `team_agree` | all | `name, value`. Fixes or changes an agreement. |
+| `team_board` | all | `show`. The board, agreements, notes and claims; with `show` one task with its changes, or one agreement. |
 | `team_note` | all | `to, text`. A question to a teammate who has no turn left gets one short reply turn. |
-| `team_review` | reviewer | `verdict: 'approve'|'changes', notes` |
+| `team_review` | reviewer | `verdict: 'approve'|'changes', findings: [{file, line, problem, expected}], notes` |
 
 Claude and Gemini get these through the MCP server; Codex gets them as dynamic
 tools, which it only accepts in `thread/start`. A Codex thread from before the
-chat had a team is therefore replaced, and the new one is told the story so far.
+chat had a team, or with older team tools (`ToolCatalog.TEAM_VERSION`), is therefore replaced, and the new one is told the story so far.
 In a team chat Codex asks before every patch and command (`untrusted`), which the
 app answers itself where the access setting allows it: that is how it can refuse a
 file someone else is working on. Codex's own helper agents are switched off there.

@@ -130,6 +130,15 @@ public final class Checkpoints {
             return new Look(tree, at, changed);
         }
     }
+    /** The folder at this moment, to compare with later. Kept only as long as nothing tidies up; {@link #between} then fails. */
+    public String tree(String key, File root) throws Exception { synchronized (lock(key)) { return snapshot(key, root); } }
+    /** What happened to some files between two trees, as Git shows it. An empty {@code from} is the start of the checkpoint. */
+    public String between(String key, String id, String from, String to, Collection<String> paths) throws Exception {
+        if (paths.isEmpty()) return "";
+        List<String> arguments = new ArrayList<>(List.of("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", from.isEmpty() ? REFS + valid(id) + "/before" : from, to, "--"));
+        arguments.addAll(paths);
+        synchronized (lock(key)) { return new String(run(key, store, arguments.toArray(new String[0])), StandardCharsets.UTF_8); }
+    }
     /** Whether the folder is exactly as this checkpoint, or its undo, left it. */
     public boolean untouched(String key, File root, JSONObject checkpoint) throws Exception {
         synchronized (lock(key)) {

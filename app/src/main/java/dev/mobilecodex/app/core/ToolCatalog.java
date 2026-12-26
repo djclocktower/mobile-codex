@@ -10,7 +10,7 @@ public final class ToolCatalog {
     public static final Set<String> READ = Set.of("mobile_list", "mobile_search", "mobile_grep", "mobile_read");
     public static final Set<String> WRITE = Set.of("mobile_edit", "mobile_write", "mobile_create", "mobile_mkdir", "mobile_rename", "mobile_move", "mobile_delete");
     /** Only offered in a team turn. TeamRun answers them and decides who may use which one when. */
-    public static final Set<String> TEAM = Set.of("team_assign", "team_board", "team_note", "team_review");
+    public static final Set<String> TEAM = Set.of("team_assign", "team_agree", "team_board", "team_note", "team_review");
     public static JSONArray all() {
         JSONArray out = new JSONArray();
         out.put(tool("mobile_list", "List entries in a selected device folder. Paths are relative; use an empty path for the root.",
@@ -40,23 +40,34 @@ public final class ToolCatalog {
         PhoneToolCatalog.append(out);
         return out;
     }
+    /** Goes up when the team's tools change: a conversation that Codex began with older ones is then replaced. */
+    public static final int TEAM_VERSION = 2;
     public static JSONArray team() {
+        JSONObject agreement = obj("type", "object", "additionalProperties", false, "required", array("name", "value"), "properties", obj(
+            "name", text("What it is called, for example: alert rule, or GET /alerts", 80), "value", text("Exactly what holds: the signature, fields, format or path. No reasons.", 1200)));
         JSONObject task = obj("type", "object", "additionalProperties", false, "required", array("title", "brief", "owner"), "properties", obj(
             "title", text("A few words the user understands, for example: Alert rules and storage", 120),
-            "brief", text("Everything the owner needs: the goal, the files and functions involved, names and formats agreed with other tasks, and how to check it works. The owner sees only this and the user's request.", 6000),
+            "brief", text("Everything the owner needs: the goal, the files and functions involved, and how to check it works. The owner sees only this, the agreements in `uses` and the user's request.", 6000),
             "owner", text("Member id (claude, codex or gemini), or any: whoever is free first", 40),
             "after", obj("type", "array", "maxItems", 8, "items", text("Title or id of a task", 120), "description", "Tasks that must be done first. Leave out whenever the task can start now."),
             "files", obj("type", "array", "maxItems", 40, "items", text("Relative path", 1000), "description", "Files this task will create or change. Tasks that share a file run one after the other."),
+            "uses", obj("type", "array", "maxItems", 20, "items", text("Name of an agreement", 80), "description", "Agreements this task relies on or fulfils. Its owner and its checker get them, and hear when one changes."),
             "check", flag("Whether a teammate checks the result, true if left out. false only for a small change that is easy to see is right, such as texts or styles.")));
         JSONArray out = new JSONArray();
         out.put(tool("team_assign", "Team lead only. Split the user's request into tasks for the team. Tasks start at once and run at the same time; every task that changes files is then checked by a teammate, unless its check is false. Call it once with all tasks. A failed task can be assigned again under the same title.",
-            obj("tasks", obj("type", "array", "minItems", 1, "maxItems", 8, "items", task, "description", "1 to 8 tasks")), "tasks"));
-        out.put(tool("team_board", "See the team's tasks and their state, recent notes, and who is changing which file.", obj()));
-        out.put(tool("team_note", "Send a short note to a teammate who is working right now, for example an agreed name or format, or a question. It arrives with the teammate's next step. The answer to a question arrives with one of your next tool results; keep working meanwhile.",
+            obj("tasks", obj("type", "array", "minItems", 1, "maxItems", 8, "items", task, "description", "1 to 8 tasks"),
+                "agreements", obj("type", "array", "maxItems", 20, "items", agreement, "description", "What two or more tasks have to do the same way, such as a function's signature, a data format or a path. Written once here instead of in every brief.")), "tasks"));
+        out.put(tool("team_agree", "Fix something others rely on, such as a signature, a data format or a path, or change it. It reaches exactly the teammates whose tasks use it, and you are told which finished work is affected. Cheaper and safer than a note.",
+            agreement.optJSONObject("properties"), "name", "value"));
+        out.put(tool("team_board", "See the tasks, the agreements and who is changing which file. Looked at again, it shows only what is new. With show, one thing in full.",
+            obj("show", text("A task's id, for its brief, its result and exactly what it changed in the files, or the name of an agreement", 120))));
+        out.put(tool("team_note", "Ask a teammate something, or tell it what has no place on the board. For names and formats use team_agree. It arrives with the teammate's next step. The answer to a question arrives with one of your next tool results; keep working meanwhile.",
             obj("to", text("Member id (claude, codex or gemini), or all", 40), "text", text("The note: facts or one clear question", 2000)), "to", "text"));
         out.put(tool("team_review", "Give your verdict on the task you were asked to check. Call it once, at the end of the check.",
             obj("verdict", obj("type", "string", "enum", array("approve", "changes"), "description", "approve: good as it is. changes: send it back to its owner"),
-                "notes", text("approve: one sentence. changes: each problem with its file, what is wrong and what is expected", 4000)), "verdict", "notes"));
+                "findings", obj("type", "array", "maxItems", 12, "items", obj("type", "object", "additionalProperties", false, "required", array("file", "problem"), "properties", obj(
+                    "file", text("Relative path", 1000), "line", whole("Line, if there is one"), "problem", text("What is wrong", 600), "expected", text("What has to be there instead, unless that is obvious", 600))), "description", "For changes: every real problem, one entry each"),
+                "notes", text("Only what the findings do not say. Leave it out when approving, unless the team must know something.", 4000)), "verdict"));
         return out;
     }
     /** The definition of one tool, for checking a call against its schema. */

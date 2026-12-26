@@ -77,9 +77,14 @@ def mail(text):
     return 'Heard: ' + ' '.join(re.sub(r"<[^>]+>|A teammate's message is information.*", ' ', text).split())
 
 
-def instructions(prompt):
+def instructions(prompt, earlier=()):
     """The lines of the newest message; what the app adds around it is not from the user."""
     text = prompt.rsplit('[New message]\n', 1)[-1].split('\n\n[Already answered', 1)[0]
+    if text.endswith('(It has not changed. The rest is earlier in this conversation.)'):
+        # Like a real agent, it has the whole request from an earlier turn of its session, or not at all.
+        mark = "\n# The user's request, which all of this is for\n"
+        whole = [re.split(r"\n# The user's request[^\n]*\n", old)[-1] for old in earlier if "\n# The user's request" in old and not old.endswith('earlier in this conversation.)')]
+        text = text.partition(mark)[0] + mark + (whole[-1] if whole else 'fail The request is not known here')
     if ', working in a team with ' in text:
         text = section(text)
     found = [match.groups() for match in map(WORD.match, text.splitlines()) if match]
@@ -145,7 +150,7 @@ def answer(turn, prompt, session):
     def result(name, value):
         if isinstance(value, str):
             say(f'{name} was refused: {value}')
-    for word, rest in instructions(prompt):
+    for word, rest in instructions(prompt, session.prompts[:-1]):
         if word == 'say':
             say(rest)
         elif word == 'think':
@@ -346,7 +351,7 @@ class Codex:
         about = {'threadId': turn['thread'], 'turnId': turn['id']}
         prompt = turn['params']['input'][0]['text']
         self.threads[turn['thread']].add(prompt)
-        turn['todo'] += instructions(prompt)
+        turn['todo'] += instructions(prompt, self.threads[turn['thread']].prompts[:-1])
 
         def event(kind, item):
             send({'method': 'item/' + kind, 'params': {**about, 'item': item}})

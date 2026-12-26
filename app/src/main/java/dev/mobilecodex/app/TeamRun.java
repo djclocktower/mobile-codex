@@ -20,19 +20,23 @@ final class TeamRun {
     static final int MAX_TASKS = 8, MAX_REVIEWS = 2, MAX_TURNS = 30;
     /** A member with less of its limit left, in percent, gets work only when nobody else can do it or the lead asks for it. */
     static final int LOW = 25;
-    private static final int MAX_TRIES = 2, MAX_ANSWERS = 6, MAX_NOTES = 60, MAX_FILES = 200;
+    private static final int MAX_TRIES = 2, MAX_ANSWERS = 6, MAX_NOTES = 60, MAX_FILES = 200, MAX_AGREEMENTS = 40;
 
     enum End { COMPLETED, FAILED, QUOTA, LOST, STOPPED }
 
     interface Command {}
-    /** phase: plan, task, review, reply or report. */
-    record StartTurn(String turnId, String agent, String phase, String taskId, String prompt) implements Command {}
+    /**
+     * phase: plan, task, review, reply or report.
+     * brief: the prompt for an agent that still has its earlier turns of this run in its session, without what it was told there.
+     */
+    record StartTurn(String turnId, String agent, String phase, String taskId, String prompt, String brief) implements Command {}
     record StopTurn(String turnId, String agent) implements Command {}
     /** Unread notes wait for a working agent: push them now if its connection can, else {@link #takeNotes} goes out with its next tool result. */
     record Deliver(String turnId, String agent) implements Command {}
     /** answer: only set when no agent could write the closing answer. */
     record Finish(String status, String note, String answer) implements Command {}
-    record Reply(String text, List<Command> commands) {}
+    /** changesOf: the task whose changes belong where the text has {@link TeamBrief#CHANGES}, or empty. */
+    record Reply(String text, List<Command> commands, String changesOf) { Reply(String text, List<Command> commands) { this(text, commands, ""); } }
 
     static final class Task {
         String id, title, brief, owner, reviewer = "", status = "waiting", summary = "", reviewNote = "", trouble = "";
@@ -41,6 +45,8 @@ final class TeamRun {
         List<String> after = new ArrayList<>();
         /** files: changed so far. planned: what the lead expects to change. */
         final Set<String> files = new LinkedHashSet<>(), planned = new LinkedHashSet<>(), messageIds = new LinkedHashSet<>();
+        /** The names of the agreements it relies on. */
+        final Set<String> uses = new LinkedHashSet<>();
         /** open: any idle member may take it. fix: a review sent it back. byUser: the user stopped it. */
         boolean open, fix, byUser;
         /** The lead found it too small for a check by a teammate. */
@@ -58,16 +64,30 @@ final class TeamRun {
             this.id = id; this.from = from; this.to = to; this.text = text; this.taskId = taskId; this.verdict = verdict; this.at = at;
         }
     }
+    /** Something several tasks have to do the same way. It is written down once and always given out as it is now. */
+    static final class Agreement {
+        final String name;
+        String value, by;
+        int version;
+        long at;
+        /** Who knows it as it is now. */
+        final Set<String> known = new HashSet<>();
+        Agreement(String name, String value, String by, int version, long at) { this.name = name; this.value = value; this.by = by; this.version = version; this.at = at; }
+    }
     static final class Turn {
         final String id, agent, taskId;
         String phase, verdict = "", verdictNotes = "";
         boolean assigned, stopping;
+        /** This checker also did the check before, so only what changed since then is new to it. */
+        boolean again;
+        /** What it saw on the board in this turn, or null. */
+        Set<String> board;
         /** Who this reply turn answers. */
         final Set<String> askers = new LinkedHashSet<>();
         Turn(String id, String agent, String phase, String taskId) { this.id = id; this.agent = agent; this.phase = phase; this.taskId = taskId; }
     }
     /** Something an agent has not read yet. note is null for a message of the app itself. */
-    record Mail(Note note, String text, boolean asks) {}
+    record Mail(Note note, String text, boolean asks, Agreement agreement) { Mail(Note note, String text, boolean asks) { this(note, text, asks, null); } }
 
     final String id, messageId, request;
     final List<String> members;
@@ -77,6 +97,8 @@ final class TeamRun {
     int turnsUsed;
     final List<Task> tasks = new ArrayList<>();
     final List<Note> notes = new ArrayList<>();
+    /** By name, in small letters. */
+    final Map<String, Agreement> agreements = new LinkedHashMap<>();
     final FileClaims claims;
     JSONObject checkpoint;
     /** Members that cannot work in this run any more, and why. */
@@ -87,6 +109,8 @@ final class TeamRun {
     final Map<String, Integer> left = new HashMap<>();
     final Map<String, Turn> turns = new LinkedHashMap<>();
     private final Map<String, List<Mail>> inbox = new HashMap<>();
+    /** What each agent was told in turns of this run that it finished: "request" and the phases whose rules it knows. */
+    private final Map<String, Set<String>> heard = new HashMap<>();
     private final Map<String, Integer> strikes = new HashMap<>();
     private final Map<String, List<Mail>> starting = new HashMap<>();
     private List<Command> commands = new ArrayList<>();
@@ -114,7 +138,7 @@ final class TeamRun {
             for (String agent : agents) if (turns.containsKey(agent)) tell(agent, path + " is free now.");
         });
         if (end == End.QUOTA || end == End.LOST) drop(turn.agent, end == End.QUOTA ? "reached its usage limit" : "is not available");
-        else if (end == End.COMPLETED) strikes.remove(turn.agent);
+        else if (end == End.COMPLETED) { strikes.remove(turn.agent); heard.computeIfAbsent(turn.agent, key -> new HashSet<>()).addAll(TeamBrief.told(turn)); }
         else if (!turn.stopping && strikes.merge(turn.agent, 1, Integer::sum) >= MAX_TRIES) drop(turn.agent, "failed twice in a row");
         boolean done = end == End.COMPLETED;
         String said = TeamBrief.summary(text);
@@ -139,9 +163,13 @@ final class TeamRun {
         ToolArgs.check(ToolCatalog.find(name), args);
         switch (name) {
             case "team_assign" -> {
-                List<String> hints = assign(turn, args.optJSONArray("tasks"));
+                List<String> hints = assign(turn, args.optJSONArray("tasks"), args.optJSONArray("agreements"), now);
                 List<Command> next = advance(now);
                 return new Reply(TeamBrief.assigned(this, hints), next);
+            }
+            case "team_agree" -> {
+                String told = agree(turn, args.optString("name").strip(), args.optString("value").strip(), now);
+                return new Reply(told, advance(now));
             }
             case "team_note" -> {
                 String to = recipient(args.optString("to"), turn.agent);
@@ -152,10 +180,22 @@ final class TeamRun {
             }
             case "team_review" -> {
                 if (!turn.phase.equals("review")) throw new IllegalArgumentException("team_review is only for a turn in which you were asked to check a teammate's task.");
-                turn.verdict = args.optString("verdict"); turn.verdictNotes = args.optString("notes").strip();
+                String notes = TeamBrief.findings(args.optJSONArray("findings"), args.optString("notes").strip());
+                if (args.optString("verdict").equals("changes") && notes.isEmpty()) throw new IllegalArgumentException("Say what has to change: one entry in findings for each problem.");
+                turn.verdict = args.optString("verdict"); turn.verdictNotes = notes;
                 return new Reply("Your verdict is recorded. End your turn with one sentence.", List.of());
             }
-            default -> { return new Reply(TeamBrief.board(this, turn.agent), List.of()); }
+            default -> {
+                String show = args.optString("show").strip();
+                if (show.isEmpty()) return new Reply(TeamBrief.board(this, turn), List.of());
+                Task task = find(tasks, show.toLowerCase(Locale.ROOT)); if (task == null) task = titled(tasks, show);
+                if (task != null) return new Reply(TeamBrief.detail(this, turn.agent, task), List.of(), task.id);
+                Agreement agreement = agreement(show);
+                if (agreement == null) throw new IllegalArgumentException("There is no task or agreement “" + show + "” on the board. Tasks: " + String.join(", ", tasks.stream().map(t -> t.id).toList())
+                    + (agreements.isEmpty() ? "." : ". Agreements: " + String.join(", ", agreements.values().stream().map(a -> a.name).toList()) + "."));
+                agreement.known.add(turn.agent);
+                return new Reply(TeamBrief.agreement(agreement), List.of());
+            }
         }
     }
     /** Before a turn writes, deletes, renames or moves files: reserves them, or refuses and names who has them. */
@@ -206,7 +246,10 @@ final class TeamRun {
     /** What the agent has not read yet, for its next tool result; empty when there is nothing. */
     String takeNotes(String turnId) {
         Turn turn = turn(turnId);
-        return turn == null ? "" : TeamBrief.mail(takeMail(turn.agent));
+        if (turn == null) return "";
+        List<Mail> mail = takeMail(turn.agent);
+        for (Mail item : mail) if (item.agreement != null) item.agreement.known.add(turn.agent);
+        return TeamBrief.mail(mail);
     }
     /** The same without taking it, for a connection that may refuse it. */
     String unread(String turnId) {
@@ -305,14 +348,16 @@ final class TeamRun {
         Turn turn = new Turn(id + "-" + ++turnsUsed, agent, phase, task == null ? "" : task.id);
         turns.put(agent, turn);
         if (phase.equals("task")) { task.status = "working"; task.endedAt = 0; if (task.startedAt == 0) task.startedAt = now; }
-        if (phase.equals("review")) task.reviewer = agent;
-        List<Mail> mail = takeMail(agent);
+        if (phase.equals("review")) { turn.again = task.rounds > 0 && agent.equals(task.reviewer); task.reviewer = agent; }
+        List<Mail> mail = new ArrayList<>(takeMail(agent));
+        mail.removeIf(item -> item.agreement != null); // The briefing has them all.
         if (phase.equals("reply")) {
             for (Mail item : mail) if (item.asks) turn.askers.add(item.note.from);
             if (turn.askers.stream().anyMatch(members::contains)) answers++;
         }
+        for (Agreement agreement : task != null ? agreements(task) : phase.equals("reply") ? List.<Agreement>of() : agreements.values()) agreement.known.add(agent);
         starting.put(turn.id, mail);
-        commands.add(new StartTurn(turn.id, agent, phase, turn.taskId, ""));
+        commands.add(new StartTurn(turn.id, agent, phase, turn.taskId, "", ""));
     }
     private void taskEnded(Task task, Turn turn, boolean done, End end, String said, long now) {
         if (done) {
@@ -408,11 +453,17 @@ final class TeamRun {
     // ---- Assigning ------------------------------------------------------------------------
 
     /** Checks the whole plan before anything changes, so a refused plan can simply be sent again. */
-    private List<String> assign(Turn turn, JSONArray list) {
+    private List<String> assign(Turn turn, JSONArray list, JSONArray shared, long now) {
         if (!turn.agent.equals(lead)) throw new IllegalArgumentException("Only the lead, " + TeamBrief.name(lead) + ", assigns tasks. Tell it with team_note what is missing.");
         if (turnsUsed >= MAX_TURNS - 1) throw new IllegalArgumentException("The team has used all its turns. Answer the user now with what is done.");
         List<String> hints = new ArrayList<>();
         Map<String, Task> plan = new LinkedHashMap<>();
+        Map<String, Agreement> agreed = new LinkedHashMap<>();
+        for (int i = 0; shared != null && i < shared.length(); i++) {
+            JSONObject row = shared.optJSONObject(i); String name = row.optString("name").strip();
+            if (agreed.put(key(name), new Agreement(name, row.optString("value").strip(), turn.agent, 1, now)) != null) throw new IllegalArgumentException("There are two agreements called “" + name + "”. Merge them.");
+        }
+        if (agreements.size() + agreed.keySet().stream().filter(name -> !agreements.containsKey(name)).count() > MAX_AGREEMENTS) throw full();
         Map<String, List<String>> after = new HashMap<>();
         for (Task task : tasks) after.put(task.id, new ArrayList<>(task.after));
         int fresh = 0;
@@ -427,6 +478,11 @@ final class TeamRun {
             task.small = !row.optBoolean("check", true);
             JSONArray files = row.optJSONArray("files");
             for (int j = 0; files != null && j < files.length(); j++) task.planned.add(claims.canonical(files.optString(j)));
+            for (String name : strings(row.optJSONArray("uses"))) {
+                Agreement known = agreed.getOrDefault(key(name), agreements.get(key(name)));
+                if (task.uses.stream().noneMatch(other -> key(other).equals(key(name)))) task.uses.add(known == null ? name.strip() : known.name);
+                if (known == null) hints.add("“" + name.strip() + "” is not agreed yet. “" + task.title + "” gets it as soon as someone fixes it with team_agree.");
+            }
             plan.put(task.id, task);
         }
         if (tasks.size() + fresh > MAX_TASKS)
@@ -469,6 +525,7 @@ final class TeamRun {
             second.after.add(first.id);
             hints.add("“" + second.title + "” starts after “" + first.title + "” because both change " + common(task, other) + ".");
         }
+        agreed.values().forEach(agreement -> { String told = settle(turn, agreement.name, agreement.value, now); if (!told.isEmpty()) hints.add(told); });
         for (Task task : plan.values()) {
             Task old = task(task.id);
             if (old == null) { tasks.add(task); continue; }
@@ -503,6 +560,49 @@ final class TeamRun {
         for (Task other : tasks) if (other.status.equals("skipped") && !other.byUser && other.after.contains(task.id)) revive(other, byUser);
     }
 
+    // ---- Agreements -----------------------------------------------------------------------
+
+    private static String key(String name) { return name.strip().toLowerCase(Locale.ROOT); }
+    Agreement agreement(String name) { return agreements.get(key(name)); }
+    /** The agreements a task relies on, as they are now. */
+    List<Agreement> agreements(Task task) { return task == null ? List.of() : task.uses.stream().map(this::agreement).filter(Objects::nonNull).toList(); }
+    private static boolean uses(Task task, String name) { return task.uses.stream().anyMatch(other -> key(other).equals(key(name))); }
+    private static IllegalArgumentException full() { return new IllegalArgumentException("A team has at most " + MAX_AGREEMENTS + " agreements. Fix only what others rely on."); }
+    /** Nobody replaces what a teammate fixed without having seen it. */
+    private String agree(Turn turn, String name, String value, long now) {
+        Agreement old = agreement(name); Task own = task(turn.taskId);
+        if (old == null && agreements.size() >= MAX_AGREEMENTS) throw full();
+        if (old != null && old.value.equals(value)) { old.known.add(turn.agent); return "That is what is agreed already."; }
+        if (old != null && !old.known.contains(turn.agent)) {
+            old.known.add(turn.agent);
+            throw new IllegalArgumentException("Nothing was changed. This is agreed already:\n" + TeamBrief.agreement(old) + "\nKeep to it, or call team_agree again if it really has to change.");
+        }
+        if (own != null && !own.settled() && !uses(own, name)) own.uses.add(name);
+        String told = settle(turn, name, value, now);
+        return (old == null ? "Agreed." : "Changed.") + (told.isEmpty() ? " Nobody else uses it at the moment; whoever starts a task that does gets it." : " " + told);
+    }
+    /** Writes it down and gives it to whoever works with it now. The answer says who that is and what is done already. */
+    private String settle(Turn turn, String name, String value, long now) {
+        Agreement agreement = agreement(name); boolean fresh = agreement == null;
+        if (!fresh && agreement.value.equals(value)) return "";
+        if (fresh) agreements.put(key(name), agreement = new Agreement(name, value, turn.agent, 1, now));
+        else { agreement.value = value; agreement.by = turn.agent; agreement.version++; agreement.at = now; agreement.known.clear(); }
+        agreement.known.add(turn.agent);
+        List<String> told = new ArrayList<>(), late = new ArrayList<>();
+        for (Turn other : turns.values()) {
+            Task task = task(other.taskId);
+            if (other == turn || other.stopping || task == null || !uses(task, name)) continue;
+            List<Mail> waiting = inbox(other.agent);
+            if (waiting.stream().noneMatch(item -> item.agreement != null && key(item.agreement.name).equals(key(name)))) put(other.agent, new Mail(null, "", false, agreement));
+            told.add(TeamBrief.name(other.agent));
+        }
+        // Finished work was built on the old value. Nobody else would notice.
+        if (!fresh) for (Task task : tasks) if (uses(task, name) && !task.id.equals(turn.taskId) && (task.status.equals("done") || task.status.equals("review")))
+            late.add("“" + task.title + "” (" + task.id + ", " + TeamBrief.name(task.owner) + ")");
+        return (told.isEmpty() ? "" : String.join(" and ", told) + (told.size() == 1 ? " gets" : " get") + " it with the next step.")
+            + (late.isEmpty() ? "" : (told.isEmpty() ? "" : " ") + "Built on the old value of “" + name + "”: " + String.join(", ", late) + ". Look whether that still fits, and fix it or tell the lead.");
+    }
+
     // ---- Small helpers --------------------------------------------------------------------
 
     private void post(String from, String to, String text, String taskId, boolean mayAsk, long now) {
@@ -528,8 +628,11 @@ final class TeamRun {
     private List<Command> drain() {
         List<Command> next = commands;
         commands = new ArrayList<>();
-        next.replaceAll(command -> command instanceof StartTurn start ? new StartTurn(start.turnId, start.agent, start.phase, start.taskId,
-            TeamBrief.prompt(this, turns.get(start.agent), starting.remove(start.turnId))) : command);
+        next.replaceAll(command -> {
+            if (!(command instanceof StartTurn start)) return command;
+            Turn turn = turns.get(start.agent); List<Mail> mail = starting.remove(start.turnId);
+            return new StartTurn(start.turnId, start.agent, start.phase, start.taskId, TeamBrief.prompt(this, turn, mail, Set.of()), TeamBrief.prompt(this, turn, mail, heard.getOrDefault(start.agent, Set.of())));
+        });
         return next;
     }
     private void drop(String agent, String why) {
@@ -595,14 +698,15 @@ final class TeamRun {
     }
     /** The TeamRun of docs/architecture.md, plus the few fields {@link #restore} needs. */
     JSONObject json() {
-        JSONArray rows = new JSONArray(), said = new JSONArray();
+        JSONArray rows = new JSONArray(), said = new JSONArray(), agreed = new JSONArray();
+        for (Agreement a : agreements.values()) agreed.put(obj("name", a.name, "value", a.value, "by", a.by, "version", a.version, "at", a.at));
         for (Task t : tasks) rows.put(obj("id", t.id, "title", t.title, "brief", t.brief, "owner", t.owner, "reviewer", t.reviewer, "after", new JSONArray(t.after),
             "status", t.status, "summary", t.summary, "reviewNote", t.reviewNote, "verdict", t.verdict, "rounds", t.rounds, "files", new JSONArray(t.files),
             "startedAt", t.startedAt, "endedAt", t.endedAt, "messageIds", new JSONArray(t.messageIds),
-            "planned", new JSONArray(t.planned), "trouble", t.trouble, "open", t.open, "byUser", t.byUser, "small", t.small));
+            "planned", new JSONArray(t.planned), "uses", new JSONArray(t.uses), "trouble", t.trouble, "open", t.open, "byUser", t.byUser, "small", t.small));
         for (Note n : notes) said.put(obj("id", n.id, "from", n.from, "to", n.to, "text", n.text, "taskId", task(n.taskId) == null ? "" : n.taskId, "verdict", n.verdict, "at", n.at));
         return obj("id", id, "messageId", messageId, "status", status(), "lead", lead, "members", new JSONArray(members), "startedAt", startedAt, "endedAt", endedAt,
-            "note", note, "tasks", rows, "notes", said, "claims", claims.json(), "checkpoint", checkpoint, "request", request, "turnsUsed", turnsUsed);
+            "note", note, "tasks", rows, "notes", said, "agreements", agreed, "claims", claims.json(), "checkpoint", checkpoint, "request", request, "turnsUsed", turnsUsed);
     }
     /**
      * A saved run after the app started again. No turn survives that, and unfinished work is never repeated
@@ -619,7 +723,7 @@ final class TeamRun {
             t.id = row.optString("id"); t.title = row.optString("title"); t.brief = row.optString("brief"); t.owner = row.optString("owner"); t.reviewer = row.optString("reviewer");
             t.status = row.optString("status"); t.summary = row.optString("summary"); t.reviewNote = row.optString("reviewNote"); t.verdict = row.optString("verdict"); t.trouble = row.optString("trouble");
             t.after.addAll(strings(row.optJSONArray("after"))); t.files.addAll(strings(row.optJSONArray("files")));
-            t.planned.addAll(strings(row.optJSONArray("planned"))); t.messageIds.addAll(strings(row.optJSONArray("messageIds")));
+            t.planned.addAll(strings(row.optJSONArray("planned"))); t.messageIds.addAll(strings(row.optJSONArray("messageIds"))); t.uses.addAll(strings(row.optJSONArray("uses")));
             t.open = row.optBoolean("open"); t.byUser = row.optBoolean("byUser"); t.small = row.optBoolean("small"); t.rounds = row.optInt("rounds");
             t.startedAt = row.optLong("startedAt"); t.endedAt = row.optLong("endedAt");
             run.tasks.add(t);
@@ -627,6 +731,11 @@ final class TeamRun {
         for (int i = 0; said != null && i < said.length(); i++) {
             JSONObject row = said.optJSONObject(i);
             run.notes.add(new Note(row.optString("id"), row.optString("from"), row.optString("to"), row.optString("text"), row.optString("taskId"), row.optString("verdict"), row.optLong("at")));
+        }
+        JSONArray agreed = saved.optJSONArray("agreements");
+        for (int i = 0; agreed != null && i < agreed.length(); i++) {
+            JSONObject row = agreed.optJSONObject(i);
+            run.agreements.put(key(row.optString("name")), new Agreement(row.optString("name"), row.optString("value"), row.optString("by"), row.optInt("version", 1), row.optLong("at")));
         }
         String status = saved.optString("status");
         if (Set.of("done", "stopped", "failed").contains(status)) run.ended = status;

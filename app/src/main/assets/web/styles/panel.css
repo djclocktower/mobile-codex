@@ -119,6 +119,8 @@
 .board-task-files { margin-inline: calc(var(--s2) * -1); }
 .board-task-more .panel-actions { padding-top: var(--s1); }
 
+.board-agreed { display: grid; gap: var(--s3); margin: 0; font-size: var(--t-sm); } .board-agreed dt { display: flex; align-items: center; gap: .3125rem; font-weight: 550; } .board-agreed dt .hint { flex: none; font-size: var(--t-xs); font-weight: 450; }
+.board-agreed dd { margin: .125rem 0 0; color: var(--text-2); font-size: var(--t-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .board-talk ul { display: grid; }
 .said { display: flex; gap: var(--s2); max-width: 100%; margin-top: .1875rem; animation: toast var(--med) var(--ease); }
 .said.first { margin-top: var(--s3); } .said:first-child { margin-top: 0; }

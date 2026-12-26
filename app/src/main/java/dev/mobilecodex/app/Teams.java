@@ -7,6 +7,7 @@ import dev.mobilecodex.app.core.*;
 import org.json.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Lets the agents of a chat work as a team: carries out what a {@link TeamRun} decides, tells it what happened, and
@@ -24,6 +25,9 @@ final class Teams {
         final String id, task;
         Turns.Turn turn;
         private String shown = "";
+        String shortBrief = "";
+        /** What the brief shows of the project. Until it is there the turn waits. */
+        CompletableFuture<String> changes = CompletableFuture.completedFuture("");
         /** When its commands began and ended. Any of them can change any file. */
         private final List<long[]> commands = new ArrayList<>();
         Member(Live live, String id, String task) { this.live = live; this.id = id; this.task = task; }
@@ -37,6 +41,8 @@ final class Teams {
         /** When a member last changed a file through a tool. What changed otherwise since the last look was a command. */
         private final Map<String, Long> edited = new HashMap<>();
         private final Deque<TeamRun.Command> todo = new ArrayDeque<>();
+        /** The project as it was before each task began, and when it was last checked. */
+        private final Map<String, String> began = new HashMap<>(), checked = new HashMap<>();
         private boolean acting;
         Live(String local, String key, TeamRun run, Rewind.Watch watch) { this.local = local; this.key = key; this.run = run; this.watch = watch; }
     }
@@ -169,7 +175,14 @@ final class Teams {
     private void start(Live live, TeamRun.StartTurn start) {
         Member member = new Member(live, start.turnId(), start.taskId()); JSONObject chat = engine.session(live.local);
         live.members.put(member.id, member);
-        String brief = (engine.access(chat).equals("read") ? READ_ONLY : "") + start.prompt();
+        String first = engine.access(chat).equals("read") ? READ_ONLY : "", brief = first + start.prompt(), task = start.taskId();
+        member.shortBrief = first + start.brief();
+        if (start.phase().equals("task") && !live.began.containsKey(task)) member.changes = engine.rewind.changes(live.watch, "", List.of()).thenApply(now -> { engine.later(() -> live.began.putIfAbsent(task, now.tree())); return ""; });
+        else if (start.phase().equals("review")) {
+            boolean again = live.run.turns.get(start.agent()).again; String since = again ? live.checked.getOrDefault(task, "") : "", all = again && since.isEmpty() ? "(All changes of the task: its state at the first check is not known any more.)\n" : "";
+            member.changes = engine.rewind.changes(live.watch, since.isEmpty() ? live.began.getOrDefault(task, "") : since, live.run.task(task).files)
+                .thenApply(now -> { engine.later(() -> live.checked.put(task, now.tree())); return now.changes().isEmpty() ? "" : all + now.changes(); });
+        }
         member.turn = turns.start(live.local, start.agent(), live.run.messageId, brief, live.run.plain() ? obj() : labels(live, member.task, start.phase()), member, turn -> ended(member));
         live.run.message(member.id, member.turn.message.optString("id"));
     }
@@ -239,10 +252,12 @@ final class Teams {
 
     // ---- What a member does ---------------------------------------------------------------------
 
-    JSONObject tool(Member member, String name, JSONObject args) {
-        TeamRun.Reply reply = member.live.run.tool(member.id, name, args, System.currentTimeMillis());
-        act(member.live, reply.commands());
-        return obj("teamText", reply.text());
+    void tool(Member member, String name, JSONObject args, Engine.Reply answer) {
+        Live live = member.live; TeamRun.Reply reply = live.run.tool(member.id, name, args, System.currentTimeMillis());
+        act(live, reply.commands());
+        if (!reply.text().contains(TeamBrief.CHANGES)) { answer.complete(obj("teamText", reply.text()), null); return; }
+        engine.rewind.changes(live.watch, live.began.getOrDefault(reply.changesOf(), ""), live.run.task(reply.changesOf()).files)
+            .thenAccept(now -> answer.complete(obj("teamText", TeamBrief.fill(reply.text(), now.changes())), null));
     }
     /** Reserves files before they change. Throws the reason when a teammate has one of them. */
     void claim(Member member, List<String> paths) {

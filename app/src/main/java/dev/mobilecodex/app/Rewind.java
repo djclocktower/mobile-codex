@@ -149,6 +149,25 @@ final class Rewind {
             engine.later(() -> done.accept(changed, before));
         });
     }
+    /** The folder at one moment, and what changed until then as an agent reads it. Both are empty when that cannot be told. */
+    record Shown(String tree, String changes) {}
+    /**
+     * What happened to these files since an earlier tree, or since the watch began when {@code from} is empty.
+     * Without files it only remembers the moment. Whoever waits for it never waits long.
+     */
+    CompletableFuture<Shown> changes(Watch watch, String from, Collection<String> paths) {
+        CompletableFuture<Shown> ready = new CompletableFuture<>(); Shown unknown = new Shown("", "");
+        File root = engine.documents.directory(watch.key); String id = watch.since.getNow("");
+        if (root == null || id.isEmpty()) { ready.complete(unknown); return ready; }
+        List<String> files = List.copyOf(paths);
+        worker.execute(() -> {
+            if (ready.isDone()) return;
+            try { String tree = checkpoints.tree(watch.key, root); ready.complete(new Shown(tree, ChangeText.of(checkpoints.between(watch.key, id, from, tree, files)))); }
+            catch (Exception unavailable) { ready.complete(unknown); }
+        });
+        engine.timer.schedule(() -> ready.complete(unknown), PATIENCE, TimeUnit.SECONDS);
+        return ready;
+    }
     /** Finds out again which turns of this chat can be undone. */
     void refresh(JSONObject session) {
         if (session == null) return;

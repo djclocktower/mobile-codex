@@ -31,6 +31,7 @@ public final class ToolSteps {
             case "mobile_phone_status" -> obj("kind", "phone", "title", "Check phone access");
             case "team_assign" -> obj("kind", "team", "title", "Split up the work");
             case "team_board" -> obj("kind", "team", "title", "Look at the team’s tasks");
+            case "team_agree" -> obj("kind", "team", "title", "Agree on “" + args.optString("name") + "”");
             case "team_note" -> obj("kind", "team", "title", "Write to " + (args.optString("to").equals("all") ? "the team" : words(args.optString("to", "a teammate"))));
             case "team_review" -> obj("kind", "team", "title", args.optString("verdict").equals("approve") ? "Approve the work" : "Ask for changes");
             default -> obj("kind", "tool", "title", words(name.replaceFirst("^mobile_", "")));

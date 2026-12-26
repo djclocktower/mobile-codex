@@ -65,6 +65,25 @@ test('a team splits the work, works at the same time, keeps out of each other\'s
   await app.call('checkpoint.redo',{id:checkpoint.id});assert.equal(read('rules.js'),'levels\n');await app.call('checkpoint.undo',{id:checkpoint.id});
   assert.equal(s.thread.messages.filter(m=>m.role==='user').length,2);
 });
+test('what is agreed is written once, a check sees exactly what changed, and a second one only what is new',async()=>{
+  await fresh();fs.writeFileSync(file('long.js'),Array.from({length:400},(_,i)=>`const line${i} = ${i}`).join('\n')+'\n');
+  const tasks=[{title:'Levels',owner:'codex',brief:'Do it',files:['long.js'],uses:['alert level']},{title:'Show',owner:'gemini',brief:'Do it',uses:['Alert level','colour']}];
+  await send(['Agree. '+'Details of the request. '.repeat(60),`## plan\ntool team_assign ${JSON.stringify({tasks,agreements:[{name:'alert level',value:'low | high'}]})}\nsay Split.`,
+    '## task Levels','edit long.js line200 => level200','tool team_agree {"name":"colour","value":"red for high"}',up('agreed'),until('shown'),'say Levels work.',
+    '## task Show',until('agreed'),'tool team_board {"show":"t1"}','tool team_board {}','tool team_board {}',up('shown'),'say Shown.',
+    '## review Levels','prompt','tool team_review {"verdict":"changes","findings":[{"file":"long.js","line":201,"problem":"Wrong name","expected":"alert200"}]}',
+    '## fix Levels','prompt','edit long.js level200 => alert200','say Renamed.','## recheck Levels','prompt','tool team_review {"verdict":"approve"}','## report','say Agreed and done.'].join('\n'));
+  const s=await over(),[work]=of(s,'Levels'),[show]=of(s,'Show'),[check,again]=of(s,'Levels','review'),fix=of(s,'Levels')[1],all=m=>m.parts.map(p=>p.text||p.output||'').join('\n'),heard=JSON.stringify(show.parts);
+  assert.equal(run(s).status,'done');assert.equal(task(s,'Levels').verdict,'approved');assert.match(read('long.js'),/alert200/);
+  assert.match(JSON.stringify(work.parts),/Agreed\. Gemini gets it with the next step\./);assert.match(heard,/Agreed in the team: - colour \(Codex\): red for high/);
+  assert.match(show.parts.find(p=>/What changed so far/.test(p.output)).output,/<changes>\nlong\.js\n@@ [^\n]+ @@\n const line197[^]*\n-const line200 = 200\n\+const level200 = 200\n[^]*<\/changes>/);assert.match(heard,/Nothing has changed on the board since you last looked/);
+  assert.match(all(check),/# Agreed in the team\n- alert level \(Claude\): low \| high/);assert.match(all(check),/# What changed\nTaken from the project[^]*\+const level200 = 200/);assert.ok(!all(check).includes('line300'),'the rest of the file is not sent');
+  assert.match(all(fix),/1\. `long\.js:201` Wrong name → alert200/);
+  assert.match(all(again),/# What changed since your first check[^]*-const level200 = 200\n\+const alert200 = 200/);assert.ok(!all(again).includes('-const line200'),'what was checked before is not sent again');
+  for(const later of [fix,again])if(s.thread.messages.some(m=>m.runId===run(s).id&&m.agent===later.agent&&m.createdAt<later.createdAt))assert.match(all(later),/It has not changed\. The rest is earlier in this conversation/);
+  assert.deepEqual(run(s).agreements.map(a=>[a.name,a.value,a.by]),[['alert level','low | high','claude'],['colour','red for high','codex']]);
+  await app.call('checkpoint.undo',{id:(await app.until('checkpoint',x=>run(x).checkpoint)).thread.runs[0].checkpoint.id});fs.rmSync(file('long.js'));
+});
 test('one member waits for the user while the others go on',async()=>{
   await fresh({access:'ask'});
   await send(['Two things',plan(['Slow','codex'],['Quick','gemini'],['Other','claude']),'## task Slow','write slow.txt codex','run echo hi','say Slow is ready.','## task Quick','say Quick is ready.','## task Other','write slow.txt claude','say Other is ready.'].join('\n'));

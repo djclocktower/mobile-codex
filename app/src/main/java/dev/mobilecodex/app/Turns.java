@@ -29,6 +29,8 @@ final class Turns {
         final String id, local, agent, key, access;
         /** The message it answers, and what it is told instead of that message's text when a team asks. */
         final String question, brief;
+        /** The shorter brief for an agent whose session still has the earlier turns of this team's work. */
+        String shortBrief = "";
         /** Turns that Codex runs without being asked by this class, such as spoken ones. */
         final boolean foreign;
         /** What it does in a team, or null. */
@@ -153,7 +155,7 @@ final class Turns {
         turns.put(turn.id, turn);
         put(chat, "updatedAt", System.currentTimeMillis());
         // The members of a team share one snapshot, from before the first of them started.
-        if (member != null) turn.snapshot = member.live.watch.since;
+        if (member != null) { turn.shortBrief = member.shortBrief; turn.snapshot = member.live.watch.since.thenCombine(member.changes, (id, changes) -> id); }
         else if (!turn.access.equals("read")) turn.snapshot = engine.rewind.begin(turn.key);
         engine.persist(); engine.publish();
         turn.snapshot.thenAccept(id -> engine.later(() -> {
@@ -238,7 +240,7 @@ final class Turns {
     private boolean resume(JSONObject chat, String model, JSONObject limits, boolean team) throws Exception {
         String remote = engine.codexThreadId(chat), old = "";
         // A conversation keeps the tools it began with. One that cannot talk to a team is replaced; the chat tells the new one what happened.
-        if (team && !remote.isEmpty() && !chat.optBoolean("codexTeamTools")) { engine.restoreImageHistory(chat); old = remote; remote = ""; }
+        if (team && !remote.isEmpty() && chat.optInt("codexTeamVersion") != ToolCatalog.TEAM_VERSION) { engine.restoreImageHistory(chat); old = remote; remote = ""; }
         if (open.contains(remote)) return true;
         boolean teamTools = team || engine.members(chat).size() > 1;
         JSONObject params = engine.threadStartParams(model);
@@ -253,7 +255,7 @@ final class Turns {
             return true;
         } catch (Exception error) { if (!(Engine.unwrap(error) instanceof RpcClient.Refused)) throw error; }
         remote = engine.call("thread/start", params).getJSONObject("thread").getString("id");
-        put(chat, "codexThreadId", remote); put(chat, "codexTeamTools", teamTools); put(chat, "imageHistoryVersion", 1); open.add(remote);
+        put(chat, "codexThreadId", remote); put(chat, "codexTeamTools", teamTools); put(chat, "codexTeamVersion", teamTools ? ToolCatalog.TEAM_VERSION : 0); put(chat, "imageHistoryVersion", 1); open.add(remote);
         if (!old.isEmpty()) { open.remove(old); try { engine.call("thread/delete", obj("threadId", old)); } catch (Exception gone) { /* Nothing uses it any more. */ } }
         return false;
     }
@@ -289,7 +291,7 @@ final class Turns {
         JSONArray messages = list(chat, "messages"); int at = Math.max(0, Handoff.indexOf(messages, turn.question));
         String intro = remembers || turn.agent.equals("codex") ? "" : introduction(turn, chat);
         return intro + Handoff.missed(messages, turn.agent, memory(chat, turn.agent).optString("seen"), remembers, at)
-            + (turn.brief.isEmpty() ? question.optString("text") + Handoff.replies(messages, at) : turn.brief);
+            + (turn.brief.isEmpty() ? question.optString("text") + Handoff.replies(messages, at) : TeamBrief.fill(remembers && !turn.shortBrief.isEmpty() ? turn.shortBrief : turn.brief, turn.member.changes.getNow("")));
     }
     private String introduction(Turn turn, JSONObject chat) {
         String project = chat.optString("workspace");
@@ -640,7 +642,7 @@ final class Turns {
             if (!harmless(tool) && !access.equals("full") && (access.equals("read") || grant == null)) throw new IOException(access.equals("read") ? "This chat is read-only." : "The user has not allowed this.");
             if (ToolCatalog.TEAM.contains(tool)) {
                 if (turn.member == null) throw new IOException("No team is working on this message. Do it yourself.");
-                shown.complete(teams.tool(turn.member, tool, args), null); return;
+                teams.tool(turn.member, tool, args, shown); return;
             }
             if (tool.equals("mobile_exec")) { exec(turn, args.optString("command"), call, shown); return; }
             shown.complete(engine.withWorkspace(turn.key, () -> {

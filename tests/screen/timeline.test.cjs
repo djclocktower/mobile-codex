@@ -163,8 +163,10 @@ test('a finished run ends with the lead\'s answer and one checkpoint; a run with
 test('follows a growing answer until the reader scrolls up', async () => {
   const page = await open('long'); await startAnswer(page);
   await say(page, 30); assert.equal((await place(page)).gap, 0);
-  await page.mouse.move(600, 300); await page.mouse.wheel(0, -90); await page.waitForTimeout(80);
-  const {top} = await place(page); await say(page, 30);
+  await page.mouse.move(600, 300); await page.mouse.wheel(0, -90);
+  // The browser may take a moment to scroll: all of it has to be over before the position counts.
+  for (let i = 0; i < 100 && (await place(page)).gap < 90; i++) await page.waitForTimeout(20);
+  const {top, gap} = await place(page); assert.equal(gap, 90); await say(page, 30);
   assert.equal((await place(page)).top, top, 'the text the reader looks at does not move');
   await page.getByRole('button', {name: 'Jump to latest'}).click(); await page.waitForTimeout(700);
   assert.equal((await place(page)).gap, 0); assert.equal(await page.locator('.jump').count(), 0);

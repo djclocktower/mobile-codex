@@ -140,6 +140,12 @@ function Talk({run, notes, box}) {
     <ul role="log" aria-live="polite">${shown.map((note, i) => html`<${Said} key=${note.id} note=${note} first=${i === 0 || note.verdict || shown[i - 1].verdict || shown[i - 1].from !== note.from || shown[i - 1].to !== note.to}/>`)}</ul></section>`;
 }
 
+/** What several tasks have to do the same way. The agents write it down once instead of telling each other. */
+function Agreed({run}) {
+  const agreed = run.agreements || [];
+  return agreed.length > 0 && html`<section class="board-section" aria-label="Agreed"><h3>Agreed</h3><dl class="board-agreed">${agreed.map(a => html`<div key=${a.name}><dt><span class="truncate" title=${a.name}>${a.name}</span><${Mark} agent=${a.by} size="sm" bare/><span class="hint">${NAMES[a.by]}${a.version > 1 && ' changed it'}</span></dt><dd class="mono">${a.value}</dd></div>`)}</dl></section>`;
+}
+
 /** The newest message, in sight while the conversation itself is further down. */
 const Latest = ({note, onOpen}) => html`<button type="button" class="board-latest" data-agent=${note.from} onClick=${onOpen}><${Icon} name="note" size="sm"/><span class="truncate"><b>${NAMES[note.from]}</b> to ${towards(note.to)}: ${note.verdict === 'approved' ? 'Approved. ' : ''}${plain(note.text)}</span><${Icon} name="down" size="sm"/></button>`;
 function Tell({run, onSent}) {
@@ -209,7 +215,7 @@ export function Team({arg}) {
         ${!over && notes.length > 0 && html`<${Latest} note=${notes.at(-1)} onOpen=${toTalk}/>`}
         ${run.tasks.length > 0 && html`<section class="board-section"><h3>Tasks</h3>${groups.map((tasks, i) => html`<div key=${i} class="board-stage"><p class="board-stage-label">${i ? 'Then' : 'First'}${new Set(tasks.map(t => t.owner)).size > 1 && ', side by side'}</p>
           <ol class="board-tasks">${tasks.map(t => html`<${Task} key=${t.id} run=${run} task=${t} open=${open.has(t.id)} onToggle=${() => toggle(t.id)}/>`)}</ol></div>`)}</section>`}
-      </div><div>${over && html`<${RunChanges} run=${run}/>`}<${Talk} run=${run} notes=${notes} box=${talk}/></div></div>
+      </div><div>${over && html`<${RunChanges} run=${run}/>`}<${Agreed} run=${run}/><${Talk} run=${run} notes=${notes} box=${talk}/></div></div>
     </div>
     ${!over && html`<${Tell} run=${run} onSent=${toTalk}/>`}
   </div>`;

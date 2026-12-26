@@ -165,6 +165,19 @@ public class CheckpointsTest {
         System.out.println("Checkpoint of 5000 files: first " + first / 1_000_000 + " ms, before a turn " + next / 1_000_000 + " ms, after " + (System.nanoTime() - start) / 1_000_000 + " ms");
         assertTrue("A turn must not wait noticeably: " + next / 1_000_000 + " ms", next < 2_000_000_000L);
     }
+    @Test public void whatHappenedToSomeFilesBetweenTwoMomentsReadsAsAgentsNeedIt() throws Exception {
+        write("a b.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n"); write("other.txt", "x"); write("gone.txt", "old\n");
+        String id = checkpoints.begin("key", root);
+        write("a b.txt", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n"); write("other.txt", "y"); write("new.txt", "diff --git a/x b/x\n"); Files.delete(file("gone.txt")); write("big.txt", "line\n".repeat(5000)); write("p.bin", "\0\1");
+        String first = checkpoints.tree("key", root), all = ChangeText.of(checkpoints.between("key", id, "", first, List.of("a b.txt", "new.txt", "gone.txt", "big.txt", "p.bin")));
+        assertTrue(all, all.contains("a b.txt\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n"));
+        assertTrue(all, all.contains("new.txt (new)\n@@ -0,0 +1 @@\n+diff --git a/x b/x\n") && all.contains("gone.txt (deleted)\n") && all.contains("p.bin (new) (not text)"));
+        assertTrue(all, all.contains("big.txt (new): 5000 lines added, 0 removed. Too long to show here; open the file."));
+        assertFalse("only what was asked for", all.contains("other.txt"));
+        write("a b.txt", "1\n2\n3\n4\nfive\n6\n7\n8\nnine\n"); String since = ChangeText.of(checkpoints.between("key", id, first, checkpoints.tree("key", root), List.of("a b.txt", "new.txt")));
+        assertTrue(since, since.contains("+nine") && !since.contains("+five") && !since.contains("new.txt"));
+        assertEquals("", ChangeText.of(checkpoints.between("key", id, first, first, List.of("a b.txt")))); assertEquals("", checkpoints.between("key", id, "", first, List.of()));
+    }
     @Test public void aLookTellsWhatChangedSinceTheOneBefore() throws Exception {
         write("a.txt", "a"); write("b.txt", "b");
         String id = checkpoints.begin("key", root);
